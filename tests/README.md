@@ -1,5 +1,7 @@
 # 跨端验收计划
 
+在项目根目录用 Python 3.10 或更高版本运行 `python tests/check_todo.py`，核对[任务清单](../TODO.md)的编号、需求覆盖、勾选和验证记录。运行 `python tests/check_layout.py` 检查目录、文档链接及演示包。两项检查只使用标准库，不能代替业务或真机验收。
+
 [开发顺序](../docs/project-layout.md) · [需求验收](../docs/requirements.md) · [设备联调脚本](../lab/scenarios/README.md) · [数据库测试](../lab/database/check_core.sql)
 
 这里收录需要两个以上组件协作的场景。模块单元测试跟随源码，讨论期间的测试数据与演示脚本归档在 [lab](../lab/README.md)。下表为计划用例，尚未执行。使用原创新书样例和虚构账号。
