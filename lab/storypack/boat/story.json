@@ -1,0 +1,63 @@
+{
+  "format": "beside.story.demo/1",
+  "bookId": "boat",
+  "editionId": "zh-1",
+  "packRevision": 1,
+  "title": "小舟等风",
+  "language": "zh-CN",
+  "scope": "original-demo-only",
+  "segments": [
+    {"segmentId":"s1","page":1,"text":"小舟撑起白帆，沿着小河出发了。","illustration":"p1.svg"},
+    {"segmentId":"s2","page":2,"text":"风停了，小舟静静地等在桥下。","illustration":"p2.svg"},
+    {"segmentId":"s3","page":3,"text":"一阵风掠过水面，白帆又鼓起来了。","illustration":"p3.svg"}
+  ],
+  "evidence": {
+    "white":{"at":"s1","type":"text","quote":"白帆"},
+    "river":{"at":"s1","type":"text","quote":"沿着小河出发了"},
+    "wind":{"at":"s2","type":"text","quote":"风停了"},
+    "bridge":{"at":"s2","type":"text","quote":"小舟静静地等在桥下"},
+    "flag":{"at":"s2","type":"illustration","region":"mast-flag","observation":"桅杆顶端有一面红色的小旗。"},
+    "breeze":{"at":"s3","type":"text","quote":"一阵风掠过水面，白帆又鼓起来了"}
+  },
+  "answers": [
+    {"id":"a1","at":"s1","asks":["帆是什么颜色？","船帆是什么颜色的？"],"say":"小舟的帆是白色的。","refs":["white"]},
+    {"id":"a2","at":"s1","asks":["小舟沿着什么出发？"],"say":"小舟沿着一条小河出发了。","refs":["river"]},
+    {"id":"a3","at":"s2","asks":["它停在哪儿了？","小舟在哪里？"],"say":"小舟在桥下等着呢。","refs":["bridge"]},
+    {"id":"a4","at":"s2","asks":["小旗是什么颜色？"],"say":"看，图里桅杆顶上的小旗是红色的。","refs":["flag"]},
+    {"id":"a5","at":"s2","asks":["风怎么了？"],"say":"风停了，船儿在桥下静静地等着。","refs":["wind","bridge"]},
+    {"id":"a6","at":"s3","asks":["白帆怎么了？"],"say":"风吹过水面，白帆又鼓起来了。","refs":["breeze"]},
+    {"id":"a7","at":"s3","asks":["刚才小舟在哪里等？"],"say":"还记得前面那座桥吗？小舟是在桥下等的。","refs":["bridge"]}
+  ],
+  "activities": [
+    {
+      "id":"q1","after":"s1","ask":"小舟顺着什么出发了？","refs":["river"],
+      "branches":[
+        {"intent":"correct","example":"小河。","id":"q1a","say":"是呀！你还记得帆是什么颜色吗？","refs":["white"]},
+        {"intent":"partial","example":"水。","id":"q1b","say":"再听一听，故事里说的是小河，还是大海呢？","refs":["river"]}
+      ]
+    },
+    {
+      "id":"q2","after":"s2","ask":"小舟停在哪儿？","refs":["bridge"],
+      "branches":[
+        {"intent":"correct","example":"桥下面。","id":"q2a","say":"找到了！小舟停下时，风怎么了？","refs":["bridge","wind"]},
+        {"intent":"partial","example":"在河里。","id":"q2b","say":"再看看图，小舟在什么东西的下面呢？","refs":["bridge"]},
+        {"intent":"other","example":"在桥上。","id":"q2c","say":"我们再听一次，看看是桥上还是桥下。","refs":["bridge"],"then":"replay"}
+      ]
+    },
+    {
+      "id":"q3","after":"s3","ask":"白帆为什么又鼓起来了？","refs":["breeze"],
+      "branches":[
+        {"intent":"correct","example":"因为风来了。","id":"q3a","say":"对呀！要是你在船上，想去哪里呢？","refs":["breeze"],"openEnded":true},
+        {"intent":"partial","example":"船动了。","id":"q3b","say":"听听这一句，是什么掠过了水面呢？","refs":["breeze"]}
+      ]
+    }
+  ],
+  "fallbacks": {
+    "miss":{"id":"miss","say":"这个问题我先记下来，我们接着读吧。","action":"question.unanswered"},
+    "unsure":{"id":"unsure","say":"我没听清，可以再说一遍吗？","action":"clarify"},
+    "unknown":{"id":"unknown","say":"我们一起听一遍吧。","action":"replay"},
+    "skip":{"action":"resume"}
+  },
+  "demoMisses":{"s1":"小舟要去哪个城市？","s2":"没有风还能怎么走？","s3":"小舟最后到哪里了？"},
+  "policy":{"maxFollowUps":1,"scope":"current_and_read","allowExternalFacts":false}
+}

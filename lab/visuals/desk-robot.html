@@ -1,0 +1,113 @@
+<div id="beside-angle">
+<style>
+#beside-angle{display:grid;gap:12px;--lens:var(--viz-series-1);--book:var(--viz-series-2);--shell:color-mix(in srgb,var(--lens) 14%,var(--background));--edge:color-mix(in srgb,var(--foreground) 50%,var(--background))}
+#beside-angle .plates{display:grid;grid-template-columns:1.12fr 1fr;gap:16px;align-items:center}
+#beside-angle .plates svg{display:block;width:100%;overflow:hidden}
+#beside-angle text{font-size:12px;fill:var(--foreground)}
+#beside-angle .dim{font-size:12px;fill:var(--muted-foreground)}
+#beside-angle .pick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+#beside-angle .nums{display:flex;justify-content:space-between;gap:5px}
+#beside-angle output{font-weight:500}
+#beside-angle .caption{padding-right:65px}
+@media(max-width:590px){#beside-angle .plates,#beside-angle .pick{grid-template-columns:1fr;gap:6px}#beside-angle .plates{justify-items:center}#beside-angle .plates svg{max-width:360px}}
+</style>
+<div class="caption"><h3>桌面机器人 · 镜头摆位</h3><div class="text-muted text-small">试算条件　跨页 44 × 24 cm，水平视场 84°，垂直视场 54°</div></div>
+<div class="plates">
+<svg id="ba-side" role="img" aria-label="机器人面朝摊开的绘本，镜头从头部向下斜拍"></svg>
+<svg id="ba-cam" role="img" aria-label="镜头里的左右书页和取景边界"></svg>
+</div>
+<div class="viz-row tabular-nums" aria-live="polite"><b id="ba-verdict"></b><span id="ba-space"></span></div>
+<div class="pick">
+<label class="form-label"><span class="nums">镜头高度<output class="tabular-nums" for="ba-h"></output></span><input type="range" class="form-range" id="ba-h" min="18" max="35" value="28"></label>
+<label class="form-label"><span class="nums">向下俯角<output class="tabular-nums" for="ba-a"></output></span><input type="range" class="form-range" id="ba-a" min="40" max="66" value="53"></label>
+<label class="form-label"><span class="nums">镜头到近边的水平距离<output class="tabular-nums" for="ba-d"></output></span><input type="range" class="form-range" id="ba-d" min="6" max="22" value="12"></label>
+</div>
+</div>
+<script>
+(()=>{
+ const root=document.getElementById('beside-angle'),el=k=>root.querySelector('#ba-'+k)
+ const inputs=['h','a','d'].map(el)
+ const R=Math.PI/180
+ function draw(){
+   const [h,a,d]=inputs.map((e,i)=>{
+     e.parentNode.querySelector('output').textContent=e.value+(i===1?'°':' cm')
+     return e.valueAsNumber
+   })
+   const near=d,far=d+24,ang=a*R,s=Math.sin(ang),c=Math.cos(ang)
+   const z=y=>h*s+y*c
+   const xHalf=y=>z(y)*Math.tan(42*R)
+   const v=y=>(h*c-y*s)/z(y)/Math.tan(27*R)
+   const missed=[]
+   if(xHalf(d)<22) missed.push('近侧左右书角')
+   if(v(near)>1) missed.push('近边')
+   if(v(far)<-1) missed.push('远边')
+   const ok=!missed.length
+   el('verdict').textContent=ok?'四角均在画面内':missed.join('、')+'出画'
+   el('verdict').style.color=ok?'var(--foreground)':'var(--destructive)'
+   el('space').textContent='近边可拍宽度 '+(xHalf(d)*2).toFixed(1)+' cm'
+   const side=el('side'),cam=el('cam')
+   const w=side.getBoundingClientRect().width,ww=cam.getBoundingClientRect().width
+   if(!w||!ww)return
+   const k=(w-20)/70,x=10+18*k,base=30+41*k,y=base-h*k
+   const make=(node,width,height,markup)=>{
+     node.setAttribute('viewBox','0 0 '+width+' '+height)
+     node.style.height=height+'px'
+     node.innerHTML=markup
+   }
+   const ray=b=>x+h*k/Math.tan(b*R),l=ray(a+27),r=ray(a-27),mid=ray(a)
+   const n=x+near*k,f=x+far*k,bodyW=14*k
+   make(side,w,base+28,`
+     <text x="2" y="15">侧视</text>
+     <text x="${w-2}" text-anchor="end" class="dim" y="15">孩子在右侧 →</text>
+     <path d="M${x} ${y}L${l} ${base}H${r}Z" fill="var(--lens)" fill-opacity=".1" stroke="var(--lens)" stroke-width="1.1"/>
+     <path d="M${x} ${y}L${mid} ${base}" fill="none" stroke="var(--lens)" stroke-dasharray="4 4"/>
+     <path d="M${x} ${y}h50 M${x+26} ${y}A26 26 0 0 1 ${x+26*c} ${y+26*s}" stroke="var(--edge)" fill="none"/>
+     <text x="${x+35}" y="${y+17}">${a}°</text>
+     <g fill="var(--shell)" stroke="var(--edge)">
+       <rect x="${x-bodyW}" y="${y+2*k}" width="${12*k}" height="${base-y-2*k}" rx="${5*k}"/>
+       <rect x="${x-16*k}" y="${base-2*k}" width="${16*k}" height="${2*k}" rx="${k}"/>
+       <rect x="${x-16*k}" y="${y-5*k}" width="${16*k}" height="${11*k}" rx="${5*k}"/>
+       <circle cx="${x-13*k}" cy="${y+.5*k}" r="${2*k}" fill="var(--background)"/>
+       <rect x="${x-8*k}" y="${y-3*k}" width="${7*k}" height="${7*k}" rx="${3*k}" fill="var(--background)"/>
+       <rect x="${x-4.6*k}" y="${y-.8*k}" width="${1.2*k}" height="${2.8*k}" rx="${.6*k}" fill="var(--foreground)" stroke="none"/>
+       <circle cx="${x}" cy="${y}" r="4" fill="var(--lens)" stroke="var(--background)"/>
+     </g>
+     <text x="${x-8*k}" y="${(base+y)/2+3*k}" text-anchor="middle">${h} cm</text>
+     <path d="M1 ${base+3}H${w-2}" stroke="var(--edge)"/>
+     <rect x="${n}" y="${base-3}" width="${f-n}" height="6" rx="2" fill="var(--book)"/>
+     <text x="${(f+n)/2}" y="${base-11}" text-anchor="middle">绘本</text>
+     <path d="M${x} ${base+5}v6m0 -3H${n}m0 -3v6" stroke="var(--edge)" fill="none"/>
+     <text x="${(x+n)/2}" class="dim" y="${base+24}" text-anchor="middle">${d} cm</text>`)
+   const width=ww-14,height=width*Math.tan(27*R)/Math.tan(42*R),cx=ww/2,top=29
+   const p=(xx,yy)=>[cx+xx*width/2/xHalf(yy),top+(1+v(yy))*height/2].join(' ')
+   const book=`M${p(-22,d)}L${p(22,d)}L${p(22,far)}L${p(-22,far)}Z`
+   let lines=''
+   for(let i=0;i<4;i++)for(const xx of [-19,3])lines+='M'+p(xx,d+4+i*2)+'L'+p(xx+(i===3?9:15),d+4+i*2)
+   make(cam,ww,top+height+24,`
+     <text x="7" y="15">相机取景</text>
+     <text x="${ww-7}" y="15" class="dim" text-anchor="end">远边 · 靠孩子</text>
+     <defs><clipPath id="ba-crop"><rect x="7" y="${top}" width="${width}" height="${height}"/></clipPath></defs>
+     <g clip-path="url(#ba-crop)">
+       <path d="${book}" fill="var(--book)" fill-opacity=".15" stroke="var(--book)" stroke-width="1.6"/>
+       <path d="M${p(0,near)}L${p(0,far)} ${lines}" fill="none" stroke="var(--book)" stroke-width="1.1"/>
+       <path d="M${p(-17,d+14)}L${p(-3,d+14)}L${p(-6,d+17)}L${p(-14,d+17)}Z M${p(-10,d+18)}L${p(-10,d+22)}L${p(-5,d+18)}Z" fill="var(--book)"/>
+       <path d="M${p(3,d+14)}L${p(8,d+20)}L${p(12,d+17)}L${p(15,d+21)}L${p(19,d+14)}Z" fill="var(--book)"/>
+     </g>
+     <rect x="7" y="${top}" width="${width}" height="${height}" fill="none" stroke="${ok?'var(--lens)':'var(--destructive)'}" stroke-width="1.6"/>
+     <text x="${cx}" y="${height+top+18}" class="dim" text-anchor="middle">近边 · 靠机器人</text>`)
+ }
+ function restore(state){
+   const values=state?.privateContent?.angles
+   inputs.forEach((e,i)=>{e.value=Number.isFinite(values?.[i])?values[i]:e.defaultValue})
+   draw()
+ }
+ inputs.forEach(e=>{
+   e.oninput=draw
+   e.onchange=()=>window.openai?.setWidgetState?.({modelContent:null,privateContent:{angles:inputs.map(i=>i.valueAsNumber)}})?.catch(()=>{})
+ })
+ window.addEventListener('openai:set_globals',e=>{if(e.detail?.globals&&'widgetState' in e.detail.globals)restore(e.detail.globals.widgetState)})
+ restore(window.openai?.widgetState)
+ let last=0
+ new ResizeObserver(entries=>{const w=entries[0].contentRect.width;if(w!==last){last=w;draw()}}).observe(root)
+})()
+</script>

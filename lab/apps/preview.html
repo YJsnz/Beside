@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Beside 伴读 · 家长与教师</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#eef3ef;color:#182f31;font:15px/1.6 "Microsoft YaHei",sans-serif}
+button,input,textarea,select{font:inherit;color:inherit}button{border:none;background:none;cursor:pointer;padding:0;text-align:left;min-height:40px}
+button:hover{filter:brightness(.94);color:var(--accent)}button:focus-visible,a:focus-visible{outline:3px solid #db8530;outline-offset:2px}
+h1,h2,h3,p{margin:0}h1{font:700 25px/1.35 Bahnschrift,"Microsoft YaHei",sans-serif}h2{font-size:23px;line-height:1.45}h3{font-size:17px}
+small,.meta,footer{font-size:13px;color:#52666c}b,strong{font-weight:650}
+header,main,footer,.toggle{width:min(940px,95%);margin:auto}
+header,.bar,.row,.line,.label,.nav,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{padding:28px 2px 20px}header .meta{margin-top:3px}header a{color:#266553;text-underline-offset:4px}footer{padding:18px 0 24px;flex-wrap:wrap}
+main{display:grid;grid-template-columns:1fr 1fr;gap:30px}
+section{--accent:#137258;--soft:#e1f5ea;--paper:#f7fbf8;min-width:0}
+#t{--accent:#275caa;--soft:#e6efff;--paper:#f6f8fc}
+.label{padding:0 6px 10px;color:var(--accent)}
+.label small{letter-spacing:1px;font:600 12px Bahnschrift,sans-serif}
+.phone{border:5px solid white;background:var(--paper);border-radius:32px;overflow:hidden;box-shadow:0 10px 28px #123c3010;display:flex;flex-direction:column;height:clamp(620px,76vh,820px)}
+.bar{padding:13px 19px 8px;flex:none}.bar button{display:flex;align-items:center;gap:9px;font-size:17px;font-weight:bold}
+.ico{height:21px;width:21px;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.8;fill:none;flex:none}
+.badge,.iconbox{color:var(--accent);background:var(--soft);display:grid;place-items:center;border-radius:14px;width:39px;height:39px;flex:none}
+.badge{border-radius:50%}.alert{position:relative;min-width:44px;justify-content:center}.alert i{font-style:normal;position:absolute;top:0;right:0;font-size:11px;min-width:18px;text-align:center;background:#be4823;color:white;border-radius:12px}
+.view{overflow:auto;padding:5px 19px 20px;scrollbar-width:thin;flex:1;overscroll-behavior:contain}
+.nav{padding:10px 0;background:white;gap:0;border-top:1px solid #e7efef}
+.nav button{flex:1;display:grid;justify-items:center;gap:3px;font-size:13px;color:#52666c}
+.nav button[aria-current=true]{font-weight:700;color:var(--accent)}
+.nav button span{border-radius:22px;padding:3px 13px;display:grid;place-items:center}
+.nav button[aria-current=true] span{background:var(--soft)}
+.hero{border-radius:22px;overflow:hidden;margin:6px 0 14px;background:var(--soft)}
+.cover{display:block;width:100%;height:clamp(112px,15vh,144px);object-fit:cover;object-position:50% 53%}
+.inside{padding:15px 18px 17px}.line{flex-wrap:wrap;gap:7px}
+.mark{font-size:12px;font-weight:600;padding:3px 9px;border-radius:10px;background:white;color:var(--accent)}
+.hero h2{margin:5px 0}.hero small{color:#435968}
+.primary,.secondary{display:block;width:100%;border-radius:14px;padding:10px;text-align:center;margin-top:12px;background:var(--accent);color:white;font-weight:650}
+.primary:hover{color:white}.secondary{background:var(--soft);color:var(--accent)}
+.row{background:white;border-radius:17px;margin:9px 0;width:100%;padding:14px;min-height:72px;gap:11px}
+.row>span:nth-child(2){flex:1;min-width:0;overflow-wrap:anywhere}.row b,.row small{display:block}.row small{margin-top:3px}.row>span:last-child{color:#71838a;font-size:22px}
+.heading{margin:13px 0 7px}.note,.message{padding:14px 15px;border-radius:16px;background:white;margin:10px 0;overflow-wrap:anywhere}.note p,.message p{margin-top:5px}
+.message.mine{background:var(--soft);margin-left:26px}.message.other{margin-right:26px}.highlight{background:#fff3cf}
+.meter{border-radius:8px;height:12px;display:flex;gap:3px;overflow:hidden;margin:18px 0 12px}.meter span{background:var(--accent)}.meter span+span{background:#78b2f3}.meter span:last-child{background:#fff}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.stats b{display:block;font:700 24px Bahnschrift,sans-serif}
+#t .hero h2{color:#183c74}.back{font-size:14px;color:var(--accent);font-weight:bold;margin-bottom:4px}
+textarea,select{background:white;resize:vertical;border:1px solid #cad8d7;border-radius:12px;width:100%;margin-top:6px;padding:11px;font-size:16px}
+.form{margin-top:15px}label{display:block;margin:12px 0}
+.toggle{display:none} .empty{padding:20px 0;line-height:1.8}
+@media(max-width:760px){
+ main,header,footer,.toggle{width:min(98%,480px)}main{display:block}header{padding:15px 8px}header a,.label{display:none}header h1{font-size:20px}.toggle{display:flex;margin-bottom:8px;background:#e2eae3;border-radius:19px;padding:4px}
+ .toggle button{width:50%;text-align:center;border-radius:15px;font-weight:bold}.toggle [aria-pressed=true]{background:white}
+ section:not(.active){display:none}.phone{height:clamp(530px,calc(100dvh - 162px),815px);border-width:3px}.bar{padding:9px 13px}.view{padding:4px 12px 16px}.cover{height:125px}footer{padding:10px}
+}
+</style>
+<header><div><h1>Beside 伴读</h1><div class="meta">从《小舟等风》的问题详情给老师留言。</div></div><a href="../storypack/boat/preview.html">试听绘本 ↗</a></header>
+<div class="toggle"><button data-role="p" aria-pressed="true">家长端</button><button data-role="t" aria-pressed="false">教师端</button></div>
+<main>
+<section id="p" class="active"><div class="label"><strong>家长端</strong><small>01　FAMILY</small></div><div class="phone"></div></section>
+<section id="t"><div class="label"><strong>教师端</strong><small>02　TEACHER</small></div><div class="phone"></div></section>
+</main>
+<footer><span>仅使用本地示例数据，留言不会发给真实用户。刷新会清空体验记录。</span><span>页面讨论稿　v0.3</span></footer>
+<script>
+const icons={
+ home:'M3 10 12 3l9 7v10H3z M9 20v-7h6v7',
+ book:'M12 6Q6 3 2 5v14q4-2 10 1 6-3 10-1V5q-4-2-10 1v14',
+ chat:'M4 4h16v13H9l-5 4z M8 9h8M8 13h4',
+ growth:'M12 21v-9Q2 13 3 4q9-1 9 8 0-7 9-7 1 9-9 9M5 21h14',
+ users:'M10 5a3.5 3.5 0 1 1-6 3.5A3.5 3.5 0 0 1 10 5M2 20q0-6 5.5-6t6 6M15 5q6 3 0 6m2 3q5 1 5 6',
+ task:'M6 4H4v17h16V4h-2M9 3h6v4H9zM8 13l3 3 5-5',
+ bell:'M4 17h16l-2-4V9a6 6 0 0 0-12 0v4zM10 20q2 2 4 0',
+ heart:'M12 20Q-2 11 4 5q4-3 8 2 4-5 8-2 6 6-8 15z',
+ card:'M2 5h20v14H2zM6 10h4m-4 4h6m4-5q3 3 0 6',
+ robot:'M4 7h16v13H4zM12 3v4M9 12v2m6-2v2M2 12v3m20-3v3',
+ plus:'M12 4v16M4 12h16',
+ grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z'
+}
+const icon=k=>'<svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="'+icons[k]+'"/></svg>'
+const tabs={p:[['home','今天'],['book','绘本'],['chat','互动'],['growth','成长'],['users','家庭']],t:[['grid','工作台'],['task','任务'],['users','班级'],['book','绘本'],['chat','共读']]}
+const state={p:{tab:0,stack:[]},t:{tab:0,stack:[]}}
+const threads={task:[],question:[]},drafts={}
+const title='没有风还能怎么走？',book='小舟等风'
+let allowed=true,review=false,active='p',examplePublished=false,notice=false
+const current=r=>state[r].stack.at(-1)||'root'
+const $=id=>document.getElementById(id)
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const row=(action,i,text,desc='')=>'<button class="row" data-go="'+action+'"><span class="iconbox">'+icon(i)+'</span><span><b>'+text+'</b><small>'+desc+'</small></span><span>›</span></button>'
+const button=(go,text,style='primary')=>'<button class="'+style+'" data-go="'+go+'">'+text+'</button>'
+const note=(s,t='')=>'<div class="note"><b>'+s+'</b><p>'+t+'</p></div>'
+const heading=s=>'<h3 class="heading">'+s+'</h3>'
+const cover='<img class="cover" alt="白帆小舟停在桥下" src="../storypack/boat/p2.svg">'
+const hero=(html,art=false)=>'<div class="hero">'+(art?cover:'')+'<div class="inside">'+html+'</div></div>'
+const status=()=>!allowed?'仅家庭可见':review?'补答待审核':'待补答'
+const questionRow=r=>r==='t'&&!allowed?'':row('question','chat',title,'小舟等风 · 第 2 页　'+status())
+const taskRow=()=>row('task','task','《小舟等风》第 1–3 页','王老师 · 周五前完成')
+const quick=(r,k)=>row(k+'Thread','chat',r==='p'?'给王老师留言':'给小雨家长留言',k==='task'?'只讨论这份个人任务':'仅讨论这个问题，孩子听不到')
+const banner=()=>hero('<div class="line"><b>今日任务</b><span class="mark">机器人已准备</span></div><h2>小舟等风</h2><small>小雨读到第 2 页了　·　共 3 页</small>'+button('task','查看任务'),true)
+const nextTask=()=>examplePublished?row("nextTask","task","下周 · 再读《小舟等风》",esc(examplePublished)+" · 下周一开始"):""
+const stats=(link=true)=>hero('<div class="line"><b>本周阅读</b><span class="mark">一年级一班</span></div><h2>小舟等风</h2><small>基础朗读 · 第 1–3 页 · 周五截止</small><div class="meter"><span style="flex:18"></span><span style="flex:8"></span><span style="flex:4"></span></div><div class="stats"><div><b>18</b>已完成</div><div><b>8</b>阅读中</div><div><b>4</b>未开始</div></div>'+(link?button('progress','查看全班进度','secondary'):''))
+function home(r){
+ const i=state[r].tab
+ if(r==='p')return [
+  banner()+nextTask()+heading('小雨想知道')+questionRow(r)+row('records','growth','成长记录','近 7 天的任务与朗读'),
+  '<h2>孩子的绘本</h2>'+hero('<h3>小舟等风</h3><small>中文 · 已绑书贴 · 可离线</small>'+button('book','查看绘本'),true)+row('device','robot','设备上的绘本','书贴与离线资源'),
+  '<h2>一起聊聊</h2>'+heading('孩子的问题')+questionRow(r)+heading('家庭互动')+row('familyRead','book','亲子共读','跟着第 2 页的提问脚本，一起读')+row('audio','heart','亲情留言','仅家人和机器人可以收听'),
+  '<h2>阅读成长</h2>'+hero('<small>本周已读</small><h2>42 分钟</h2>故事 28 分钟 · 科普 14 分钟'+button('report','查看阅读周报'))+row('records','growth','近 7 天记录','任务、朗读与亲情留言'),
+  '<h2>我的家庭</h2>'+row('profile','users','小雨 · 一年级一班','儿童档案与班级')+row('nfc','card','儿童身份卡','刷卡选人或使用按键')+row('device','robot','客厅的伴读机器人','在线 · 最近同步 18:30')+row('permission','heart','分享与授权',allowed?'已允许老师查看问题文字':'问题仅家庭可见')
+ ][i]
+ return [
+  '<div class="line"><h2>王老师，下午好</h2><button class="back" data-go="create">＋ 发布任务</button></div>'+stats()+heading('今天要处理')+questionRow(r)+row('messages','bell','家校留言','从任务或问题继续沟通')+row('requests','users','入班申请','查看申请与审批进度'),
+  '<h2>阅读任务</h2>'+button('create','＋ 发布新任务')+heading('进行中')+row('progress','task','小舟等风','全班 30 人 · 18 人完成')+(examplePublished?row('published','task','再读《小舟等风》','下周任务 · 示例已发布'):'')+row('levels','growth','任务分层','按难度、篇幅与互动要求调整'),
+  '<h2>一年级一班</h2>'+row('roster','users','班级成员','30 名学生 · 2 位教师')+row('requests','card','入班申请','审核家长为孩子提交的申请')+row('levels','growth','分层与阅读规则','任务建议及未读提醒'),
+  '<h2>绘本资源</h2>'+hero('<h3>小舟等风</h3><small>中文版 · 3 页 · 已通过内容审核</small>'+button('book','查看绘本'),true)+row('produce','plus','制作新绘本','拍照、导入文件或出版社资源'),
+  '<h2>班级共读</h2>'+note('明天聊什么？','只展示家长已授权并通过匿名审核的素材。')+row('discussion','chat','风和小船','匿名素材 · 来自第 3 页')+row('schedule','book','次日编排','设置讨论顺序与引导语')
+ ][i]
+}
+function thread(r,k){
+ if(k==='question'&&!allowed)return note('问题分享已撤回','当前无法查看或继续讨论。')
+ const sample=k==='task'?(r==='p'?'我们周四再完成最后一页，可以吗？':'可以，周五前完成就好。'):(r==='p'?'小雨还想到用桨划船，明天能一起讨论吗？':'可以，我会准备划桨的例子。')
+ return '<h2>家校留言</h2>'+note(k==='task'?'阅读任务 · 小舟等风':'问题 · '+title,'小雨家长 ↔ 王老师 · 一年级一班')+
+ (threads[k].length?threads[k].map(m=>'<div class="message '+(m.by===r?'mine':'other')+'"><small>'+(m.by==='t'?'王老师':'小雨家长')+'</small><p>'+esc(m.text)+'</p></div>').join(''):'<p class="meta">还没有留言。只有双方能看到，机器人不会播报。</p>')+
+ '<form class="form" data-thread="'+k+'"><label>给'+(r==='p'?'王老师':'小雨家长')+'留言<textarea required maxlength="500" rows="2" placeholder="在这里写下想说的话">'+esc(drafts[r+k]||'')+'</textarea></label><div class="line"><button type="button" class="back" data-example="'+esc(sample)+'">填入示例</button><button class="primary" style="width:auto;margin:0;padding-inline:22px">发送留言</button></div></form>'
+}
+function detail(r,key){
+ const parent=r==='p'
+ if(key.endsWith('Thread'))return thread(r,key.replace('Thread',''))
+ if(key==='messages')return '<h2>消息中心</h2>'+(parent?nextTask():'')+heading('家校留言')+['task','question'].filter(k=>k==='task'||allowed).map(k=>{
+   const last=threads[k].at(-1)
+   return row(k+'Thread','chat',(k==='task'?'任务 · 小舟等风':'问题 · '+title)+(unread(r,k)?' · 未读':''),last?esc(last.text.slice(0,40)):'还没有留言')
+ }).join('')+heading('相关事项')+(parent?taskRow():row('progress','task','小舟等风','查看班级进度'))+questionRow(r)
+ if(key==='task')return '<h2>小雨的阅读任务</h2>'+hero('<h3>小舟等风</h3><p>第 1–3 页　·　基础朗读</p><small>一年级一班　王老师发布　周五截止</small>',true)+note('阅读中 · 已读至第 2 页','完成要求：听完 3 页并回答一个问题。最近同步 18:30。')+quick(r,'task')+questionRow(r)
+ if(key==='question'){
+   if(!parent&&!allowed)return note('问题分享已撤回','此问题和相关留言已不可见。')
+   return '<h2>'+title+'</h2>'+hero('<b>《小舟等风》第 2 页</b><p>风停了，小舟静静地等在桥下。</p><small>小雨提问 · '+status()+'</small>')+
+   (allowed?(parent?'<small>已向王老师分享此问题的文字</small>':'')+quick(r,'question'):note('仅家庭可见','已停止向老师分享此问题。'))+
+   (review?note('补答待审核','审核通过并发布后，孩子才能听到答复。'):button('answer','我来补答'))+(parent?button('permission','管理问题分享','secondary'):'')
+ }
+ if(key==='answer')return '<h2>提交补答</h2>'+note(title,'补答须注明依据，经过审核才能给孩子听。')+
+ '<form data-action="review"><label>给孩子的解释<textarea required rows="3" maxlength="500"></textarea></label><label>资料依据<textarea required rows="2" maxlength="300"></textarea></label><button class="primary">模拟提交审核</button></form>'
+ if(key==='book')return hero('<h2>小舟等风</h2><small>中文　·　3 页</small><p>风停了，小舟在桥下静静地等着。风还会来吗？</p>',true)+note('基础朗读','细节拓展和思考提问按老师的任务规则解锁。')+(parent?row('task','task','查看本书任务'):button('create','用这本书发布任务'))
+ if(key==='nextTask')return '<h2>下周的阅读任务</h2>'+hero('<h3>再读《小舟等风》</h3><p>第 1–3 页 · '+esc(examplePublished)+'</p><small>一年级一班 · 王老师发布</small>',true)+note('下周一开始，周五截止','读完第 1–3 页，回答 1 道题。')+note('等待机器人确认','任务已收到，设备准备情况待同步。本周任务进度不变。')
+ if(key==='create'&&examplePublished)return detail(r,'published')
+ if(key==='create')return '<h2>发布新任务</h2><small>演示预设了书籍、班级与时间</small>'+note('1　选择内容','再读《小舟等风》 · 第 1–3 页')+note('2　班级与对象','一年级一班 · 全班 30 人')+'<label>3　朗读版本<select id="edition"><option>基础朗读</option><option>细节拓展</option><option>思考提问</option></select></label>'+note('4　确认发布范围','下周一开始，周五截止。完成指定篇幅并回答 1 道题。')+button('publish',examplePublished?'查看已发布示例':'模拟发布给本班')
+ if(key==='published')return '<h2>下周任务已发布</h2>'+note('再读《小舟等风》',esc(examplePublished)+' · 一年级一班 · 周五截止')+'<small>家长端可在「今天」或消息中心查看。本次演示只发布一项下周任务。</small>'
+ const pages={
+  records:['成长记录',note('近 7 天','今天 · 《小舟等风》读到第 2 页，用时 8 分钟，提出 1 个问题。')+taskRow()+questionRow(r)+row('audio','heart','上周六 · 亲情留言','已播放')],
+  report:['本周阅读周报',note('阅读时长','本周 42 分钟，上周同期 35 分钟。')+note('读物类型','故事占比从 60% 升至约 67%，科普占比从 40% 降至约 33%。')+note('亲子共读','一起完成了两轮问答。')+questionRow(r)],
+  audio:['亲情留言',note('妈妈的鼓励 · 已播放','“听到你把这一整段读出来，我很开心。”')+'<small>此处只演示文字摘要，家庭语音不会送到教师端。</small>'],
+  familyRead:['亲子共读',note('请家长读给孩子听','小舟停在哪儿？')+'<details class="note"><summary>给孩子一点提示</summary>看一看，小舟上面有什么？</details><details class="note"><summary>家长参考答案</summary>小舟停在桥下。</details>'],
+  profile:['小雨的档案',note('一年级一班','王老师 · 已加入')+row('nfc','card','儿童身份卡')+row('permission','heart','分享与授权')],
+  nfc:['儿童身份卡',note('小雨 · 已登记','在客厅机器人侧面刷卡，听到昵称后放书。')+note('没带卡也能读','按前段或后段键选择孩子，按监听键确认。')+note('换卡与挂失','在绑定的机器人上登记新卡。原卡停用后不可再选人。')],
+  device:['客厅的伴读机器人',note('在线 · 最近同步 18:30','《小舟等风》已准备，可离线播放。')+row('nfc','card','儿童身份卡','小雨 · 已启用')],
+  permission:['分享与授权',note('小雨 · 一年级一班',allowed?'王老师可以看到这条问题的文字，不能收听家庭录音。':'问题仅家庭可见，原讨论已停止。')+note('匿名共读 · 未开启','答疑许可不会自动开放班级展示。')+(allowed?button('revoke','模拟撤回此问题的分享'):'<small>刷新演示可重新开始。</small>')],
+  progress:['小舟等风 · 阅读进度',stats(false)+row('task','task','小雨 · 阅读中','读到第 2 页 · 18:30 同步')+note('提醒建议','4 位同学未开始。发送前还要核对同步时间。')+'<small>示例仅展开一位学生。</small>'],
+  roster:['班级成员',note('一年级一班 · 30 人','仅展示一位学生的示例。')+row('task','users','小雨','查看本班阅读任务')+row('requests','card','入班申请')],
+  requests:['入班申请',note('暂无待审核申请','家长扫码选择孩子并确认授权后，班主任在这里审核。')],
+  levels:['任务分层',note('基础 · 进阶 · 高阶','按难度、篇幅和互动要求分组，手动调整时注明原因。')+note('保留原档','没有足够记录时，不根据离线状态降低档位。')],
+  produce:['制作新绘本',note('选择素材来源','手机逐页拍照、PDF 或批量图片、出版社授权电子稿和配音。')+note('发布前校对','确认版次、页段和朗读顺序，试听音频，核对问题依据后提交审核。')],
+  discussion:['风和小船',note('匿名素材 · 已获许可','风吹过来时，白帆会有什么变化？')+row('schedule','book','查看明日编排')],
+  schedule:['明天的共读',note('1　先观察','一起看第 3 页，找出白帆的变化。')+note('2　再讨论','风吹过来时，白帆会有什么变化？')+'<small>正式发布前重新检查素材许可。</small>']
+ }
+ const data=pages[key]
+ return '<h2>'+data[0]+'</h2>'+data[1]
+}
+function unread(r,k){return (k!=='question'||allowed)&&threads[k].some(m=>m.by!==r&&!m.read)}
+function count(r){return ['task','question'].filter(k=>unread(r,k)).length}
+function update(){
+ for(const r of ['p','t']){
+  const badge=$(r).querySelector('.alert'),n=count(r)+Number(r==="p"&&notice)
+  badge.innerHTML=icon('bell')+(n?'<i>'+n+'</i>':'')
+  badge.setAttribute('aria-label','消息中心，'+n+' 项未读')
+  const sw=document.querySelector('[data-role="'+r+'"]')
+  sw.textContent=(r==='p'?'家长端':'教师端')+(n?' · '+n+' 未读':'')
+  sw.setAttribute('aria-pressed',String(active===r))
+  $(r).classList.toggle('active',active===r)
+ }
+}
+function read(r){
+ const key=current(r)
+ if(!key.endsWith('Thread')||(!allowed&&key==='questionThread'))return
+ for(const m of threads[key.replace('Thread','')])if(m.by!==r)m.read=true
+}
+function draw(r,keep=false){
+ const pane=$(r).querySelector('.phone'),key=current(r),tab=state[r].tab
+ const old=pane.querySelector('.view')?.scrollTop||0
+ const visible=matchMedia('(min-width:761px)').matches||active===r
+ if(visible)read(r)
+ pane.innerHTML='<div class="bar"><button data-go="'+(r==='p'?'profile':'roster')+'"><span class="badge">'+icon('users')+'</span>'+(r==='p'?'小雨':'一年级一班')+' ›</button><button class="alert" data-go="messages" aria-label="消息中心"></button></div>'+
+ '<div class="view">'+(key==='root'?home(r):'<button class="back" data-go="back">‹ 返回</button>'+detail(r,key))+'</div>'+
+ '<nav class="nav" aria-label="'+(r==='p'?'家长':'教师')+'主导航">'+tabs[r].map(([k,t],i)=>'<button data-tab="'+i+'" aria-current="'+(tab===i)+'"><span>'+icon(k)+'</span>'+t+'</button>').join('')+'</nav>'
+ const view=pane.querySelector('.view')
+ if(keep)view.scrollTop=old
+ if(key.endsWith('Thread'))view.scrollTop=view.scrollHeight
+}
+function go(r,k){
+ const st=state[r]
+ if(r==='p'&&k==='nextTask')notice=false
+ if(k==='back')st.stack.pop()
+ else if(k==='publish'){
+  if(!examplePublished){
+   examplePublished=$('edition').value
+   notice=true
+   if(['root','messages'].includes(current('p')))draw('p',true)
+  }
+  st.stack=['published']
+ }else if(k==='revoke'){
+  allowed=false;threads.question=[];delete drafts.pquestion;delete drafts.tquestion
+  for(const role of ['p','t']){
+    if(['questionThread','answer'].includes(current(role)))state[role].stack=[]
+    draw(role)
+  }
+  update();return
+ }else if(current(r)!==k)st.stack.push(k)
+ draw(r);update()
+}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button');if(!b)return
+ const r=b.closest('section')?.id,d=b.dataset
+ if(d.role){active=d.role;read(active);update();const v=$(active).querySelector('.view');if(current(active).endsWith('Thread'))v.scrollTop=v.scrollHeight}
+ else if(d.tab!==undefined){state[r]={tab:+d.tab,stack:[]};draw(r);update()}
+ else if(d.go)go(r,d.go)
+ else if(d.example){const ta=b.form.querySelector('textarea');ta.value=d.example;ta.dispatchEvent(new Event('input',{bubbles:true}));ta.focus()}
+})
+document.addEventListener('input',e=>{
+ const f=e.target.closest('form[data-thread]')
+ if(f)drafts[f.closest('section').id+f.dataset.thread]=e.target.value
+})
+document.addEventListener('submit',e=>{
+ e.preventDefault()
+ const f=e.target,r=f.closest('section').id,other=r==='p'?'t':'p',k=f.dataset.thread
+ if(f.dataset.action==='review'){
+  review=true;state[r].stack.pop();draw(r)
+  if(['question','root','messages'].includes(current(other)))draw(other,true)
+ }else{
+  const text=f.querySelector('textarea').value.trim()
+  if(!text||(k==='question'&&!allowed))return
+  threads[k].push({text,by:r,read:false});delete drafts[r+k]
+  draw(r)
+  if([k+'Thread','messages'].includes(current(other)))draw(other,true)
+ }
+ update()
+})
+draw('p');draw('t');update()
+</script></html>

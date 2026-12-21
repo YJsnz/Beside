@@ -1,0 +1,77 @@
+<div id="beside-scene">
+  <style>
+    #beside-scene{display:grid;gap:14px}
+    #beside-scene .story{display:grid;gap:8px}
+    #beside-scene .roles{display:grid;gap:12px}
+    #beside-scene .voice{display:grid;grid-template-columns:5.2em 1fr;align-items:baseline;gap:8px}
+    #beside-scene .who{display:flex;align-items:center;gap:6px;font-weight:500;color:var(--muted-foreground)}
+    #beside-scene .cue{padding:12px 14px;background:color-mix(in srgb,var(--viz-series-1) 10%,var(--background));border-radius:12px}
+    #beside-scene .footer{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+    #beside-scene .cue p{margin-top:5px}
+    #beside-scene h2{padding-right:68px}
+    @media(max-width:410px){#beside-scene .voice{grid-template-columns:1fr;gap:2px}}
+  </style>
+  <div class="story">
+    <h2>《小舟等风》的一次伴读</h2>
+    <div class="viz-row">
+      <span class="text-small text-muted tabular-nums" id="beside-count"></span>
+      <span class="viz-badge" id="beside-net"></span>
+      <span class="text-small text-muted">情景模拟</span>
+    </div>
+    <div class="progress" role="progressbar" aria-label="演示步骤" aria-valuemin="1" aria-valuemax="7" aria-valuenow="1"><div class="progress-bar"></div></div>
+  </div>
+  <div id="beside-live" aria-live="polite" class="roles">
+    <div class="cue"><h3 id="beside-title"></h3><p id="beside-child"></p></div>
+    <div class="voice"><span class="who"><i data-lucide="heart" aria-hidden="true"></i>家长</span><span id="beside-parent"></span></div>
+    <div class="voice"><span class="who"><i data-lucide="book-open" aria-hidden="true"></i>老师</span><span id="beside-teacher"></span></div>
+    <div class="voice"><span class="who"><i data-lucide="server" aria-hidden="true"></i>服务端</span><span id="beside-server"></span></div>
+  </div>
+  <hr>
+  <label class="form-check form-switch"><input class="form-check-input" type="checkbox" id="beside-permit" checked><span class="form-check-label">允许任课老师收到问题文字</span></label>
+  <div class="footer">
+    <button class="btn" type="button" id="beside-prev">上一步</button>
+    <button class="btn btn-primary" type="button" id="beside-next">放上绘本</button>
+  </div>
+</div>
+<script>
+(()=>{
+  const host=document.getElementById('beside-scene')
+  const el=k=>host.querySelector('#beside-'+k)
+  let pos=0
+  function draw(){
+    const yes=el('permit').checked
+    const rows=[
+      ['老师布置第 1–3 页','设备已下载并校验好绘本，等孩子放书。','书贴已绑定，可以离线听。','任务已发布，设备已准备。','保存任务版本和家庭授权范围。','放上绘本'],
+      ['孩子读到第 2 页','「风停了，小舟静静地等在桥下。」','今天的故事显示正在阅读。','本次任务显示阅读中。','收到本次阅读的开始和进度。','断网后问「小舟在哪里」'],
+      ['本书里找到了答案','「小舟在桥下。」设备从第 2 页找到原文，答完接着读。','显示上次同步到的第 2 页。','状态待同步，保留上次进度。','暂时没有新消息，阅读仍在本地继续。','再问「没有风还能怎么走」'],
+      ['书里没写，先记下来','「这个问题我先记下来，我们接着读吧。」问题保存在设备上。','还没有收到新问题。','没有新增待办。','尚未收到离线记录，不生成答案。','恢复网络并重复补传'],
+      ['两次上传，只记一条','设备收到确认，问题已送达。','在互动页看到「没有风还能怎么走？」。',yes?'待答列表新增一个问题，附第 2 页文字。':'只能看任务进度，看不到问题。',yes?'家长和老师收到同一待办，没有向老师发送孩子的原音。':'只生成家庭待办，不向老师投递。',yes?'老师提交补答':'家长提交补答'],
+      ['真人补答，等待审核','孩子可以继续听故事，草稿暂不能播放。','补答进度显示待审核。',yes?'已提交「还可以用桨划船」和补充资料。':'未获答疑许可，看不到家庭草稿。','审核员核对新增资料与适用范围，原书没有这句话。','审核通过，再问一次'],
+      ['再读到这里时有了答复','「还可以用桨划船。」设备使用已审核的补充知识。','可以查看答复和出处，或回一句鼓励。',yes?'问题已解决。未经另行授权，班级看板没有该问题。':'只显示任务进度，不显示问题或回复。','发布去除个人信息的知识条目，家庭对话不进入共读看板。','从头演示']
+    ]
+    const row=rows[pos]
+    ;['title','child','parent','teacher','server','next'].forEach((k,i)=>el(k).textContent=row[i])
+    el('net').textContent=pos===2||pos===3?'设备离线':'设备在线'
+    el('count').textContent=(pos+1)+' / '+rows.length
+    el('prev').disabled=pos===0
+    host.querySelector('.progress').setAttribute('aria-valuenow',pos+1)
+    host.querySelector('.progress-bar').style.width=((pos+1)*100/rows.length)+'%'
+  }
+  function restore(s){
+    const u=s?.privateContent
+    pos=Number.isInteger(u?.position)&&u.position>=0&&u.position<=6?u.position:0
+    el('permit').checked=u?.permission!==false
+    draw()
+  }
+  function change(n){
+    pos=n
+    draw()
+    window.openai?.setWidgetState?.({modelContent:null,privateContent:{position:pos,permission:el('permit').checked}})?.catch(()=>{})
+  }
+  el('prev').onclick=()=>change(Math.max(0,pos-1))
+  el('next').onclick=()=>change((pos+1)%7)
+  el('permit').onchange=()=>change(Math.min(pos,4))
+  window.addEventListener('openai:set_globals',e=>{if(e.detail?.globals&&'widgetState' in e.detail.globals)restore(e.detail.globals.widgetState)})
+  restore(window.openai?.widgetState)
+})()
+</script>

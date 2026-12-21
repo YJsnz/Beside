@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "type": "question.unanswered",
+  "eventId": "evt-003",
+  "deviceId": "reader-demo",
+  "bindingId": "binding-demo",
+  "profileId": "profile-demo",
+  "childId": "child-demo",
+  "assignmentId": "assignment-demo",
+  "taskRevision": 1,
+  "sessionId": "session-demo",
+  "seq": 3,
+  "occurredAt": "2026-12-21T10:02:00Z",
+  "anchor": {"bookId": "boat", "editionId": "zh-1", "segmentId": "s2"},
+  "payload": {"questionId": "q-demo", "text": "没有风还能怎么走？", "scope": "book"}
+}

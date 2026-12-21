@@ -1,0 +1,12 @@
+{
+  "textGeneration": {
+    "provider": "deepseek",
+    "baseUrl": "https://api.deepseek.com",
+    "apiKeyEnv": "DEEPSEEK_API_KEY",
+    "model": "deepseek-flash",
+    "realtime": {
+      "thinking": {"type": "disabled"},
+      "stream": true
+    }
+  }
+}

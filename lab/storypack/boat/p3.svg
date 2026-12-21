@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 325" role="img" aria-label="风又吹起白帆。">
+<rect width="600" height="325" fill="#c3e9ed"/>
+<circle cx="471" cy="74" r="38" fill="#ffd062"/>
+<path fill="#fffef8" d="M33 79q2-15 27-15c5-32 58-29 65 0q25-3 33 15zM337 53q4-8 16-8c6-19 35-20 38 1q17-2 23 7z"/>
+<path fill="#96cdb6" d="M0 139q87-66 199 24t180-12Q460 52 600 144v106H0Z"/>
+<path fill="#529f88" d="M0 177q86-66 198 10T400 172q111-74 200-5v75H0Z"/>
+<path fill="#247b69" d="M0 163q84 2 113 33Q225 227 448 202q108-49 152-31v83H0z"/>
+<rect y="218" width="600" height="107" fill="#63bbb7"/>
+<path fill="#399e98" d="M0 277q146 45 330 5t270 7v36H0z"/>
+<g fill="none" stroke="#e8f6ee" stroke-linecap="round" stroke-width="3">
+<path d="M33 281h73m-51 12h20m326-27h92m-20 33h33m-301-8h77m-31 12h18m120-68h13M85 238h41"/>
+</g>
+<path d="M18 105h170q30 0 30-20t-32-13M92 133h156q30 0 30 17T250 164m54-77h81" stroke="#fffef8" stroke-width="5" fill="none" stroke-linecap="round"/>
+<g transform="translate(386 0)">
+<path d="M-4 237V126" stroke="#14473f" stroke-width="5" stroke-linecap="round"/>
+<path id="mast-flag" d="M-5 126l-38 10 38 8z" fill="#dd5145"/>
+<path fill="#fffef8" d="M3 145q56 27 69 76-23-10-69-4Z"/>
+<path fill="#fffef8" d="M-11 154l-50 65q26-8 50-1z"/>
+<path fill="#14473f" d="M-95 226q80 10 190-3l-30 32H-62z"/>
+<path fill="#dd7954" d="M-84 237q64 7 165-2l-16 16H-63z"/>
+<path d="M-67 257h141m-94 9h54" stroke="#e8f6ee" fill="none" stroke-width="3" stroke-linecap="round"/>
+</g>
+</svg>
