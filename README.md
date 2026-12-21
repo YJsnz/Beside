@@ -2,7 +2,7 @@
 
 设计稿 v0.5 ｜ 依据 [项目需求](docs/伴读项目需求.xlsx) 的 Sheet1 第 2–35 行、[硬件 BOM](docs/硬件BOM表.md) 和[追加范围](docs/requirements.md#追加范围)。已有目录规划、双端原型、交互样书、架构设计与首批数据库建表脚本，尚无可部署服务、鸿蒙应用或板端固件。
 
-**[工程目录、模块职责与开发顺序](docs/project-layout.md)** · [跨端验收计划](tests/README.md) · [双端原型](lab/apps/preview.html) · [家校协作](software/README.md)
+**[TODO 与构建进度](TODO.md)** · [工程目录、模块职责与开发顺序](docs/project-layout.md) · [跨端验收计划](tests/README.md) · [双端原型](lab/apps/preview.html) · [家校协作](software/README.md)
 
 **孩子放上一本纸质绘本就能开始。** 即使手机在家长手里、网络断开，已准备好的绘本仍能听、能停、能接着读。联网后，家长看到孩子今天好奇什么，老师知道哪些问题值得明天一起读。
 
