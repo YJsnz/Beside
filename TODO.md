@@ -72,7 +72,7 @@
 - [ ] SYS-02 服务 · 建立空库迁移入口 → 新测试库能按顺序建表，重复启动不重复建表。
 - [ ] SYS-03 服务 · 持久化变更与待通知记录 → 模拟业务事务回滚，收件箱无孤立通知。
 - [ ] SYS-04 服务 · 启动后台任务消费者 → 中途崩溃后重试同一任务，业务结果只有一份。
-- [ ] SYS-05 设备 · 建立 Linux 阅读程序入口 → 在开发机加载模拟适配器，退出后资源可重新打开。
+- [x] SYS-05 设备 · 建立 Linux 阅读程序入口 → 在开发机加载模拟适配器，退出后资源可重新打开。
 - [ ] SYS-06 家长 · 建立独立鸿蒙工程 → 可构建、安装并启动，移除旧项目目录后仍可构建。
 - [ ] SYS-07 共享 · 提取旧版视觉资源与样式 → 通用组件可独立引用，资源路径不指向旧工程。
 - [ ] SYS-08 共享 · 实现应用会话存储 → 同一账号在两个应用中令牌和退出状态互不影响。
@@ -444,6 +444,7 @@
 | 2026-12-25 | SSH-01 | Windows OpenSSH、K1 Mini 真机 | 从开发机终端核对设备树型号为 Rockchip RK3568 KICKPI K1Mini Board。/etc/os-release 为 Ubuntu 24.04.5 LTS，内核 6.1.141 aarch64。wlan0 已连接且为默认路由，systemctl is-active ssh 返回 active。 |
 | 2026-12-25 | SSH-02 | Windows OpenSSH、K1 Mini 真机 | 两次连接均启用 StrictHostKeyChecking=yes，以开发机已信任的主机密钥验证。首个会话退出后禁用连接复用重新登录，设备树型号和 uname -mr 一致，SSH 服务仍为 active。仅执行只读检查。 |
 | 2026-12-25 | SSH-03 | Windows、K1 Mini | SCP 传输 2725402 字节样包至新建私有临时目录，双端 SHA-256 一致（dad0ed797dbc…），仅移除本次文件及空目录，确认路径已消失。 |
+| 2026-12-25 | SYS-05 | Windows | 两次运行 `python device/reader/main.py lab/storypack/boat/boat.storypack.zip --simulate --segment s2` 均读取 103104 帧并正常退出，未知段返回 2。 |
 
 ## 首次推送的提交编号对照
 
