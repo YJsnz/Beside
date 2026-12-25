@@ -56,6 +56,7 @@
 - [ ] HW-06 真机 · 验证相机视野 → 实际跨页四角可见，记录俯角、距离、遮挡和光照条件。
 - [ ] HW-07 真机 · 比较板端与获准云端语音识别 → 同一测试集记录转写正确率、末字至首声延迟、超时与回退，单列样本来源。
 - [ ] HW-08 真机 · 持续运行读卡、录放和下载 → 报告测试时长、内存峰值、温度、掉音与异常重启情况。
+- [x] HW-09 真机 · Ubuntu 短时性能摸底 → 记录 CPU 单核与并行负载、内存、磁盘、温度和 GPU/NPU 探测结果，注明方法、限制及未测项。
 
 ### LOC 静默翻页
 
@@ -446,6 +447,7 @@
 | 2026-12-25 | SSH-03 | Windows、K1 Mini | SCP 传输 2725402 字节样包至新建私有临时目录，双端 SHA-256 一致（dad0ed797dbc…），仅移除本次文件及空目录，确认路径已消失。 |
 | 2026-12-25 | SYS-05 | Windows | 两次运行 `python device/reader/main.py lab/storypack/boat/boat.storypack.zip --simulate --segment s2` 均读取 103104 帧并正常退出，未知段返回 2。 |
 | 2026-12-25 | SSH-04 | K1 Mini、Ubuntu 24.04.5 | SCP 校验 cbee4f0 入口和样包，运行 `python3 -B main.py boat.storypack.zip --simulate --segment s2`，构建 d16b5a5762cd 读取 103104 帧，退出码 0，无残留程序，已清理。未测试扬声器。 |
+| 2026-12-25 | HW-09 | K1 Mini、Ubuntu | 在约定开发目录运行 `python3 -Bu tests/hardware/baseline.py`，两轮完成，CPU 负载采样最高 68.8°C，OpenCL 回读一致，复测 MobileNet 100 次 P95 为 5.07 ms。见 [真机记录](tests/hardware/README.md)。 |
 
 ## 首次推送的提交编号对照
 
