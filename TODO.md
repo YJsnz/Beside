@@ -44,7 +44,7 @@
 - [x] SSH-01 运维 · 核对开发板型号、系统镜像及可用网络 → 从本机控制台确认目标主机身份与 SSH 服务状态，记录脱敏环境。
 - [x] SSH-02 运维 · 通过 SSH 登录 K1 Mini → 核对主机指纹后只读检查系统与架构，断开重连成功。凭据和主机配置只保存在开发机。
 - [x] SSH-03 运维 · 在隔离目录传输测试文件 → 两端校验值相同，清理后既有板端文件不变。
-- [ ] SSH-04 运维 · 远程启动指定版本的阅读程序 → 日志可识别构建版本，正常退出后没有残留进程。
+- [x] SSH-04 运维 · 远程启动指定版本的阅读程序 → 日志可识别构建版本，正常退出后没有残留进程。
 
 ### HW 外设与整机
 
@@ -445,6 +445,7 @@
 | 2026-12-25 | SSH-02 | Windows OpenSSH、K1 Mini 真机 | 两次连接均启用 StrictHostKeyChecking=yes，以开发机已信任的主机密钥验证。首个会话退出后禁用连接复用重新登录，设备树型号和 uname -mr 一致，SSH 服务仍为 active。仅执行只读检查。 |
 | 2026-12-25 | SSH-03 | Windows、K1 Mini | SCP 传输 2725402 字节样包至新建私有临时目录，双端 SHA-256 一致（dad0ed797dbc…），仅移除本次文件及空目录，确认路径已消失。 |
 | 2026-12-25 | SYS-05 | Windows | 两次运行 `python device/reader/main.py lab/storypack/boat/boat.storypack.zip --simulate --segment s2` 均读取 103104 帧并正常退出，未知段返回 2。 |
+| 2026-12-25 | SSH-04 | K1 Mini、Ubuntu 24.04.5 | SCP 校验 cbee4f0 入口和样包，运行 `python3 -B main.py boat.storypack.zip --simulate --segment s2`，构建 d16b5a5762cd 读取 103104 帧，退出码 0，无残留程序，已清理。未测试扬声器。 |
 
 ## 首次推送的提交编号对照
 
