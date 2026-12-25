@@ -42,7 +42,7 @@
 ### SSH 真机接入
 
 - [x] SSH-01 运维 · 核对开发板型号、系统镜像及可用网络 → 从本机控制台确认目标主机身份与 SSH 服务状态，记录脱敏环境。
-- [ ] SSH-02 运维 · 通过 SSH 登录 K1 Mini → 核对主机指纹后只读检查系统与架构，断开重连成功。凭据和主机配置只保存在开发机。
+- [x] SSH-02 运维 · 通过 SSH 登录 K1 Mini → 核对主机指纹后只读检查系统与架构，断开重连成功。凭据和主机配置只保存在开发机。
 - [ ] SSH-03 运维 · 在隔离目录传输测试文件 → 两端校验值相同，清理后既有板端文件不变。
 - [ ] SSH-04 运维 · 远程启动指定版本的阅读程序 → 日志可识别构建版本，正常退出后没有残留进程。
 
@@ -428,7 +428,7 @@
 
 ## 待验证
 
-- SSH-02 至 SSH-04 依次验证独立重连、隔离传输和运行程序。GitHub 远端和设备 SSH 连接独立配置，连接地址、密钥与原始调试日志保留在本机。
+- SSH-03 尚未传输测试文件，SSH-04 待阅读程序可用后验证。GitHub 远端和设备 SSH 连接独立配置，连接地址、密钥与原始调试日志保留在本机。
 
 ## 验证记录
 
@@ -442,6 +442,7 @@
 | 2026-12-22 | BASE-04 | Windows 开发机 | 核对 AGENTS 的选题、打勾、受阻、逐项中文提交和 SSH 规则，脚本路径与 origin 一致。`git diff --cached --check` 无格式问题。 |
 | 2026-12-22 | BASE-05 | Windows、GitHub | 逐条对比迁移前后的文件、作者与提交信息，四条提交一致。首次推送后 `git ls-remote origin refs/heads/main` 与本地 HEAD 均为 2ece61e。已核对 AGENTS 的逐项推送、复核和失败处理规则。 |
 | 2026-12-25 | SSH-01 | Windows OpenSSH、K1 Mini 真机 | 从开发机终端核对设备树型号为 Rockchip RK3568 KICKPI K1Mini Board。/etc/os-release 为 Ubuntu 24.04.5 LTS，内核 6.1.141 aarch64。wlan0 已连接且为默认路由，systemctl is-active ssh 返回 active。 |
+| 2026-12-25 | SSH-02 | Windows OpenSSH、K1 Mini 真机 | 两次连接均启用 StrictHostKeyChecking=yes，以开发机已信任的主机密钥验证。首个会话退出后禁用连接复用重新登录，设备树型号和 uname -mr 一致，SSH 服务仍为 active。仅执行只读检查。 |
 
 ## 首次推送的提交编号对照
 
