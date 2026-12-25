@@ -45,6 +45,7 @@
 - [x] SSH-02 运维 · 通过 SSH 登录 K1 Mini → 核对主机指纹后只读检查系统与架构，断开重连成功。凭据和主机配置只保存在开发机。
 - [x] SSH-03 运维 · 在隔离目录传输测试文件 → 两端校验值相同，清理后既有板端文件不变。
 - [x] SSH-04 运维 · 远程启动指定版本的阅读程序 → 日志可识别构建版本，正常退出后没有残留进程。
+- [x] SSH-05 运维 · 同步完整项目至板端开发目录 → 逐文件核对受版本控制的路径和 SHA-256，确认无旧部署残留，板端两项项目检查通过。
 
 ### HW 外设与整机
 
@@ -429,7 +430,7 @@
 
 ## 待验证
 
-- SSH-04 待阅读程序可用后验证。GitHub 远端和设备 SSH 连接独立配置，连接地址、密钥与原始调试日志保留在本机。
+- SSH-01 至 SSH-04 已验证。GitHub 远端和设备 SSH 连接独立配置，连接地址、密钥与原始调试日志保留在本机。
 
 ## 验证记录
 
@@ -448,6 +449,7 @@
 | 2026-12-25 | SYS-05 | Windows | 两次运行 `python device/reader/main.py lab/storypack/boat/boat.storypack.zip --simulate --segment s2` 均读取 103104 帧并正常退出，未知段返回 2。 |
 | 2026-12-25 | SSH-04 | K1 Mini、Ubuntu 24.04.5 | SCP 校验 cbee4f0 入口和样包，运行 `python3 -B main.py boat.storypack.zip --simulate --segment s2`，构建 d16b5a5762cd 读取 103104 帧，退出码 0，无残留程序，已清理。未测试扬声器。 |
 | 2026-12-25 | HW-09 | K1 Mini、Ubuntu | 在约定开发目录运行 `python3 -Bu tests/hardware/baseline.py`，两轮完成，CPU 负载采样最高 68.8°C，OpenCL 回读一致，复测 MobileNet 100 次 P95 为 5.07 ms。见 [真机记录](tests/hardware/README.md)。 |
+| 2026-12-25 | SSH-05 | K1 Mini、Ubuntu | 清点后的三个旧副本由完整项目覆盖，SSH 传输后核对 134 个受控文件路径和 SHA-256，无额外文件。板端运行 check_todo.py、check_layout.py 及模拟阅读 s2 通过。 |
 
 ## 首次推送的提交编号对照
 
