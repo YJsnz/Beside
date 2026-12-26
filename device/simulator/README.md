@@ -17,3 +17,7 @@ device.simulator.buttons.ButtonSimulator 提供 press、release 和 advance，�
 ## 页段识别重放
 
 运行 python -m device.simulator.replay input.json 输出页段动作的 JSON 列表。输入可以是事件数组，或包含 events 数组和可选 initial 初始状态的对象。事件使用 type 字段，select 需提供 book_id，recognize 需提供 book_id、page_id、confident，可选 segment_id。相同页段不会重复输出动作，低置信和其他书的结果会被忽略。每次重放创建独立会话。
+
+## 网络模拟
+
+device.simulator.network.Simulator 使用内存待发队列和模拟接收端。可切换在线状态、注入发送失败或丢失确认。事件仅在收到匹配的确认后移出队列。此模拟不提供重启持久化，SQLite 同事务保存由 SYNC-01 验收。
