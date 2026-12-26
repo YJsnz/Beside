@@ -89,6 +89,20 @@ sequenceDiagram
 
 [查看断网事件样例和八步联调脚本](../lab/scenarios/README.md)
 
+### 阅读事件批量接收
+
+服务端接收核心位于 [reading/events.py](../software/server/app/reading/events.py)。调用方必须先认证设备，使用凭据解析的 deviceId，禁止从请求体取设备身份。当前核心要求自动提交连接，每条事件独立提交。HTTP 鉴权与路由尚待接入。
+
+事件字段为 event_id、session_id、profile_id、seq、kind、occurred_at、payload。标识为不含空白的可打印 ASCII，最长 128 字符。时间必须带时区，服务端转换为 UTC。每批最多 100 条。
+
+| kind | 序号与负载 |
+| --- | --- |
+| started | seq 为 1，payload 包含 pack_id，可选 assignment_id。无分配时须通过独立的自由阅读书包授权检查。 |
+| progress、ended | seq 大于 1，payload 包含 segment_id、offset_ms、effective_ms，时间为非负整数。 |
+| question | seq 大于 1，payload 为空对象。问题正文通过独立授权流程处理。 |
+
+逐条返回 event_id 和 status。accepted、duplicate 可确认出队。retry 保留重试，forbidden 停止投递并检查权限，invalid 隔离排查，conflict 保留冲突记录。相同事件 ID 或会话序号的业务内容不一致时返回 conflict。会话汇总与结束状态由后续顺序处理负责。
+
 ### 故障和冲突
 
 事件存在缺口时先存已收项并请求补齐，汇总按序重算。重复 ID 携带不同内容时拒绝并记录冲突。暂时异常退避重试，授权拒绝停止投递并丢弃被撤回的敏感负载，格式错误隔离并显示可诊断原因。重连先收授权和任务撤销，再补传事件，最后核对提醒。离线期间已取消任务的阅读可保留家庭历史，不自动算作新任务完成。
