@@ -1,0 +1,47 @@
+{
+  "scriptVersion": 1,
+  "title": "池塘纸船",
+  "bookId": "pond-paper-boat",
+  "editionId": "p03-02-original-synthetic-zh-v1",
+  "packRevision": 1,
+  "language": "zh-CN",
+  "narrationId": "zh-cn-local-synthetic-narrator",
+  "usageNotice": "本稿《池塘纸船》为项目原创三页合成测试稿，仅用于 StoryPack 正式三页测试包的编译、清单校验与资源校验；全部文字与音频均为本项目本机合成，不引用任何外部素材。",
+  "rights": {
+    "scope": "项目原创合成测试用途：仅用于 StoryPack 三页测试包编译与校验，不引用任何外部素材。",
+    "expiresAt": "2035-12-31T23:59:59Z",
+    "reviewReference": "P03-02 original synthetic three-page sample"
+  },
+  "sources": [
+    {
+      "id": "p03-02-original-synthetic",
+      "provenance": "本项目原创合成测试稿《池塘纸船》及本机合成中文音频；仅用于 StoryPack 三页测试包编译验证，不引用任何外部素材。"
+    }
+  ],
+  "segments": [
+    {
+      "segmentId": "seg-001",
+      "page": 1,
+      "chapterId": "pond-paper-boat",
+      "text": "池塘边，一只纸船轻轻落在水面上。",
+      "audio": "seg-001.wav",
+      "sourceId": "p03-02-original-synthetic"
+    },
+    {
+      "segmentId": "seg-002",
+      "page": 2,
+      "chapterId": "pond-paper-boat",
+      "text": "微风吹过，纸船摇摇晃晃地漂向荷叶旁边。",
+      "audio": "seg-002.wav",
+      "sourceId": "p03-02-original-synthetic"
+    },
+    {
+      "segmentId": "seg-003",
+      "page": 3,
+      "chapterId": "pond-paper-boat",
+      "text": "夕阳西下，纸船带着小小的愿望慢慢远航。",
+      "audio": "seg-003.wav",
+      "sourceId": "p03-02-original-synthetic"
+    }
+  ]
+}

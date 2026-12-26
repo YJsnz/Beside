@@ -109,7 +109,7 @@
 ### P03 团队样包
 
 - [x] P03-01 内容 · 编制正式最小清单与页段格式 → 包含书目、版次、语言、音频范围和来源，拒绝悬空引用。
-- [ ] P03-02 内容 · 编译一份获准的三页测试包 → 在独立目录可重建且无需读取演示页面。
+- [x] P03-02 内容 · 编译一份获准的三页测试包 → 在独立目录可重建且无需读取演示页面。
 - [ ] P03-03 服务 · 发布不可变书包版本 → 未审核版本不能下载，同版本不同内容不能覆盖。
 
 ### P01 手动家庭计划
@@ -475,6 +475,7 @@
 | 2026-12-26 | FAM-09 | Windows、K1 Mini Ubuntu 24.04.5 | 两端运行 python -B -m unittest discover -s tests -p test_card_registry.py，各 24 项通过。使用合成 UID 验证两类卡冲突、幂等、换卡原子性、旧卡失效及注销。注册表为内存实现，实卡读取由 HW-10 单独验证，完整会话与持久化待集成。 |
 | 2026-12-26 | FAM-10 | Windows、K1 Mini Ubuntu 24.04.5 | 两端运行 python -B -m unittest discover -s tests -p test_child_selection.py，各 26 项通过。注入语音回调验证单人默认、多人按键确认、取消、重选和语音失败状态。真实播音与实体键待接入。 |
 | 2026-12-26 | FAM-11 | Windows、K1 Mini Ubuntu 24.04.5 | 两端运行 python -B -m unittest discover -s tests -p test_child_switch.py，各 11 项通过。验证先保存再取消、失败可重试、切回后旧令牌仍失效。实际播放与问答取消通过回调接入，整机待集成。 |
+| 2026-12-26 | P03-02 | Windows、K1 Mini Ubuntu 24.04.5 | 两端运行 test_sample_compiler.py 各 7 项通过。用原创三页稿及本机合成 WAV 编译正式 v1 ZIP，验证清单、资源、确定性和失败不覆盖。板端构建成功。 |
 
 ## 首次推送的提交编号对照
 
