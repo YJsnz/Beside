@@ -371,6 +371,19 @@ def _load_session_for_start(cur, session_id):
     return cur.fetchone()
 
 
+def _require_free_pack(conn, device_id, profile_id, pack_id, allow_free_pack):
+    allowed = False
+    if allow_free_pack is not None:
+        try:
+            allowed = (
+                allow_free_pack(conn, device_id, profile_id, pack_id) is True
+            )
+        except Exception:
+            raise _EventOutcome("forbidden")
+    if not allowed:
+        raise _EventOutcome("forbidden")
+
+
 def _started_event(conn, cur, device_id, profile_id, child_id, event, allow_free_pack):
     session_id = event["session_id"]
     payload = event["payload"]
@@ -393,16 +406,9 @@ def _started_event(conn, cur, device_id, profile_id, child_id, event, allow_free
         # A free start never carries an assignment_id, so it always requires
         # explicit free-pack permission, even when the child has an authorized
         # assignment for this pack.  The session stores assignment_id NULL.
-        allowed = False
-        if allow_free_pack is not None:
-            try:
-                allowed = (
-                    allow_free_pack(conn, device_id, profile_id, pack_id) is True
-                )
-            except Exception:
-                raise _EventOutcome("forbidden")
-        if not allowed:
-            raise _EventOutcome("forbidden")
+        _require_free_pack(
+            conn, device_id, profile_id, pack_id, allow_free_pack
+        )
 
     session = _load_session_for_start(cur, session_id)
     if session is None:
@@ -439,11 +445,19 @@ def _started_event(conn, cur, device_id, profile_id, child_id, event, allow_free
         raise _EventOutcome("conflict")
 
 
-def _non_started_event(cur, profile_id, child_id, event):
+def _non_started_event(
+    cur,
+    profile_id,
+    child_id,
+    event,
+    conn=None,
+    device_id=None,
+    allow_free_pack=None,
+):
     session_id = event["session_id"]
     cur.execute(
         """
-        SELECT profile_id, child_id
+        SELECT profile_id, child_id, pack_id, assignment_id
           FROM reading_sessions
          WHERE id = %s
          FOR UPDATE
@@ -457,6 +471,16 @@ def _non_started_event(cur, profile_id, child_id, event):
         raise _EventOutcome("forbidden")
     if session[1] != child_id:
         raise _EventOutcome("conflict")
+    pack_id, assignment_id = session[2], session[3]
+    if assignment_id is None:
+        # Free-reading sessions carry no assignment.  Recheck the pack grant
+        # inside this event transaction so a revoked or future-dated grant
+        # stops any further progress/question/ended uploads.  Default deny.
+        if conn is None or device_id is None:
+            raise _EventOutcome("forbidden")
+        _require_free_pack(
+            conn, device_id, profile_id, pack_id, allow_free_pack
+        )
 
 
 def _recompute_summary(cur, session_id):
@@ -575,7 +599,15 @@ def _process_event_tx(
                 allow_free_pack,
             )
         else:
-            _non_started_event(cur, profile_id, child_id, event)
+            _non_started_event(
+                cur,
+                profile_id,
+                child_id,
+                event,
+                conn=conn,
+                device_id=device_id,
+                allow_free_pack=allow_free_pack,
+            )
 
         stored_payload = _canonical_json(event["payload"])
         if stored_payload is None:

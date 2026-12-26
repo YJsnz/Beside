@@ -1,10 +1,14 @@
-"""SYNC-09 authenticated reading-event batch HTTP endpoint.
+"""SYNC-09/SYNC-10 authenticated reading-event batch HTTP endpoint.
 
 The endpoint authenticates a bearer device credential, bounds and strictly
 parses the JSON request body, and delegates event ingestion to
 :func:`app.reading.events.receive_batch` in a worker thread using a synchronous
 autocommit PostgreSQL connection.  Device identity and credential identity come
 only from the authenticated principal, never from the request body.
+
+Free-reading starts carry no assignment id and therefore require the SYNC-10
+per-profile per-pack grant callback, which is checked inside the ingestion
+transaction.  There is no public endpoint for issuing or revoking grants.
 """
 
 from __future__ import annotations
@@ -17,6 +21,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
+from ..catalog import device_grants
 from ..devices import credentials
 from . import events
 
@@ -37,6 +42,18 @@ class _InvalidRequest(Exception):
 def authenticate_device(conn, token):
     """Indirection around credentials.authenticate_device for testability."""
     return credentials.authenticate_device(conn, token)
+
+
+def allow_free_pack(conn, device_id, profile_id, pack_id):
+    """SYNC-10 free-pack authorization callback checked inside ingestion.
+
+    Preserves the active device/binding/profile check and locks the grant row
+    ``FOR SHARE`` in the caller's per-event transaction so concurrent
+    revocation is serialized.
+    """
+    return device_grants.check_device_pack_grant(
+        conn, device_id, profile_id, pack_id
+    )
 
 
 def receive_batch(
@@ -178,6 +195,7 @@ def _ingest_sync(token: str, body: bytes):
                 device_id,
                 batch,
                 credential_id=credential_id,
+                allow_free_pack=allow_free_pack,
             )
         except Exception:
             return 503, {"detail": "service unavailable"}

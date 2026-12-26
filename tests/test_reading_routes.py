@@ -223,7 +223,7 @@ class ReadingRoutesStandaloneTests(unittest.TestCase):
         self.assertIs(calls[0][1]["autocommit"], True)
         self.assertEqual(captured["device_id"], PRINCIPAL.device_id)
         self.assertEqual(captured["credential_id"], PRINCIPAL.credential_id)
-        self.assertIsNone(captured["allow_free_pack"])
+        self.assertIs(captured["allow_free_pack"], routes.allow_free_pack)
         self.assertEqual(captured["batch"], [{"event_id": "evt-1"}])
         self.assertIs(connections[0].closed, True)
 
