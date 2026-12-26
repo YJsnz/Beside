@@ -134,7 +134,7 @@
 ### R13 播放控制
 
 - [x] R13-01 设备 · 用监听键暂停并恢复 → 播放位置连续，暂停时长不计入阅读。
-- [ ] R13-02 设备 · 长按前后键调整语速 → 变速时保持原段与偏移量并播报档位。
+- [x] R13-02 设备 · 长按前后键调整语速 → 变速时保持原段与偏移量并播报档位。
 - [x] R13-03 设备 · 短按前后键切段 → 首尾边界不越界，结束键可保存并退出。
 
 ### R15 断点续读
@@ -471,6 +471,7 @@
 | 2026-12-26 | R15-01 | Windows、K1 Mini Ubuntu 24.04.5 | unittest discover -s tests -p test_reading_resume.py 两端通过 11 项。SQLite 重开后续读、从头开始、无断点、失效断点和关闭共享存储边界均通过。使用生成的 WAV 和模拟输出。 |
 | 2026-12-26 | R15-02 | Windows、K1 Mini Ubuntu 24.04.5 | unittest discover -s tests -p test_checkpoint_isolation.py 两端通过 5 项。真实 SQLite 与续读控制器验证换孩子、换书、换版次分别从零开始、独立保存、切回续读及拒绝错误归属断点。复用 R15-01 已实现的隔离逻辑。 |
 | 2026-12-26 | R15-03 | K1 Mini Ubuntu 24.04.5、SQLite 文件 | prepare 显示 READY 后现场拔电约 10 秒再通电。verify 核对 boot_id 变化、seg-3/250ms 断点及两条事件完整，模拟续读从 2000 帧开始，已结束标记未产生额外事件。首次脚本因跨会话排序假设失败，修正后 PASS。已结束状态以独立会话事件标记模拟，时长统计聚合待 R30 验收。 |
+| 2026-12-26 | R13-02 | Windows、K1 Mini Ubuntu 24.04.5 | unittest discover 分别运行 test_playback_speed.py、test_speed_prompt.py、test_playback_navigation.py，两端均通过 25 项。验证长按调速、边界、源位置、暂停、切段和语音回调。Windows 另通过暂停、续读、断点隔离及进度回归 61 项。K1 使用 aplay 经 USB 声卡输出 1.25 倍提示 WAV，退出码 0，现场听感未确认。 |
 
 ## 首次推送的提交编号对照
 

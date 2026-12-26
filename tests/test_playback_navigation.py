@@ -15,7 +15,7 @@ from device.reader.player.navigation import (
     NavigationController,
     PlaybackNavigationController,
 )
-from device.reader.player.playback import InvalidWavError
+from device.reader.player.playback import InvalidWavError, SPEED_LEVELS
 from device.reader.storage.progress import ProgressStore
 
 
@@ -409,8 +409,6 @@ class NavigationTestCase(unittest.TestCase):
             {"key": "next"},
             {"key": "next", "kind": "unknown"},
             HostileEvent(),
-            ButtonEvent("previous", LONG),
-            ButtonEvent("next", LONG),
             ButtonEvent("finish", LONG),
             ButtonEvent("question", SHORT),
             ButtonEvent("unknown", SHORT),
@@ -420,6 +418,29 @@ class NavigationTestCase(unittest.TestCase):
             self.assertFalse(controller.handle_button(event))
         self.assertEqual(sink.data, before)
         self.assertEqual(controller.current_segment_id, "a")
+        self.assertFalse(controller.is_exited)
+        self.assertEqual(calls["count"], 0)
+        self.assertIsNone(
+            self.store.get_checkpoint("child-1", "book-1", "edition-1")
+        )
+
+        # Long previous/next are valid speed controls: they adjust the speed
+        # without moving the position, emitting output, or persisting events.
+        original_speed = controller.speed
+        original_index = SPEED_LEVELS.index(original_speed)
+        self.assertGreater(original_index, 0)
+        self.assertTrue(controller.handle_button(ButtonEvent("previous", LONG)))
+        self.assertEqual(controller.speed, SPEED_LEVELS[original_index - 1])
+        self.assertEqual(controller.current_segment_id, "a")
+        self.assertEqual(controller.position_frames, 0)
+        self.assertEqual(sink.data, before)
+        self.assertFalse(controller.is_exited)
+        self.assertEqual(calls["count"], 0)
+        self.assertTrue(controller.handle_button(ButtonEvent("next", LONG)))
+        self.assertEqual(controller.speed, original_speed)
+        self.assertEqual(controller.current_segment_id, "a")
+        self.assertEqual(controller.position_frames, 0)
+        self.assertEqual(sink.data, before)
         self.assertFalse(controller.is_exited)
         self.assertEqual(calls["count"], 0)
         self.assertIsNone(

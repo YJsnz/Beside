@@ -1,13 +1,33 @@
-"""Frame-accurate, sink-injected WAV playback with pause/resume.
+"""Frame-accurate, sink-injected WAV playback with pause/resume and speed.
 
 The controller is deliberately independent of any real audio device, clock, or
 button-adapter package.  It decodes a PCM WAV into memory, emits bounded chunks
 of whole frames to an injected output sink, and advances its position only for
 frames that the sink accepted while playback was running.
 
+Playback speeds
+---------------
+Supported playback speed levels are ``0.75``, ``1.0``, ``1.25`` and ``1.5``
+(:data:`SPEED_LEVELS`), with a default of ``1.0``.  The sink always receives
+PCM at the WAV's fixed sample rate; changing speed performs actual PCM rate
+conversion (nearest-neighbour frame selection) rather than changing the output
+rate or skipping bytes.  Because this is plain resampling rather than
+time-stretching, speed changes also shift the pitch: faster speeds sound
+higher and slower speeds sound lower.  Every sample width and channel layout
+supported by the WAV decoder is handled frame-by-frame.
+
+``speed`` / ``playback_speed`` and ``set_speed(speed)`` read or change the
+current level at any time without changing the absolute source position,
+counters, or playback state (including while paused).  ``increase_speed()``,
+``decrease_speed()``, ``speed_up()`` and ``speed_down()`` step one level and
+clamp at the supported bounds.  The source position is kept as an exact
+quarter-frame accumulator so repeated resampling cannot drift; ``position_frames``
+remains an absolute offset in original source frames.
+
 Public API
 ----------
-``PlaybackController(wav_source, sink, *, chunk_frames=1024, offset_frames=None)``
+``PlaybackController(wav_source, sink, *, chunk_frames=1024, offset_frames=None,
+speed=None)``
     ``wav_source`` may be WAV ``bytes``/``bytearray``/``memoryview``, a path to
     a WAV file, or a binary file-like object whose ``read()`` returns bytes.
     ``sink`` is either a callable ``sink(pcm: bytes)`` or an object exposing a
@@ -15,7 +35,7 @@ Public API
     ``chunk_frames`` is the maximum number of frames emitted by one ``step()``.
     If ``offset_frames`` is supplied, playback starts immediately at that
     frame; otherwise the controller is in the ``ready`` state until
-    ``start()`` is called.
+    ``start()`` is called.  ``speed`` optionally selects the initial level.
 
 ``start(offset_frames=0)``
     Begin (or restart) playback at an absolute frame offset, including
@@ -58,12 +78,13 @@ raised by the sink propagates unchanged.  A short or malformed return raises
 playback state are left unchanged, so calling ``step()`` again retries the
 same unplayed chunk.  Sinks should raise rather than report a partial write.
 
-``position_frames`` is the absolute frame offset of the next frame to emit.
-``played_frames`` counts frames accepted by the sink in the current run, and
-``elapsed_seconds`` is ``played_frames / frame_rate``.  Because this is media
-time derived solely from emitted frames, time spent paused never contributes
-to it.  ``is_finished`` becomes true only after the last frame has actually
-been accepted by the sink.
+``position_frames`` is the absolute source-frame offset of the next frame to
+emit.  ``played_frames`` counts output frames accepted by the sink in the
+current run (at the fixed sink/WAV sample rate), and ``elapsed_seconds`` is
+``played_frames / frame_rate``.  At non-1x speeds the emitted frame count is
+therefore the actual output duration; time spent paused never contributes to
+it.  ``is_finished`` becomes true only after the final converted chunk has
+actually been accepted by the sink.
 
 Example
 -------
@@ -89,18 +110,44 @@ from typing import Any, BinaryIO, Callable, Optional, Union
 
 __all__ = [
     "DEFAULT_CHUNK_FRAMES",
+    "DEFAULT_PLAYBACK_SPEED",
+    "DEFAULT_SPEED",
     "InvalidWavError",
+    "PLAYBACK_SPEEDS",
     "PlaybackController",
     "PlaybackError",
     "PlaybackSinkError",
     "PlaybackState",
+    "SPEED_LEVELS",
     "WavPlaybackController",
+    "normalise_speed",
+    "normalize_speed",
 ]
 
 DEFAULT_CHUNK_FRAMES = 1024
+SPEED_LEVELS: tuple[float, ...] = (0.75, 1.0, 1.25, 1.5)
+PLAYBACK_SPEEDS = SPEED_LEVELS
+DEFAULT_SPEED = 1.0
+DEFAULT_PLAYBACK_SPEED = DEFAULT_SPEED
 
 WavSource = Union[bytes, bytearray, memoryview, str, os.PathLike, BinaryIO]
 SinkCallable = Callable[[bytes], Optional[int]]
+
+
+def normalize_speed(speed: object) -> float:
+    """Validate and normalise a playback speed level to its float value."""
+    if isinstance(speed, bool) or not isinstance(speed, (int, float)):
+        raise TypeError("speed must be one of the numeric speed levels")
+    value = float(speed)
+    if value not in SPEED_LEVELS:
+        allowed = ", ".join(f"{level:g}" for level in SPEED_LEVELS)
+        raise ValueError(
+            f"unsupported playback speed {speed!r}; expected one of: {allowed}"
+        )
+    return value
+
+
+normalise_speed = normalize_speed
 
 
 class PlaybackError(Exception):
@@ -334,6 +381,10 @@ class PlaybackController:
     ``wav_source`` during construction and calling the sink from :meth:`step`.
     """
 
+    SPEED_LEVELS = SPEED_LEVELS
+    PLAYBACK_SPEEDS = PLAYBACK_SPEEDS
+    DEFAULT_SPEED = DEFAULT_SPEED
+
     def __init__(
         self,
         wav_source: WavSource,
@@ -341,6 +392,9 @@ class PlaybackController:
         *,
         chunk_frames: int = DEFAULT_CHUNK_FRAMES,
         offset_frames: Optional[int] = None,
+        speed: object = None,
+        playback_speed: object = None,
+        initial_speed: object = None,
     ) -> None:
         self._chunk_frames = _validate_chunk_frames(chunk_frames)
         self._write = _resolve_sink(sink)
@@ -353,12 +407,28 @@ class PlaybackController:
             self._pcm,
         ) = _decode_wav(_read_wav_source(wav_source))
 
+        requested_speeds = [
+            normalize_speed(value)
+            for value in (speed, playback_speed, initial_speed)
+            if value is not None
+        ]
+        selected_speed = DEFAULT_SPEED
+        if requested_speeds:
+            selected_speed = requested_speeds[0]
+            if any(value != selected_speed for value in requested_speeds[1:]):
+                raise ValueError("conflicting initial speed arguments")
+
         self._frame_size = self._channels * self._sample_width
         self._state = PlaybackState.READY
         self._position_frames = 0
         self._start_offset_frames = 0
         self._played_frames = 0
+        self._speed = DEFAULT_SPEED
+        self._speed_q4 = 4
+        self._cursor_q4 = 0
 
+        if requested_speeds:
+            self.set_speed(selected_speed)
         if offset_frames is not None:
             self.start(offset_frames)
 
@@ -397,6 +467,29 @@ class PlaybackController:
     def duration_seconds(self) -> float:
         """Total media duration of the WAV in seconds."""
         return self._total_frames / self._frame_rate
+
+    @property
+    def speed(self) -> float:
+        """Current playback speed level (default ``1.0``)."""
+        return self._speed
+
+    @speed.setter
+    def speed(self, value: object) -> None:
+        self.set_speed(value)
+
+    @property
+    def playback_speed(self) -> float:
+        """Alias for :attr:`speed`."""
+        return self._speed
+
+    @playback_speed.setter
+    def playback_speed(self, value: object) -> None:
+        self.set_speed(value)
+
+    @property
+    def speed_levels(self) -> tuple[float, ...]:
+        """Supported playback speed levels, in ascending order."""
+        return SPEED_LEVELS
 
     # -- position, counters, and state ------------------------------------
     @property
@@ -476,6 +569,7 @@ class PlaybackController:
         offset = _validate_offset_frames(offset_frames, self._total_frames)
         self._start_offset_frames = offset
         self._position_frames = offset
+        self._cursor_q4 = offset * 4
         self._played_frames = 0
         if offset == self._total_frames:
             self._state = PlaybackState.FINISHED
@@ -483,26 +577,63 @@ class PlaybackController:
             self._state = PlaybackState.PLAYING
 
     def step(self) -> int:
-        """Emit the next bounded chunk of whole frames to the sink.
+        """Emit the next bounded chunk of whole output frames to the sink.
 
-        Returns the number of frames actually emitted (and accepted) during
-        this call.  No sink call is made and ``0`` is returned while ready,
-        paused, or finished.  If the sink raises or rejects the chunk, the
-        exception propagates and no position, counter, or state change occurs.
+        Returns the number of output frames actually emitted (and accepted)
+        during this call.  No sink call is made and ``0`` is returned while
+        ready, paused, or finished.  At non-1x speeds the source frames are
+        resampled to the fixed WAV/sink frame rate.  If the sink raises or
+        rejects the chunk, the exception propagates and no position, counter,
+        or state change occurs, so the same chunk is retried next time.
         """
         if self._state is not PlaybackState.PLAYING:
             return 0
 
-        remaining = self._total_frames - self._position_frames
-        if remaining <= 0:
+        total_q4 = self._total_frames * 4
+        if self._cursor_q4 >= total_q4:
             # Defensive: normally start()/step() keep this invariant already.
             self._state = PlaybackState.FINISHED
             return 0
 
-        frames_to_emit = min(self._chunk_frames, remaining)
-        byte_start = self._position_frames * self._frame_size
-        byte_end = byte_start + frames_to_emit * self._frame_size
-        chunk = self._pcm[byte_start:byte_end]
+        if self._speed_q4 == 4 and self._cursor_q4 % 4 == 0:
+            # Exact 1x fast path: byte-identical to the original behaviour.
+            frames_to_emit = min(
+                self._chunk_frames,
+                self._total_frames - self._position_frames,
+            )
+            byte_start = self._position_frames * self._frame_size
+            byte_end = byte_start + frames_to_emit * self._frame_size
+            chunk = self._pcm[byte_start:byte_end]
+            new_cursor_q4 = self._cursor_q4 + frames_to_emit * 4
+        else:
+            pcm = self._pcm
+            frame_size = self._frame_size
+            cursor_q4 = self._cursor_q4
+            speed_q4 = self._speed_q4
+            converted = bytearray()
+            frames_to_emit = 0
+            while (
+                frames_to_emit < self._chunk_frames
+                and cursor_q4 < total_q4
+            ):
+                # Nearest-neighbour resampling: pick the original source frame
+                # at floor(cursor) and advance the exact quarter-frame cursor.
+                source_index = cursor_q4 // 4
+                sample_start = source_index * frame_size
+                converted += pcm[sample_start : sample_start + frame_size]
+                cursor_q4 += speed_q4
+                frames_to_emit += 1
+            chunk = bytes(converted)
+            new_cursor_q4 = cursor_q4
+
+        if frames_to_emit <= 0:
+            return 0
+
+        new_position_frames = (
+            self._total_frames
+            if new_cursor_q4 >= total_q4
+            else new_cursor_q4 // 4
+        )
 
         result = self._write(chunk)
 
@@ -519,11 +650,48 @@ class PlaybackController:
                 )
 
         # Commit only after the sink has accepted the whole chunk.
-        self._position_frames += frames_to_emit
+        self._cursor_q4 = new_cursor_q4
+        self._position_frames = new_position_frames
         self._played_frames += frames_to_emit
-        if self._position_frames == self._total_frames:
+        if new_cursor_q4 >= total_q4:
             self._state = PlaybackState.FINISHED
         return frames_to_emit
+
+    # -- speed control -----------------------------------------------------
+    def set_speed(self, speed: object) -> bool:
+        """Change the playback speed level without moving the source position.
+
+        Returns ``True`` if the level changed, ``False`` if it was already
+        current.  The absolute source position, output counters, and lifecycle
+        state (including paused) are left untouched.
+        """
+        normalized = normalize_speed(speed)
+        if normalized == self._speed:
+            return False
+        self._speed = normalized
+        self._speed_q4 = int(round(normalized * 4))
+        return True
+
+    set_playback_speed = set_speed
+
+    def increase_speed(self) -> bool:
+        """Raise the speed by one level, clamped at the maximum."""
+        index = SPEED_LEVELS.index(self._speed)
+        if index >= len(SPEED_LEVELS) - 1:
+            return False
+        return self.set_speed(SPEED_LEVELS[index + 1])
+
+    def decrease_speed(self) -> bool:
+        """Lower the speed by one level, clamped at the minimum."""
+        index = SPEED_LEVELS.index(self._speed)
+        if index <= 0:
+            return False
+        return self.set_speed(SPEED_LEVELS[index - 1])
+
+    speed_up = increase_speed
+    speed_down = decrease_speed
+    faster = increase_speed
+    slower = decrease_speed
 
     def pause(self) -> bool:
         """Pause playback if currently playing; return whether state changed."""

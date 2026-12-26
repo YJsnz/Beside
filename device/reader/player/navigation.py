@@ -6,6 +6,12 @@ through its injected sink, routes short ``previous``/``next``/``finish``/
 ``listen`` button events, and persists the final segment/offset checkpoint
 through an injected ``ProgressStore`` when ``finish`` succeeds.
 
+Long ``previous`` and ``next`` button presses adjust the playback speed one
+level down or up respectively (clamped to the supported levels), without
+switching segments or moving the source position.  Playback speed is preserved
+across segment switches and pauses.  An optional speed callback is invoked
+with the new level only when the level actually changes.
+
 Only the Python standard library and the copied read-only modules are used.
 No audio device, clock, network, or hardware is accessed.
 """
@@ -15,13 +21,21 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, Callable, Optional
 
-from ..adapters.buttons import SHORT, ButtonEvent
+from ..adapters.buttons import LONG, SHORT, ButtonEvent
 from ..storage.progress import ProgressConflictError
-from .playback import DEFAULT_CHUNK_FRAMES, PlaybackController
+from .playback import (
+    DEFAULT_CHUNK_FRAMES,
+    DEFAULT_SPEED,
+    SPEED_LEVELS,
+    PlaybackController,
+    normalize_speed,
+)
 
 __all__ = [
+    "DEFAULT_SPEED",
     "NavigationController",
     "PlaybackNavigationController",
+    "SPEED_LEVELS",
 ]
 
 _KEY_FIELDS = ("key", "button", "name", "control", "id", "code", "label")
@@ -45,6 +59,16 @@ _SHORT_KINDS = frozenset(
         "single_press",
         "click",
         "tap",
+    }
+)
+_LONG_KINDS = frozenset(
+    {
+        LONG,
+        "long_press",
+        "longpress",
+        "long_click",
+        "longclick",
+        "hold",
     }
 )
 _IDENTITY_FIELDS = ("child_id", "book_id", "edition_id", "session_id")
@@ -293,6 +317,16 @@ class NavigationController:
         chunk_frames: int = DEFAULT_CHUNK_FRAMES,
         initial_segment_id: object = None,
         start_segment_id: object = None,
+        speed: object = None,
+        initial_speed: object = None,
+        playback_speed: object = None,
+        speed_callback: object = None,
+        speed_changed_callback: object = None,
+        speed_change_callback: object = None,
+        on_speed_change: object = None,
+        on_speed_changed: object = None,
+        speed_listener: object = None,
+        callback: object = None,
     ) -> None:
         self._segment_ids = _validate_segment_ids(segment_ids)
         sources = _validate_wav_sources(self._segment_ids, wav_sources)
@@ -443,6 +477,45 @@ class NavigationController:
                 "event id and sequence providers are both required"
             )
 
+        requested_speeds = [
+            normalize_speed(value)
+            for value in (speed, initial_speed, playback_speed)
+            if value is not None
+        ]
+        self._speed = DEFAULT_SPEED
+        if requested_speeds:
+            self._speed = requested_speeds[0]
+            if any(
+                value != self._speed for value in requested_speeds[1:]
+            ):
+                raise ValueError("conflicting initial speed arguments")
+
+        callback_candidates = [
+            value
+            for value in (
+                speed_callback,
+                speed_changed_callback,
+                speed_change_callback,
+                on_speed_change,
+                on_speed_changed,
+                speed_listener,
+                callback,
+            )
+            if value is not None
+        ]
+        if not callback_candidates:
+            self._speed_callback: Optional[Callable[[float], Any]] = None
+        else:
+            selected_callback = callback_candidates[0]
+            if any(
+                candidate is not selected_callback
+                for candidate in callback_candidates[1:]
+            ):
+                raise ValueError("conflicting speed callback arguments")
+            if not callable(selected_callback):
+                raise TypeError("speed callback must be callable")
+            self._speed_callback = selected_callback
+
         # Build all players up front so invalid WAV inputs fail before any
         # navigation state exists, and so file-like sources are read once.
         self._players = [
@@ -450,6 +523,7 @@ class NavigationController:
                 source,
                 sink,
                 chunk_frames=chunk_frames,
+                speed=self._speed,
             )
             for source in sources
         ]
@@ -532,6 +606,43 @@ class NavigationController:
     @property
     def playback_controller(self) -> PlaybackController:
         return self._active
+
+    @property
+    def speed(self) -> float:
+        """Current playback speed level shared across segment switches."""
+        return self._speed
+
+    @speed.setter
+    def speed(self, value: object) -> None:
+        self.set_speed(value)
+
+    @property
+    def playback_speed(self) -> float:
+        """Alias for :attr:`speed`."""
+        return self._speed
+
+    @playback_speed.setter
+    def playback_speed(self, value: object) -> None:
+        self.set_speed(value)
+
+    @property
+    def speed_levels(self) -> tuple[float, ...]:
+        """Supported playback speed levels, in ascending order."""
+        return SPEED_LEVELS
+
+    @property
+    def speed_callback(self) -> Optional[Callable[[float], Any]]:
+        """Callback invoked with the new level whenever speed changes."""
+        return self._speed_callback
+
+    @speed_callback.setter
+    def speed_callback(self, value: object) -> None:
+        self.set_speed_callback(value)
+
+    on_speed_change = speed_callback
+    on_speed_changed = speed_callback
+    speed_changed_callback = speed_callback
+    speed_change_callback = speed_callback
 
     # -- transport and progress -------------------------------------------
     @property
@@ -637,13 +748,69 @@ class NavigationController:
             return False
         return self._active.toggle_pause()
 
+    # -- playback speed ----------------------------------------------------
+    def set_speed_callback(self, callback: object) -> None:
+        """Install (or clear, with ``None``) the speed-change callback."""
+        if callback is None:
+            self._speed_callback = None
+            return
+        if not callable(callback):
+            raise TypeError("speed callback must be callable or None")
+        self._speed_callback = callback
+
+    def _announce_speed(self) -> None:
+        callback = self._speed_callback
+        if callback is not None:
+            callback(self._speed)
+
+    def set_speed(self, speed: object) -> bool:
+        """Change playback speed on all segments, preserving position/state.
+
+        Returns ``True`` and invokes the callback when the level actually
+        changes; returns ``False`` without invoking the callback otherwise.
+        """
+        normalized = normalize_speed(speed)
+        if self._exited:
+            return False
+        if normalized == self._speed:
+            return False
+        for player in self._players:
+            player.set_speed(normalized)
+        self._speed = normalized
+        self._announce_speed()
+        return True
+
+    set_playback_speed = set_speed
+
+    def increase_speed(self) -> bool:
+        """Raise speed one level, clamped at the maximum without callback."""
+        index = SPEED_LEVELS.index(self._speed)
+        if index >= len(SPEED_LEVELS) - 1:
+            return False
+        return self.set_speed(SPEED_LEVELS[index + 1])
+
+    def decrease_speed(self) -> bool:
+        """Lower speed one level, clamped at the minimum without callback."""
+        index = SPEED_LEVELS.index(self._speed)
+        if index <= 0:
+            return False
+        return self.set_speed(SPEED_LEVELS[index - 1])
+
+    speed_up = increase_speed
+    speed_down = decrease_speed
+    faster = increase_speed
+    slower = decrease_speed
+
     def _switch_to(self, new_index: int) -> None:
         previous = self._active
         was_paused = previous.is_paused
+        current_speed = previous.playback_speed
+        self._speed = current_speed
         self._elapsed_before += previous.elapsed_seconds
         self._frames_before += previous.played_frames
 
         target = self._players[new_index]
+        target.set_speed(current_speed)
         target.start(0)
         if was_paused:
             target.pause()
@@ -736,12 +903,24 @@ class NavigationController:
         return True
 
     def handle_button(self, event: object) -> bool:
-        """Apply a short button event safely; ignore malformed/long events."""
+        """Apply a button event safely; ignore malformed/unsupported events.
+
+        Short ``previous``/``next`` switch segments, short ``listen`` toggles
+        pause/resume, and short ``finish`` persists progress.  Long
+        ``previous``/``next`` decrease/increase the speed one level without
+        changing the segment or source position.
+        """
         if self._exited:
             return False
         try:
             key, kind = _event_key_and_kind(event)
         except Exception:
+            return False
+        if kind in _LONG_KINDS:
+            if key == "previous":
+                return self.decrease_speed()
+            if key == "next":
+                return self.increase_speed()
             return False
         if kind not in _SHORT_KINDS:
             return False
