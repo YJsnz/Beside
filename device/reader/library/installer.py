@@ -20,7 +20,9 @@ Only the Python 3.10 standard library is used.  No network access is made.
 
 from __future__ import annotations
 
+import errno
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -63,9 +65,16 @@ __all__ = [
     "InstalledPack",
     "MANIFEST_MEMBER",
     "PackConflictError",
+    "PackDiskFullError",
     "PackInstallError",
     "PackInstallationError",
+    "PackInsufficientDiskSpaceError",
+    "PackInsufficientSpaceError",
+    "PackInsufficientStorageError",
     "PackInstaller",
+    "PackNoSpaceError",
+    "PackStorageError",
+    "PackStorageFullError",
     "PackValidationError",
     "available_old_versions",
     "get_available_versions",
@@ -124,6 +133,31 @@ class PackConflictError(PackInstallError):
     """Raised when a revision already exists with different or unverifiable content."""
 
 
+class PackStorageError(PackInstallError):
+    """Base class for storage-capacity and storage-write failures."""
+
+    def __init__(self, message, *, required_bytes=None, available_bytes=None):
+        self.required_bytes = required_bytes
+        self.available_bytes = available_bytes
+        super().__init__(message)
+
+
+class PackInsufficientStorageError(PackStorageError):
+    """Raised by the preflight check when free space is below the requirement."""
+
+
+PackInsufficientSpaceError = PackInsufficientStorageError
+PackInsufficientDiskSpaceError = PackInsufficientStorageError
+
+
+class PackDiskFullError(PackInsufficientStorageError):
+    """Raised when staging or publishing encounters an OS disk-full error."""
+
+
+PackStorageFullError = PackDiskFullError
+PackNoSpaceError = PackDiskFullError
+
+
 @dataclass(frozen=True)
 class InstalledPack:
     """Metadata and location of one fully installed pack revision."""
@@ -135,6 +169,30 @@ class InstalledPack:
     root: Path
     manifest: dict[str, Any]
     reused_existing: bool = False
+
+
+_WINDOWS_DISK_FULL_ERROR_CODES = frozenset({39, 112})
+
+
+def _is_no_space_error(exc):
+    """Return True when ``exc`` reports exhausted storage capacity."""
+    if not isinstance(exc, OSError):
+        return False
+    if exc.errno == errno.ENOSPC:
+        return True
+    edquot = getattr(errno, "EDQUOT", None)
+    if edquot is not None and exc.errno == edquot:
+        return True
+    return getattr(exc, "winerror", None) in _WINDOWS_DISK_FULL_ERROR_CODES
+
+
+def _storage_error(exc, message):
+    """Map an OSError to a clear PackInstallError, preserving disk-full errors."""
+    if _is_no_space_error(exc):
+        return PackDiskFullError(
+            f"insufficient storage space: {message}: {exc}"
+        )
+    return PackInstallError(f"{message}: {exc}")
 
 
 def _is_int(value):
@@ -340,6 +398,43 @@ def _read_zip_member(archive, info):
     return data
 
 
+def _verify_archive_assets(archive, files, manifest):
+    """Verify every declared asset in the ZIP without writing to disk."""
+    for asset in manifest["assets"]:
+        relative_path = asset["path"]
+        info = files[relative_path]
+        hasher = hashlib.sha256()
+        total = 0
+        try:
+            with archive.open(info, "r") as handle:
+                while True:
+                    chunk = handle.read(_READ_CHUNK_SIZE)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    hasher.update(chunk)
+        except _ZIP_READ_ERRORS as exc:
+            raise PackValidationError(
+                f"cannot read ZIP member {info.filename!r}: {exc}"
+            ) from exc
+        if total != info.file_size:
+            raise PackValidationError(
+                f"corrupt ZIP member {info.filename!r}: expected "
+                f"{info.file_size} bytes, read {total}"
+            )
+        if total != asset["size"]:
+            raise PackValidationError(
+                f"ZIP member {info.filename!r} size {total} does not match "
+                f"declared size {asset['size']}"
+            )
+        actual_sha256 = hasher.hexdigest()
+        if actual_sha256 != asset["sha256"]:
+            raise PackValidationError(
+                f"ZIP member {info.filename!r} SHA-256 {actual_sha256} does "
+                f"not match declared sha256 {asset['sha256']!r}"
+            )
+
+
 def _check_resource_set(files, directories, asset_paths):
     expected_files = {MANIFEST_MEMBER} | set(asset_paths)
     actual_files = set(files)
@@ -382,8 +477,8 @@ def _write_staged_file(stage_dir, relative_path, data):
         with destination.open("xb") as handle:
             handle.write(data)
     except OSError as exc:
-        raise PackInstallError(
-            f"failed to stage {relative_path!r}: {exc}"
+        raise _storage_error(
+            exc, f"failed to stage {relative_path!r}"
         ) from exc
 
 
@@ -392,8 +487,8 @@ def _extract_asset(archive, info, stage_dir, relative_path):
     try:
         destination.parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        raise PackInstallError(
-            f"failed to stage {relative_path!r}: {exc}"
+        raise _storage_error(
+            exc, f"failed to stage {relative_path!r}"
         ) from exc
     try:
         source = archive.open(info, "r")
@@ -401,46 +496,45 @@ def _extract_asset(archive, info, stage_dir, relative_path):
         raise PackValidationError(
             f"cannot read ZIP member {info.filename!r}: {exc}"
         ) from exc
+
+    total = 0
     try:
-        output = destination.open("xb")
-    except OSError as exc:
+        try:
+            output = destination.open("xb")
+        except OSError as exc:
+            raise _storage_error(
+                exc, f"failed to stage {relative_path!r}"
+            ) from exc
+        try:
+            with output:
+                while True:
+                    try:
+                        chunk = source.read(_READ_CHUNK_SIZE)
+                    except _ZIP_READ_ERRORS as exc:
+                        raise PackValidationError(
+                            f"cannot read ZIP member {info.filename!r}: {exc}"
+                        ) from exc
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    try:
+                        output.write(chunk)
+                    except OSError as exc:
+                        raise _storage_error(
+                            exc, f"failed to stage {relative_path!r}"
+                        ) from exc
+        except PackInstallError:
+            raise
+        except OSError as exc:
+            # Includes flush/close failures raised when leaving ``with output``.
+            raise _storage_error(
+                exc, f"failed to stage {relative_path!r}"
+            ) from exc
+    finally:
         try:
             source.close()
         except OSError:
             pass
-        raise PackInstallError(
-            f"failed to stage {relative_path!r}: {exc}"
-        ) from exc
-
-    total = 0
-    try:
-        with source, output:
-            while True:
-                try:
-                    chunk = source.read(_READ_CHUNK_SIZE)
-                except _ZIP_READ_ERRORS as exc:
-                    raise PackValidationError(
-                        f"cannot read ZIP member {info.filename!r}: {exc}"
-                    ) from exc
-                if not chunk:
-                    break
-                total += len(chunk)
-                try:
-                    output.write(chunk)
-                except OSError as exc:
-                    raise PackInstallError(
-                        f"failed to stage {relative_path!r}: {exc}"
-                    ) from exc
-    except PackInstallError:
-        raise
-    except _ZIP_READ_ERRORS as exc:
-        raise PackValidationError(
-            f"cannot read ZIP member {info.filename!r}: {exc}"
-        ) from exc
-    except OSError as exc:
-        raise PackInstallError(
-            f"failed to stage {relative_path!r}: {exc}"
-        ) from exc
 
     if total != info.file_size:
         raise PackValidationError(
@@ -458,7 +552,7 @@ def _validate_staged(stage_dir, manifest):
         ) from exc
 
 
-def _write_metadata(path, manifest, digest):
+def _metadata_text(manifest, digest):
     payload = {
         "installerMetaVersion": _META_FORMAT_VERSION,
         "bookId": manifest["bookId"],
@@ -466,11 +560,39 @@ def _write_metadata(path, manifest, digest):
         "packRevision": manifest["packRevision"],
         "contentDigest": digest,
     }
-    text = json.dumps(payload, ensure_ascii=True, sort_keys=True, indent=2) + "\n"
+    return json.dumps(payload, ensure_ascii=True, sort_keys=True, indent=2) + "\n"
+
+
+def _metadata_size_bytes(manifest, digest):
+    text = _metadata_text(manifest, digest)
+    # Path.write_text uses text mode, which translates "\n" to os.linesep.
+    return len(text.replace("\n", os.linesep).encode("utf-8"))
+
+
+def _required_storage_bytes(manifest, manifest_bytes, files, digest):
+    total = len(manifest_bytes) + _metadata_size_bytes(manifest, digest)
+    for asset in manifest["assets"]:
+        declared_size = asset["size"]
+        info = files.get(asset["path"])
+        member_size = 0
+        if (
+            info is not None
+            and _is_int(info.file_size)
+            and info.file_size >= 0
+        ):
+            member_size = info.file_size
+        # Use the larger of the manifest declaration and ZIP header so a
+        # mismatched/understated manifest cannot bypass the preflight check.
+        total += max(declared_size, member_size)
+    return total
+
+
+def _write_metadata(path, manifest, digest):
+    text = _metadata_text(manifest, digest)
     try:
         path.write_text(text, encoding="utf-8")
     except OSError as exc:
-        raise PackInstallError(f"failed to write install metadata: {exc}") from exc
+        raise _storage_error(exc, "failed to write install metadata") from exc
 
 
 def _is_valid_metadata(value):
@@ -537,8 +659,38 @@ def _read_installed_manifest(revision_dir):
 class PackInstaller:
     """Install and query offline StoryPack revisions in one library root."""
 
-    def __init__(self, library_root):
+    _SPACE_QUERY_ALIASES = (
+        "free_space_query",
+        "space_query",
+        "disk_usage_query",
+        "free_space_fn",
+        "disk_space_fn",
+        "free_space_provider",
+        "disk_space_provider",
+        "available_space_fn",
+    )
+
+    def __init__(self, library_root, disk_space_query=None, **query_options):
         self.library_root = Path(library_root)
+        unknown = set(query_options) - set(self._SPACE_QUERY_ALIASES)
+        if unknown:
+            names = ", ".join(sorted(unknown))
+            raise TypeError(
+                f"PackInstaller() got unexpected keyword argument(s): {names}"
+            )
+        query = disk_space_query
+        for name in self._SPACE_QUERY_ALIASES:
+            if name not in query_options:
+                continue
+            value = query_options[name]
+            if value is None:
+                continue
+            if query is not None:
+                raise TypeError("specify only one disk space query callable")
+            query = value
+        if query is not None and not callable(query):
+            raise TypeError("disk_space_query must be callable or None")
+        self.disk_space_query = query
 
     @property
     def root(self):
@@ -694,6 +846,86 @@ class PackInstaller:
     # ------------------------------------------------------------------
     # Install API
     # ------------------------------------------------------------------
+    @staticmethod
+    def _call_space_query(query, target_path):
+        try:
+            signature = inspect.signature(query)
+        except (TypeError, ValueError):
+            return query(target_path)
+        try:
+            signature.bind(target_path)
+        except TypeError:
+            try:
+                signature.bind()
+            except TypeError:
+                return query(target_path)
+            return query()
+        return query(target_path)
+
+    def _space_check_path(self):
+        path = self.library_root
+        try:
+            if not path.is_absolute():
+                path = path.absolute()
+        except OSError:
+            pass
+        while True:
+            try:
+                if path.is_dir():
+                    return path
+            except OSError:
+                pass
+            parent = path.parent
+            if parent == path:
+                return path
+            path = parent
+
+    def _available_storage_bytes(self, target_path):
+        query = self.disk_space_query
+        if query is None:
+            query = shutil.disk_usage
+        try:
+            result = self._call_space_query(query, target_path)
+        except Exception as exc:
+            raise PackStorageError(
+                f"cannot determine available storage for {target_path}: {exc}"
+            ) from exc
+        free = None
+        for attribute in ("free", "free_bytes", "available", "available_bytes"):
+            if hasattr(result, attribute):
+                free = getattr(result, attribute)
+                break
+        if (
+            free is None
+            and isinstance(result, (tuple, list))
+            and len(result) == 3
+        ):
+            free = result[2]
+        if free is None:
+            free = result
+        if not _is_int(free) or free < 0:
+            raise PackStorageError(
+                f"disk space query returned an invalid free byte count for "
+                f"{target_path}: {result!r}"
+            )
+        return free
+
+    def _check_storage(self, manifest, manifest_bytes, files, digest):
+        required = _required_storage_bytes(
+            manifest, manifest_bytes, files, digest
+        )
+        check_path = self._space_check_path()
+        available = self._available_storage_bytes(check_path)
+        if available < required:
+            raise PackInsufficientStorageError(
+                f"insufficient storage space on target volume at {check_path}: "
+                f"installation requires {required} bytes but only {available} "
+                f"bytes are available",
+                required_bytes=required,
+                available_bytes=available,
+            )
+        return required, available
+
     def _create_stage_dir(self):
         staging_root = self.library_root / _STAGING_DIR_NAME
         try:
@@ -701,8 +933,8 @@ class PackInstaller:
             stage_dir = staging_root / uuid.uuid4().hex
             stage_dir.mkdir(exist_ok=False)
         except OSError as exc:
-            raise PackInstallError(
-                f"cannot create staging directory under {staging_root}: {exc}"
+            raise _storage_error(
+                exc, f"cannot create staging directory under {staging_root}"
             ) from exc
         return stage_dir
 
@@ -780,9 +1012,13 @@ class PackInstaller:
         except OSError as exc:
             if final_dir.is_dir():
                 return self._existing_result(final_dir, manifest, digest)
+            if final_dir.exists() or final_dir.is_symlink():
+                raise PackConflictError(
+                    f"install target {final_dir} exists and is not a directory"
+                ) from exc
             self._cleanup_empty_parents(parent)
-            raise PackInstallError(
-                f"failed to publish pack atomically to {final_dir}: {exc}"
+            raise _storage_error(
+                exc, f"failed to publish pack atomically to {final_dir}"
             ) from exc
         return InstalledPack(
             book_id=manifest["bookId"],
@@ -819,11 +1055,16 @@ class PackInstaller:
         """Validate and atomically install one local formal StoryPack v1 ZIP.
 
         Returns an :class:`InstalledPack`.  Reinstalling the same revision with
-        the same content is idempotent (``reused_existing`` is True).  A
-        different or unverifiable existing content at the same revision raises
-        :class:`PackConflictError` without touching it.  Any validation,
-        staging, or publish failure raises :class:`PackInstallError` and leaves
-        already installed revisions unchanged.
+        the same content is idempotent (``reused_existing`` is True) and needs
+        no extra free space.  A different or unverifiable existing content at
+        the same revision raises :class:`PackConflictError` without touching
+        it.  Before staging a new revision, same-volume free space is compared
+        with the extracted resource size; an insufficient-space preflight
+        raises :class:`PackInsufficientStorageError`.  Runtime disk-full write
+        failures raise :class:`PackDiskFullError`.  Any validation, storage,
+        staging, or publish failure raises :class:`PackInstallError`, removes
+        only this attempt's staging directory, and leaves already installed
+        revisions unchanged so the install can be retried after space is freed.
         """
         source = self._resolve_input(zip_path)
         stage_dir = None
@@ -861,18 +1102,33 @@ class PackInstaller:
                     manifest["packRevision"],
                 )
 
-                stage_dir = self._create_stage_dir()
-                _write_staged_file(stage_dir, MANIFEST_MEMBER, manifest_bytes)
-                for relative_path in sorted(asset_paths):
-                    _extract_asset(
-                        archive, files[relative_path], stage_dir, relative_path
-                    )
-                _validate_staged(stage_dir, manifest)
-
                 meta_name = _choose_meta_name(asset_paths)
-                _write_metadata(stage_dir / meta_name, manifest, digest)
+                if final_dir.exists() or final_dir.is_symlink():
+                    _verify_archive_assets(archive, files, manifest)
+                    return self._existing_result(final_dir, manifest, digest)
 
-            if final_dir.exists():
+                self._check_storage(manifest, manifest_bytes, files, digest)
+
+                stage_dir = self._create_stage_dir()
+                try:
+                    _write_staged_file(
+                        stage_dir, MANIFEST_MEMBER, manifest_bytes
+                    )
+                    for relative_path in sorted(asset_paths):
+                        _extract_asset(
+                            archive,
+                            files[relative_path],
+                            stage_dir,
+                            relative_path,
+                        )
+                    _validate_staged(stage_dir, manifest)
+                    _write_metadata(stage_dir / meta_name, manifest, digest)
+                except OSError as exc:
+                    raise _storage_error(
+                        exc, "failed to stage pack content"
+                    ) from exc
+
+            if final_dir.exists() or final_dir.is_symlink():
                 return self._existing_result(final_dir, manifest, digest)
             return self._publish(stage_dir, final_dir, manifest, digest)
         finally:
@@ -882,12 +1138,16 @@ class PackInstaller:
                         shutil.rmtree(stage_dir)
                 except OSError:
                     pass
-                self._cleanup_staging_root()
+            self._cleanup_staging_root()
 
 
-def install_pack(library_root, zip_path):
+def install_pack(library_root, zip_path, disk_space_query=None, **query_options):
     """Convenience wrapper around ``PackInstaller(library_root).install``."""
-    return PackInstaller(library_root).install(zip_path)
+    return PackInstaller(
+        library_root,
+        disk_space_query=disk_space_query,
+        **query_options,
+    ).install(zip_path)
 
 
 def get_available_versions(library_root, book_id, edition_id, *, verify=False):
