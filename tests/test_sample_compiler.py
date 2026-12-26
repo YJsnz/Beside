@@ -40,11 +40,10 @@ build_sample = _load_module("build_sample_under_test", COMPILER_PATH)
 validator = _load_module("manifest_validator_under_test", VALIDATOR_PATH)
 
 
-def write_pcm_wav(path, duration_ms, sample_rate=8000, frequency=440.0):
-    """Write a small, valid mono 16-bit PCM WAV with a sine tone."""
+def write_pcm_wav_frames(path, frame_count, sample_rate=22050, frequency=440.0):
+    """Write a valid mono 16-bit PCM WAV with an exact frame count."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    frame_count = sample_rate * duration_ms // 1000
     frames = bytearray()
     for index in range(frame_count):
         value = int(
@@ -56,6 +55,12 @@ def write_pcm_wav(path, duration_ms, sample_rate=8000, frequency=440.0):
         writer.setsampwidth(2)
         writer.setframerate(sample_rate)
         writer.writeframes(bytes(frames))
+
+
+def write_pcm_wav(path, duration_ms, sample_rate=8000, frequency=440.0):
+    """Write a small, valid mono 16-bit PCM WAV with a sine tone."""
+    frame_count = sample_rate * duration_ms // 1000
+    write_pcm_wav_frames(path, frame_count, sample_rate, frequency)
 
 
 def expected_audio_metadata(raw_bytes, duration_ms):
@@ -225,6 +230,68 @@ class SampleCompilerTests(unittest.TestCase):
                 root=extract_dir,
                 verify_files=True,
             )
+
+    def test_non_integral_millisecond_duration_stays_within_real_frames(self):
+        # 117253 frames at 22050 Hz is 5317.596... ms. Declaring the rounded-up
+        # 5318 ms makes the reader map round(5318 * 22050 / 1000) to 117262
+        # frames, past the real 117253-frame end; 5317 ms maps to 117240.
+        frame_count = 117253
+        sample_rate = 22050
+        audio_path = self.audio_resources / "seg-002.wav"
+        write_pcm_wav_frames(audio_path, frame_count, sample_rate)
+        self.audio_durations["seg-002.wav"] = 5317
+
+        info = build_sample.inspect_wav(audio_path)
+        self.assertEqual(info.frames, frame_count)
+        self.assertEqual(info.sample_rate, sample_rate)
+        self.assertEqual(info.duration_ms, 5317)
+        self.assertLessEqual(
+            info.duration_ms * sample_rate, frame_count * 1000
+        )
+
+        result_path, _output = self._build("duration-boundary.zip")
+        with zipfile.ZipFile(result_path, "r") as archive:
+            manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
+        asset = next(
+            item
+            for item in manifest["assets"]
+            if item["path"] == "audio/seg-002.wav"
+        )
+        segment = next(
+            item
+            for item in manifest["segments"]
+            if item["segmentId"] == "seg-002"
+        )
+        self.assertEqual(asset["durationMs"], 5317)
+        self.assertEqual(segment["audio"]["endMs"], 5317)
+        mapped_end_frames = round(
+            segment["audio"]["endMs"] * sample_rate / 1000
+        )
+        self.assertGreater(mapped_end_frames, 0)
+        self.assertLessEqual(mapped_end_frames, frame_count)
+
+    def test_low_sample_rate_boundary_duration_never_overruns_wav(self):
+        cases = (
+            (1, 1),
+            (2, 3),
+            (800, 3),
+            (999, 2),
+            (1000, 1),
+        )
+        for sample_rate, frame_count in cases:
+            with self.subTest(sample_rate=sample_rate, frame_count=frame_count):
+                wav_path = self.tmp / f"low-rate-{sample_rate}-{frame_count}.wav"
+                write_pcm_wav_frames(wav_path, frame_count, sample_rate)
+                info = build_sample.inspect_wav(wav_path)
+                self.assertGreater(info.duration_ms, 0)
+                self.assertLessEqual(
+                    info.duration_ms * sample_rate, frame_count * 1000
+                )
+                mapped_frames = round(
+                    info.duration_ms * sample_rate / 1000
+                )
+                self.assertGreater(mapped_frames, 0)
+                self.assertLessEqual(mapped_frames, frame_count)
 
     def test_repeated_builds_are_byte_identical(self):
         output_a = self.tmp / "a.zip"

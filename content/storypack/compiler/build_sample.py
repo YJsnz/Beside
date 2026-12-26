@@ -204,9 +204,22 @@ def _parse_wav_bytes(raw, label):
     if len(frames) != nframes * frame_size:
         raise BuildError(f"{label}: invalid or truncated WAV (incomplete audio data)")
 
-    duration_ms = (nframes * 1000 + framerate // 2) // framerate
+    # Floor to whole milliseconds so the declared duration never exceeds the
+    # real audio. The reader maps durationMs back to frames with
+    # round(durationMs * sampleRate / 1000); flooring keeps that mapping within
+    # the WAV's real frame count, including at low sample rates.
+    duration_ms = (nframes * 1000) // framerate
     if duration_ms <= 0:
-        raise BuildError(f"{label}: audio duration rounds to 0 ms")
+        raise BuildError(
+            f"{label}: audio duration is shorter than 1 ms and cannot be "
+            "declared safely"
+        )
+    mapped_frames = (duration_ms * framerate + 500) // 1000
+    if mapped_frames > nframes:
+        raise BuildError(
+            f"{label}: declared duration {duration_ms} ms maps to "
+            f"{mapped_frames} frames, exceeding the real {nframes} frames"
+        )
 
     return AudioInfo(
         size=len(raw),
