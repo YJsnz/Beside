@@ -53,7 +53,7 @@
 - [x] HW-01 真机 · 验证 PN532 读卡与拔插 → 两张实卡可区分，拔插恢复后不重复触发。
 - [x] HW-10 HW-01 驱动子项 · 实现 PN532 I²C 只读轮询 → 模拟帧校验、换卡和断线重连去重通过，K1 Mini 实测能读卡，持续放置只上报一次。
 - [ ] HW-02 真机 · 映射五个实体按键 → 每键短按、长按和快速连按均与输入记录一致。
-- [ ] HW-03 真机 · 验证 USB 声卡播音 → 冷启动后仍可定位声卡并播放测试音。
+- [x] HW-03 真机 · 验证 USB 声卡播音 → 冷启动后仍可定位声卡并播放测试音。
 - [ ] HW-04 真机 · 录音和播报交替 → 停播收音后恢复原段，扬声器回声不触发新提问。
 - [ ] HW-05 真机 · 验证单路灯光控制 → 关灯、低亮与渐变可重复，切换时按键不误触。
 - [ ] HW-06 真机 · 验证相机视野 → 实际跨页四角可见，记录俯角、距离、遮挡和光照条件。
@@ -457,6 +457,7 @@
 | 2026-12-26 | BASE-06 | Windows | 核对 AGENTS.md 的隔离派工、代码与测试归属、独立验收、返工及 Git 权限，dsh headless --help 确认支持 workspace-write。 |
 | 2026-12-26 | HW-10 | Windows、K1 Mini Ubuntu 24.04.5，PN532 I²C-3 0x24，驱动 SHA-256 前缀 ce6261b43ecf | 两端 python -B -m unittest discover -s tests/hardware -p test_pn532.py 均通过 3 项。板端 python3 -Bu device/reader/adapters/pn532.py --seconds 12 持续放卡只输出一次 1。同一 Reader 首次读卡后 close 再轮询 20 次均无新事件。物理重接待 HW-01。 |
 | 2026-12-26 | HW-01 | K1 Mini Ubuntu 24.04.5、PN532 I²C-3 0x24、驱动 daed44e | 重接前正式驱动逐张换卡依次上报 1、2、1。断电重接由现场操作确认，SSH 核对启动 ID 变化及驱动 SHA-256 一致，固件响应 32010607。将一张圆贴保持在天线中心，python3 -Bu device/reader/adapters/pn532.py --seconds 23 只上报一次 1，退出码 0。 |
+| 2026-12-26 | HW-03 | K1 Mini Ubuntu 24.04.5、USB PnP Audio 0c76:1203 | 现场保持 USB 声卡连接并断电启动。SSH 执行 lsusb、aplay -l 和读取 /proc/asound/cards 均识别声卡。通过 plughw:CARD=Device,DEV=0 播放三个低音量短音，aplay 退出码 0。此前现场已确认双扬声器均可听见。 |
 
 ## 首次推送的提交编号对照
 
