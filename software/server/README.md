@@ -61,3 +61,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ~~~
 
 通过环境变量 DATABASE_URL 配置 PostgreSQL 连接串。GET /health/live 检查进程存活，GET /health/ready 执行数据库 SELECT 1。未配置数据库或连接失败时就绪检查返回 503。连接串由部署环境提供，避免写入仓库。
+
+## 数据库迁移
+
+设置 DATABASE_URL 后，在项目根目录运行 python software/server/migrate.py。迁移按 db 中的编号顺序执行，记录文件名和 SHA-256。已执行文件发生变化时会拒绝继续。每次迁移和对应记录在同一事务提交，重复执行会跳过已完成版本。新增变更使用新的编号 SQL 文件。

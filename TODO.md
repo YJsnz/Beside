@@ -73,7 +73,7 @@
 ### SYS 可运行的基础工程
 
 - [x] SYS-01 服务 · 建立 FastAPI 启动与健康检查 → 在干净环境启动，数据库不可用时就绪检查明确失败。
-- [ ] SYS-02 服务 · 建立空库迁移入口 → 新测试库能按顺序建表，重复启动不重复建表。
+- [x] SYS-02 服务 · 建立空库迁移入口 → 新测试库能按顺序建表，重复启动不重复建表。
 - [ ] SYS-03 服务 · 持久化变更与待通知记录 → 模拟业务事务回滚，收件箱无孤立通知。
 - [ ] SYS-04 服务 · 启动后台任务消费者 → 中途崩溃后重试同一任务，业务结果只有一份。
 - [x] SYS-05 设备 · 建立 Linux 阅读程序入口 → 在开发机加载模拟适配器，退出后资源可重新打开。
@@ -463,6 +463,7 @@
 | 2026-12-26 | SIM-03 | Windows Python | python -B -m unittest discover -s tests -p test_sim_replay.py 通过 30 项。验证相同输入重复运行输出一致、同页切段、重复识别、切书后迟到结果及低置信过滤、JSON 命令行和非法输入。SIM-01、SIM-02、PN532 分别回归 16、31、3 项通过。 |
 | 2026-12-26 | SIM-04 | Windows Python | python -B -m unittest discover -s tests -p test_sim_network.py 通过 19 项。验证离线保留、恢复顺序、丢失确认重试去重、部分失败、事件内容快照。已有模拟及 NFC 回归 80 项通过。仅验证内存模拟队列。 |
 | 2026-12-26 | SYS-01 | Windows 独立 Python 虚拟环境 | unittest discover -s tests -p test_server_health.py 通过 5 项，覆盖模拟数据库成功、连接失败和查询失败。实际启动 Uvicorn 并连接不可用 PostgreSQL 地址，live 返回 200，ready 返回 503，进程已退出。真实数据库成功连接待 SYS-02 联调。 |
+| 2026-12-26 | SYS-02 | Windows、临时 PostgreSQL 17.12 | 从仓库根目录运行 python software/server/migrate.py，首次应用 001，第二次无待执行迁移。数据库共 29 张表，迁移记录仅一条。设置测试 DATABASE_URL 后运行 test_server_migrations.py，21 项通过。真实数据库就绪检查成功。 |
 
 ## 首次推送的提交编号对照
 
