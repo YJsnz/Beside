@@ -1,0 +1,418 @@
+"""Local persistence for unanswered reader-dialogue questions (R03-01).
+
+The caller is responsible for deciding that a question is in the current
+reading scene *and* that retrieval found no answer.  This module only persists
+such an explicit question using the standard-library ``sqlite3`` driver.
+
+Only the six explicit identity/content fields are stored (plus local status
+and timestamps).  No network, model, or audio data is involved.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import os
+import sqlite3
+import threading
+from typing import List, Optional
+
+
+STATUS_PENDING = "pending"
+STATUS_CONFIRMED = "confirmed"
+
+_SELECT_COLUMNS = (
+    "SELECT event_id, child_id, book_id, edition_id, segment_id, question, "
+    "status, created_at, confirmed_at FROM pending_questions"
+)
+
+_CREATE_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS pending_questions (
+    event_id TEXT PRIMARY KEY NOT NULL,
+    child_id TEXT NOT NULL,
+    book_id TEXT NOT NULL,
+    edition_id TEXT NOT NULL,
+    segment_id TEXT NOT NULL,
+    question TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'confirmed')),
+    created_at TEXT NOT NULL,
+    confirmed_at TEXT,
+    CHECK (
+        (status = 'pending' AND confirmed_at IS NULL)
+        OR (status = 'confirmed' AND confirmed_at IS NOT NULL)
+    )
+)
+"""
+
+_CREATE_INDEX_SQL = """
+CREATE INDEX IF NOT EXISTS idx_pending_questions_scope
+ON pending_questions (child_id, book_id, edition_id, segment_id, status)
+"""
+
+
+class PendingQuestionError(Exception):
+    """Base error for pending-question persistence."""
+
+
+class InvalidPendingQuestionError(PendingQuestionError, ValueError):
+    """Raised when a required explicit input is missing or invalid."""
+
+
+# A descriptive alias for callers that prefer the "validation" wording.
+PendingQuestionValidationError = InvalidPendingQuestionError
+
+
+class PendingQuestionConflictError(PendingQuestionError, ValueError):
+    """Raised when an event id is reused with different content."""
+
+    def __init__(self, event_id: str, message: Optional[str] = None) -> None:
+        self.event_id = event_id
+        super().__init__(
+            message
+            or (
+                "pending question already exists with different content "
+                f"for event_id={event_id!r}"
+            )
+        )
+
+
+class PendingQuestionNotFoundError(PendingQuestionError, LookupError):
+    """Raised when confirmation targets an event id that is not stored."""
+
+    def __init__(self, event_id: str, message: Optional[str] = None) -> None:
+        self.event_id = event_id
+        super().__init__(message or f"pending question not found: {event_id!r}")
+
+
+@dataclass(frozen=True)
+class PendingQuestion:
+    """A persisted in-scope retrieval-miss question awaiting delivery."""
+
+    event_id: str
+    child_id: str
+    book_id: str
+    edition_id: str
+    segment_id: str
+    question: str
+    status: str = STATUS_PENDING
+    created_at: str = ""
+    confirmed_at: Optional[str] = None
+
+    @property
+    def is_pending(self) -> bool:
+        return self.status == STATUS_PENDING
+
+    @property
+    def is_confirmed(self) -> bool:
+        return self.status == STATUS_CONFIRMED
+
+
+def _validate_required_text(field_name: str, value: object) -> str:
+    if not isinstance(value, str):
+        raise InvalidPendingQuestionError(f"{field_name} must be a non-empty string")
+    if not value.strip():
+        raise InvalidPendingQuestionError(f"{field_name} must not be empty or blank")
+    return value
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+
+
+def _row_to_question(row: sqlite3.Row) -> PendingQuestion:
+    return PendingQuestion(
+        event_id=row["event_id"],
+        child_id=row["child_id"],
+        book_id=row["book_id"],
+        edition_id=row["edition_id"],
+        segment_id=row["segment_id"],
+        question=row["question"],
+        status=row["status"],
+        created_at=row["created_at"],
+        confirmed_at=row["confirmed_at"],
+    )
+
+
+class PendingQuestionStore:
+    """SQLite-backed pending-question store.
+
+    Every operation commits in its own explicit transaction.  Enqueue and
+    confirm are idempotent: re-enqueueing the same event id with identical
+    content is a no-op (including after confirmation), while re-enqueueing it
+    with different content raises :class:`PendingQuestionConflictError`.
+    """
+
+    def __init__(self, db_path: os.PathLike | str) -> None:
+        try:
+            path = os.fspath(db_path)
+        except TypeError as exc:
+            raise TypeError("db_path must be a string or path-like object") from exc
+        if not isinstance(path, str):
+            raise TypeError("db_path must resolve to a string path")
+        if not path.strip():
+            raise ValueError("db_path must not be empty")
+
+        self._db_path = path
+        self._is_memory = path == ":memory:"
+        self._lock = threading.RLock()
+        self._closed = False
+        self._memory_connection: Optional[sqlite3.Connection] = None
+
+        if not self._is_memory:
+            parent = os.path.dirname(os.path.abspath(path))
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+        else:
+            self._memory_connection = self._open_connection()
+
+        try:
+            self._ensure_schema()
+        except BaseException:
+            if self._memory_connection is not None:
+                self._memory_connection.close()
+                self._memory_connection = None
+            raise
+
+    # ------------------------------------------------------------------ setup
+    def _open_connection(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(
+            self._db_path,
+            isolation_level=None,
+            timeout=5.0,
+            check_same_thread=False,
+        )
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout = 5000")
+        return connection
+
+    def _acquire_connection(self) -> tuple[sqlite3.Connection, bool]:
+        if self._closed:
+            raise PendingQuestionError("pending question store is closed")
+        if self._memory_connection is not None:
+            return self._memory_connection, False
+        return self._open_connection(), True
+
+    def _ensure_schema(self) -> None:
+        connection, owns_connection = self._acquire_connection()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(_CREATE_TABLE_SQL)
+            connection.execute(_CREATE_INDEX_SQL)
+            connection.commit()
+        except BaseException:
+            if connection.in_transaction:
+                connection.rollback()
+            raise
+        finally:
+            if owns_connection:
+                connection.close()
+
+    # --------------------------------------------------------------- lifecycle
+    def close(self) -> None:
+        """Close local resources; safe to call more than once."""
+
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            if self._memory_connection is not None:
+                self._memory_connection.close()
+                self._memory_connection = None
+
+    def __enter__(self) -> "PendingQuestionStore":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.close()
+
+    # ---------------------------------------------------------------- mutations
+    def enqueue(
+        self,
+        event_id: str,
+        child_id: str,
+        book_id: str,
+        edition_id: str,
+        segment_id: str,
+        question: str,
+    ) -> PendingQuestion:
+        """Persist one explicitly confirmed in-scene retrieval miss.
+
+        The same ``event_id`` with identical fields is a no-op and returns the
+        existing record, even if it has already been confirmed.  Reusing the
+        id with any different field raises ``PendingQuestionConflictError``.
+        """
+
+        _validate_required_text("event_id", event_id)
+        _validate_required_text("child_id", child_id)
+        _validate_required_text("book_id", book_id)
+        _validate_required_text("edition_id", edition_id)
+        _validate_required_text("segment_id", segment_id)
+        _validate_required_text("question", question)
+
+        with self._lock:
+            connection, owns_connection = self._acquire_connection()
+            try:
+                connection.execute("BEGIN IMMEDIATE")
+                existing_row = connection.execute(
+                    _SELECT_COLUMNS + " WHERE event_id = ?", (event_id,)
+                ).fetchone()
+
+                if existing_row is not None:
+                    existing = _row_to_question(existing_row)
+                    if (
+                        existing.child_id == child_id
+                        and existing.book_id == book_id
+                        and existing.edition_id == edition_id
+                        and existing.segment_id == segment_id
+                        and existing.question == question
+                    ):
+                        connection.rollback()
+                        return existing
+                    connection.rollback()
+                    raise PendingQuestionConflictError(event_id)
+
+                created_at = _utc_now()
+                connection.execute(
+                    "INSERT INTO pending_questions ("
+                    "event_id, child_id, book_id, edition_id, segment_id, "
+                    "question, status, created_at, confirmed_at"
+                    ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+                    (
+                        event_id,
+                        child_id,
+                        book_id,
+                        edition_id,
+                        segment_id,
+                        question,
+                        STATUS_PENDING,
+                        created_at,
+                    ),
+                )
+                inserted_row = connection.execute(
+                    _SELECT_COLUMNS + " WHERE event_id = ?", (event_id,)
+                ).fetchone()
+                connection.commit()
+                return _row_to_question(inserted_row)
+            except BaseException:
+                if connection.in_transaction:
+                    connection.rollback()
+                raise
+            finally:
+                if owns_connection:
+                    connection.close()
+
+    def confirm(self, event_id: str) -> bool:
+        """Mark a stored question confirmed by its event id.
+
+        Returns ``True`` only when this call changed the state from pending to
+        confirmed.  Repeated confirmation is an idempotent no-op returning
+        ``False`` and preserving the original confirmation timestamp.
+        """
+
+        _validate_required_text("event_id", event_id)
+
+        with self._lock:
+            connection, owns_connection = self._acquire_connection()
+            try:
+                connection.execute("BEGIN IMMEDIATE")
+                existing_row = connection.execute(
+                    _SELECT_COLUMNS + " WHERE event_id = ?", (event_id,)
+                ).fetchone()
+                if existing_row is None:
+                    connection.rollback()
+                    raise PendingQuestionNotFoundError(event_id)
+                if existing_row["status"] == STATUS_CONFIRMED:
+                    connection.rollback()
+                    return False
+
+                confirmed_at = _utc_now()
+                cursor = connection.execute(
+                    "UPDATE pending_questions "
+                    "SET status = ?, confirmed_at = ? "
+                    "WHERE event_id = ? AND status = ?",
+                    (STATUS_CONFIRMED, confirmed_at, event_id, STATUS_PENDING),
+                )
+                if cursor.rowcount != 1:
+                    connection.rollback()
+                    raise PendingQuestionError(
+                        f"failed to confirm pending question {event_id!r}"
+                    )
+                connection.commit()
+                return True
+            except BaseException:
+                if connection.in_transaction:
+                    connection.rollback()
+                raise
+            finally:
+                if owns_connection:
+                    connection.close()
+
+    # ------------------------------------------------------------------- reads
+    def list_pending(
+        self,
+        child_id: str,
+        book_id: str,
+        edition_id: str,
+        segment_id: str,
+    ) -> List[PendingQuestion]:
+        """Return pending questions for exactly one identity scope, FIFO."""
+
+        _validate_required_text("child_id", child_id)
+        _validate_required_text("book_id", book_id)
+        _validate_required_text("edition_id", edition_id)
+        _validate_required_text("segment_id", segment_id)
+
+        with self._lock:
+            connection, owns_connection = self._acquire_connection()
+            try:
+                rows = connection.execute(
+                    _SELECT_COLUMNS
+                    + " WHERE child_id = ? AND book_id = ? AND edition_id = ?"
+                    + " AND segment_id = ? AND status = ? ORDER BY rowid ASC",
+                    (
+                        child_id,
+                        book_id,
+                        edition_id,
+                        segment_id,
+                        STATUS_PENDING,
+                    ),
+                ).fetchall()
+                return [_row_to_question(row) for row in rows]
+            finally:
+                if owns_connection:
+                    connection.close()
+
+    def get(self, event_id: str) -> Optional[PendingQuestion]:
+        """Return one stored question by event id, or ``None`` if absent."""
+
+        _validate_required_text("event_id", event_id)
+
+        with self._lock:
+            connection, owns_connection = self._acquire_connection()
+            try:
+                row = connection.execute(
+                    _SELECT_COLUMNS + " WHERE event_id = ?", (event_id,)
+                ).fetchone()
+                return None if row is None else _row_to_question(row)
+            finally:
+                if owns_connection:
+                    connection.close()
+
+    # Common verbosity-friendly aliases.
+    get_by_event_id = get
+    list_pending_questions = list_pending
+    confirm_pending = confirm
+
+
+__all__ = [
+    "InvalidPendingQuestionError",
+    "PendingQuestion",
+    "PendingQuestionConflictError",
+    "PendingQuestionError",
+    "PendingQuestionNotFoundError",
+    "PendingQuestionStore",
+    "PendingQuestionValidationError",
+    "STATUS_CONFIRMED",
+    "STATUS_PENDING",
+]
