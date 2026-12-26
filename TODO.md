@@ -93,7 +93,7 @@
 - [ ] FAM-08 家长 · 选择设备可用的儿童 → 未启用的孩子无法在这台机器人开启会话。
 - [x] FAM-09 设备 · 识别儿童身份卡与书贴 → 同一卡不能兼任身份卡和书贴，换卡后旧卡失效。
 - [x] FAM-10 设备 · 按键语音选人 → 单档案默认提示，多档案确认前不记录阅读。
-- [ ] FAM-11 设备 · 切换孩子 → 保存前一人的断点，取消旧问答和待播留言。
+- [x] FAM-11 设备 · 切换孩子 → 保存前一人的断点，取消旧问答和待播留言。
 - [ ] FAM-12 服务 · 解绑并重新绑定 → 原档案和旧队列失效，清理完成前不授权新家庭。
 
 ### SYNC 通信与离线
@@ -474,6 +474,7 @@
 | 2026-12-26 | R13-02 | Windows、K1 Mini Ubuntu 24.04.5 | unittest discover 分别运行 test_playback_speed.py、test_speed_prompt.py、test_playback_navigation.py，两端均通过 25 项。验证长按调速、边界、源位置、暂停、切段和语音回调。Windows 另通过暂停、续读、断点隔离及进度回归 61 项。K1 使用 aplay 经 USB 声卡输出 1.25 倍提示 WAV，退出码 0，现场听感未确认。 |
 | 2026-12-26 | FAM-09 | Windows、K1 Mini Ubuntu 24.04.5 | 两端运行 python -B -m unittest discover -s tests -p test_card_registry.py，各 24 项通过。使用合成 UID 验证两类卡冲突、幂等、换卡原子性、旧卡失效及注销。注册表为内存实现，实卡读取由 HW-10 单独验证，完整会话与持久化待集成。 |
 | 2026-12-26 | FAM-10 | Windows、K1 Mini Ubuntu 24.04.5 | 两端运行 python -B -m unittest discover -s tests -p test_child_selection.py，各 26 项通过。注入语音回调验证单人默认、多人按键确认、取消、重选和语音失败状态。真实播音与实体键待接入。 |
+| 2026-12-26 | FAM-11 | Windows、K1 Mini Ubuntu 24.04.5 | 两端运行 python -B -m unittest discover -s tests -p test_child_switch.py，各 11 项通过。验证先保存再取消、失败可重试、切回后旧令牌仍失效。实际播放与问答取消通过回调接入，整机待集成。 |
 
 ## 首次推送的提交编号对照
 
