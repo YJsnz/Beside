@@ -50,7 +50,7 @@
 
 ### HW 外设与整机
 
-- [ ] HW-01 真机 · 验证 PN532 读卡与拔插 → 两张实卡可区分，拔插恢复后不重复触发。
+- [x] HW-01 真机 · 验证 PN532 读卡与拔插 → 两张实卡可区分，拔插恢复后不重复触发。
 - [x] HW-10 HW-01 驱动子项 · 实现 PN532 I²C 只读轮询 → 模拟帧校验、换卡和断线重连去重通过，K1 Mini 实测能读卡，持续放置只上报一次。
 - [ ] HW-02 真机 · 映射五个实体按键 → 每键短按、长按和快速连按均与输入记录一致。
 - [ ] HW-03 真机 · 验证 USB 声卡播音 → 冷启动后仍可定位声卡并播放测试音。
@@ -432,7 +432,7 @@
 
 ## 待验证
 
-- HW-01（2026-12-26，部分通过）K1 Mini Ubuntu 24.04.5，工程基线 fe0a63d，SSH 临时 Python 探针经 I²C-3 地址 0x24 读取 PN532 固件 1.6。初始化 SAM 后用 InListPassiveTarget 轮询 106 kbps Type A，连续两次无卡后重置去重状态。放 A、移开、放 B、移开、放回 A，依次识别 A/B/A，持续放置未重复触发。两贴均为 4 字节 UID、ATQA 0004、SAK 08，型号待核，未写卡。HW-10 正式驱动单卡复测通过。同日用正式驱动 daed44e 执行 python3 -Bu device/reader/adapters/pn532.py --seconds 100。首轮编号 2、3 快速交替约 4 秒，原因待核。第二轮逐张换卡，板端 UTC 06:59:57、07:00:36、07:00:44 依次上报 1、2、1，至结束无重复事件。尚需断电重接模块并启动阅读程序，验证恢复后同卡持续放置只触发一次。
+- HW-01（2026-12-26，部分通过）K1 Mini Ubuntu 24.04.5，工程基线 fe0a63d，SSH 临时 Python 探针经 I²C-3 地址 0x24 读取 PN532 固件 1.6。初始化 SAM 后用 InListPassiveTarget 轮询 106 kbps Type A，连续两次无卡后重置去重状态。放 A、移开、放 B、移开、放回 A，依次识别 A/B/A，持续放置未重复触发。两贴均为 4 字节 UID、ATQA 0004、SAK 08，型号待核，未写卡。HW-10 正式驱动单卡复测通过。同日用正式驱动 daed44e 执行 python3 -Bu device/reader/adapters/pn532.py --seconds 100。首轮编号 2、3 快速交替约 4 秒，原因待核。第二轮逐张换卡，板端 UTC 06:59:57、07:00:36、07:00:44 依次上报 1、2、1，至结束无重复事件。断电重接已通过，见验证记录。
 
 - SSH-01 至 SSH-04 已验证。GitHub 远端和设备 SSH 连接独立配置，连接地址、密钥与原始调试日志保留在本机。
 
@@ -456,6 +456,7 @@
 | 2026-12-25 | SSH-05 | K1 Mini、Ubuntu | 清点后的三个旧副本由完整项目覆盖，SSH 传输后核对 134 个受控文件路径和 SHA-256，无额外文件。板端运行 check_todo.py、check_layout.py 及模拟阅读 s2 通过。 |
 | 2026-12-26 | BASE-06 | Windows | 核对 AGENTS.md 的隔离派工、代码与测试归属、独立验收、返工及 Git 权限，dsh headless --help 确认支持 workspace-write。 |
 | 2026-12-26 | HW-10 | Windows、K1 Mini Ubuntu 24.04.5，PN532 I²C-3 0x24，驱动 SHA-256 前缀 ce6261b43ecf | 两端 python -B -m unittest discover -s tests/hardware -p test_pn532.py 均通过 3 项。板端 python3 -Bu device/reader/adapters/pn532.py --seconds 12 持续放卡只输出一次 1。同一 Reader 首次读卡后 close 再轮询 20 次均无新事件。物理重接待 HW-01。 |
+| 2026-12-26 | HW-01 | K1 Mini Ubuntu 24.04.5、PN532 I²C-3 0x24、驱动 daed44e | 重接前正式驱动逐张换卡依次上报 1、2、1。断电重接由现场操作确认，SSH 核对启动 ID 变化及驱动 SHA-256 一致，固件响应 32010607。将一张圆贴保持在天线中心，python3 -Bu device/reader/adapters/pn532.py --seconds 23 只上报一次 1，退出码 0。 |
 
 ## 首次推送的提交编号对照
 
