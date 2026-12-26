@@ -7,6 +7,9 @@ and has no hardware or network dependencies.
 
 from __future__ import annotations
 
+import math
+from fractions import Fraction
+
 _ALLOWED_MODES = frozenset({"reading", "paused", "waiting", "demo", "question"})
 
 
@@ -27,6 +30,13 @@ def _validate_listened_ms(value: object) -> None:
         raise ValueError("listened_ms must be an integer")
     if value <= 0:
         raise ValueError("listened_ms must be greater than zero")
+
+
+def _validate_positive_int(value: object, name: str) -> None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{name} must be an integer")
+    if value <= 0:
+        raise ValueError(f"{name} must be greater than zero")
 
 
 def _validate_mode(mode: object) -> None:
@@ -87,11 +97,32 @@ class ReadingFacts:
     """Accumulate validated reading playback and question facts."""
 
     def __init__(self) -> None:
-        self._effective_ms = 0
-        self._repeated_source_ms = 0
-        self._unique_source_ms = 0
+        self._effective_ms = Fraction(0)
+        self._repeated_source_ms = Fraction(0)
+        self._unique_source_ms = Fraction(0)
         self._question_ids: set[str] = set()
-        self._segment_intervals: dict[str, list[tuple[int, int]]] = {}
+        self._segment_intervals: dict[
+            str, list[tuple[Fraction, Fraction]]
+        ] = {}
+
+    def _record_interval(
+        self,
+        segment_id: str,
+        start_ms: Fraction,
+        end_ms: Fraction,
+        effective_ms: Fraction,
+    ) -> None:
+        intervals = self._segment_intervals.get(segment_id)
+        if intervals is None:
+            intervals = []
+            self._segment_intervals[segment_id] = intervals
+
+        overlap_ms = _merge_and_measure_overlap(intervals, start_ms, end_ms)
+        duration_ms = end_ms - start_ms
+
+        self._effective_ms += effective_ms
+        self._repeated_source_ms += overlap_ms
+        self._unique_source_ms += duration_ms - overlap_ms
 
     def record_playback(
         self,
@@ -114,17 +145,37 @@ class ReadingFacts:
         if mode != "reading":
             return
 
-        intervals = self._segment_intervals.get(segment_id)
-        if intervals is None:
-            intervals = []
-            self._segment_intervals[segment_id] = intervals
+        self._record_interval(
+            segment_id,
+            Fraction(start_ms),
+            Fraction(end_ms),
+            Fraction(listened_ms),
+        )
 
-        overlap_ms = _merge_and_measure_overlap(intervals, start_ms, end_ms)
-        duration_ms = end_ms - start_ms
+    def record_frames(
+        self,
+        segment_id: str,
+        start_q4: int,
+        end_q4: int,
+        output_frames: int,
+        frame_rate: int,
+    ) -> None:
+        """Record output frames sourced from a quarter-frame interval."""
+        _validate_id(segment_id, "segment_id")
+        _validate_time(start_q4, "start_q4")
+        _validate_time(end_q4, "end_q4")
+        if end_q4 <= start_q4:
+            raise ValueError("end_q4 must be greater than start_q4")
+        _validate_positive_int(output_frames, "output_frames")
+        _validate_positive_int(frame_rate, "frame_rate")
 
-        self._effective_ms += listened_ms
-        self._repeated_source_ms += overlap_ms
-        self._unique_source_ms += duration_ms - overlap_ms
+        source_scale = Fraction(1000, 4 * frame_rate)
+        self._record_interval(
+            segment_id,
+            Fraction(start_q4) * source_scale,
+            Fraction(end_q4) * source_scale,
+            Fraction(output_frames * 1000, frame_rate),
+        )
 
     def record_question(self, event_id: str, *, mode: str = "reading") -> None:
         """Record a question event, deduplicating by event ID in reading mode."""
@@ -139,8 +190,8 @@ class ReadingFacts:
     def snapshot(self) -> dict:
         """Return a fresh snapshot dictionary of all accumulated facts."""
         return {
-            "effective_ms": self._effective_ms,
-            "repeated_source_ms": self._repeated_source_ms,
-            "unique_source_ms": self._unique_source_ms,
+            "effective_ms": math.floor(self._effective_ms),
+            "repeated_source_ms": math.floor(self._repeated_source_ms),
+            "unique_source_ms": math.floor(self._unique_source_ms),
             "question_count": len(self._question_ids),
         }

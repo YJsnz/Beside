@@ -47,6 +47,7 @@ from ..library.installer import PackInstaller
 from ..player.navigation import NavigationController
 from ..player.playback import DEFAULT_CHUNK_FRAMES
 from ..storage.progress import ProgressStore
+from .reading_facts import ReadingFacts
 from .resume import (
     CHOICE_CONTINUE,
     CHOICE_START_OVER,
@@ -773,6 +774,7 @@ class OfflineReader:
         self._scheduler_adapter: Optional[_ScheduledQuestionReaderAdapter] = None
         self._interactive_round: Optional[InteractiveRound] = None
         self._boundary_dispatched: set[tuple[str, str]] = set()
+        self._facts = ReadingFacts()
         self._session = self._build_session(self._child_id, self._session_id)
         if speak is not None or _has_published_questions(published_questions):
             try:
@@ -1269,6 +1271,29 @@ class OfflineReader:
         return tuple(self._published_questions)
 
     @property
+    def facts(self) -> dict:
+        """Return a fresh, read-only-use snapshot of reading facts."""
+        return self._facts.snapshot()
+
+    @property
+    def facts_snapshot(self) -> dict:
+        return self._facts.snapshot()
+
+    @property
+    def reading_facts(self) -> dict:
+        return self._facts.snapshot()
+
+    def get_facts(self) -> dict:
+        return self._facts.snapshot()
+
+    def record_child_question(self, event_id: str) -> None:
+        """Record one explicitly confirmed child question by event id."""
+        self._require_reader_open()
+        if self._session.is_exited:
+            return
+        self._facts.record_question(event_id)
+
+    @property
     def active_question(self) -> Optional[Any]:
         scheduler = self._scheduler
         if scheduler is None:
@@ -1563,7 +1588,49 @@ class OfflineReader:
         self._require_reader_open()
         if self._question_active():
             return 0
-        emitted = self._session.step()
+        session = self._session
+        if session.is_exited:
+            return 0
+        segment_id = session.current_segment_id
+        player = session.player
+        before_q4: Optional[int] = None
+        frame_rate: Optional[int] = None
+        if (
+            isinstance(segment_id, str)
+            and segment_id.strip()
+            and player is not None
+        ):
+            candidate_rate = getattr(player, "frame_rate", None)
+            if _is_int(candidate_rate) and candidate_rate > 0:
+                frame_rate = candidate_rate
+                try:
+                    candidate_before = getattr(
+                        player, "source_position_q4", None
+                    )
+                except Exception:
+                    candidate_before = None
+                if _is_int(candidate_before) and candidate_before >= 0:
+                    before_q4 = candidate_before
+
+        emitted = session.step()
+        if (
+            before_q4 is not None
+            and frame_rate is not None
+            and _is_int(emitted)
+            and emitted > 0
+        ):
+            try:
+                after_q4 = getattr(player, "source_position_q4", None)
+            except Exception:
+                after_q4 = None
+            if _is_int(after_q4) and after_q4 > before_q4:
+                self._facts.record_frames(
+                    segment_id,
+                    before_q4,
+                    after_q4,
+                    emitted,
+                    frame_rate,
+                )
         self._dispatch_finished_segment_boundary()
         return emitted
 
@@ -1693,6 +1760,7 @@ class OfflineReader:
         self._child_id = new_child_id
         self._session_id = new_session_id
         self._session = new_session
+        self._facts = ReadingFacts()
         self._rebind_scheduler()
         return new_session
 

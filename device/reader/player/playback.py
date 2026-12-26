@@ -523,6 +523,14 @@ class PlaybackController:
         return self._position_frames
 
     @property
+    def source_position_q4(self) -> int:
+        """Exact source cursor in quarter frames, capped at the total."""
+        total_q4 = self._total_frames * 4
+        if self._cursor_q4 > total_q4:
+            return total_q4
+        return self._cursor_q4
+
+    @property
     def start_offset_frames(self) -> int:
         """Frame offset at which the current run started."""
         return self._start_offset_frames
