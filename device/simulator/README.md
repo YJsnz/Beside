@@ -13,3 +13,7 @@
 ## 五键模拟
 
 device.simulator.buttons.ButtonSimulator 提供 press、release 和 advance，时间单位为毫秒。默认消抖 30ms，长按阈值 600ms，可在构造时配置。稳定松开后产生一次 short 或 long 事件。阈值为模拟默认值，实体按键仍需真机调试。
+
+## 页段识别重放
+
+运行 python -m device.simulator.replay input.json 输出页段动作的 JSON 列表。输入可以是事件数组，或包含 events 数组和可选 initial 初始状态的对象。事件使用 type 字段，select 需提供 book_id，recognize 需提供 book_id、page_id、confident，可选 segment_id。相同页段不会重复输出动作，低置信和其他书的结果会被忽略。每次重放创建独立会话。

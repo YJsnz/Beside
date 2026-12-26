@@ -37,7 +37,7 @@
 
 - [x] SIM-01 设备 · 实现可注入的刷卡输入 → 同一张书贴连续触发两次只开启一次选书。
 - [x] SIM-02 设备 · 模拟五键的按下与释放 → 用可控时钟区分短按、长按和抖动。
-- [ ] SIM-03 设备 · 支持重放页段和识别结果 → 同一组输入两次运行得到相同的会话动作序列。
+- [x] SIM-03 设备 · 支持重放页段和识别结果 → 同一组输入两次运行得到相同的会话动作序列。
 - [ ] SIM-04 设备 · 注入网络断开和恢复 → 离线产生的事件在重连前仍在待发队列。
 
 ### SSH 真机接入
@@ -460,6 +460,7 @@
 | 2026-12-26 | HW-03 | K1 Mini Ubuntu 24.04.5、USB PnP Audio 0c76:1203 | 现场保持 USB 声卡连接并断电启动。SSH 执行 lsusb、aplay -l 和读取 /proc/asound/cards 均识别声卡。通过 plughw:CARD=Device,DEV=0 播放三个低音量短音，aplay 退出码 0。此前现场已确认双扬声器均可听见。 |
 | 2026-12-26 | SIM-01 | Windows Python | python -B -m unittest discover -s tests -p test_sim_scan.py 通过 16 项。注入同一书号两次仅开启一次，换书和移卡后再刷可重新开启。CLI 实际入口通过。PN532 回归 3 项通过。 |
 | 2026-12-26 | SIM-02 | Windows Python | python -B -m unittest discover -s tests -p test_sim_buttons.py 通过 31 项，覆盖五键、599/600ms 边界、抖动、连按、同时按键和非法时间。SIM-01 回归 16 项、PN532 回归 3 项通过。 |
+| 2026-12-26 | SIM-03 | Windows Python | python -B -m unittest discover -s tests -p test_sim_replay.py 通过 30 项。验证相同输入重复运行输出一致、同页切段、重复识别、切书后迟到结果及低置信过滤、JSON 命令行和非法输入。SIM-01、SIM-02、PN532 分别回归 16、31、3 项通过。 |
 
 ## 首次推送的提交编号对照
 
