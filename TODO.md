@@ -29,6 +29,7 @@
 - [x] BASE-03 自动检查进度记录 → 编号重复、需求漏项、打勾缺证据时返回失败，正常时按阶段统计。
 - [x] BASE-04 落实逐项开发与中文提交约定 → AGENTS 有选题、验证、打勾、留证、单项提交和受阻处理流程。
 - [x] BASE-05 推送工程基线并更新逐项交付约定 → 核对远端 main 已收到四条基线提交，AGENTS 明确每项提交后立即推送、验证与失败处理。
+- [x] BASE-06 明确 Codex 和 DeepSeek 分工 → 核对派工范围、独立验收、返工和提交权限。
 
 ## M0 开发机与 K1 Mini
 
@@ -452,6 +453,7 @@
 | 2026-12-25 | SSH-04 | K1 Mini、Ubuntu 24.04.5 | SCP 校验 cbee4f0 入口和样包，运行 `python3 -B main.py boat.storypack.zip --simulate --segment s2`，构建 d16b5a5762cd 读取 103104 帧，退出码 0，无残留程序，已清理。未测试扬声器。 |
 | 2026-12-25 | HW-09 | K1 Mini、Ubuntu | 在约定开发目录运行 `python3 -Bu tests/hardware/baseline.py`，两轮完成，CPU 负载采样最高 68.8°C，OpenCL 回读一致，复测 MobileNet 100 次 P95 为 5.07 ms。见 [真机记录](tests/hardware/README.md)。 |
 | 2026-12-25 | SSH-05 | K1 Mini、Ubuntu | 清点后的三个旧副本由完整项目覆盖，SSH 传输后核对 134 个受控文件路径和 SHA-256，无额外文件。板端运行 check_todo.py、check_layout.py 及模拟阅读 s2 通过。 |
+| 2026-12-26 | BASE-06 | Windows | 核对 AGENTS.md 的隔离派工、代码与测试归属、独立验收、返工及 Git 权限，dsh headless --help 确认支持 workspace-write。 |
 
 ## 首次推送的提交编号对照
 
