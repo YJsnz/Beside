@@ -108,7 +108,7 @@
 
 ### P03 团队样包
 
-- [ ] P03-01 内容 · 编制正式最小清单与页段格式 → 包含书目、版次、语言、音频范围和来源，拒绝悬空引用。
+- [x] P03-01 内容 · 编制正式最小清单与页段格式 → 包含书目、版次、语言、音频范围和来源，拒绝悬空引用。
 - [ ] P03-02 内容 · 编译一份获准的三页测试包 → 在独立目录可重建且无需读取演示页面。
 - [ ] P03-03 服务 · 发布不可变书包版本 → 未审核版本不能下载，同版本不同内容不能覆盖。
 
@@ -465,6 +465,7 @@
 | 2026-12-26 | SYS-01 | Windows 独立 Python 虚拟环境 | unittest discover -s tests -p test_server_health.py 通过 5 项，覆盖模拟数据库成功、连接失败和查询失败。实际启动 Uvicorn 并连接不可用 PostgreSQL 地址，live 返回 200，ready 返回 503，进程已退出。真实数据库成功连接待 SYS-02 联调。 |
 | 2026-12-26 | SYS-02 | Windows、临时 PostgreSQL 17.12 | 从仓库根目录运行 python software/server/migrate.py，首次应用 001，第二次无待执行迁移。数据库共 29 张表，迁移记录仅一条。设置测试 DATABASE_URL 后运行 test_server_migrations.py，21 项通过。真实数据库就绪检查成功。 |
 | 2026-12-26 | SYNC-01 | Windows Python、SQLite 临时文件 | unittest discover -s tests -p test_progress_store.py 通过 22 项。SQLite 触发器故障使断点与事件一起回滚，重新打开文件后进度和确认状态一致。重复事件、冲突和旧序号检查通过。 |
+| 2026-12-26 | P03-01 | Windows、K1 Mini Ubuntu 24.04.5 | unittest discover -s tests -p test_storypack_manifest.py 在 Windows 通过 50 项、跳过 2 项符号链接测试，K1 Mini 52 项全部通过。规范中的 JSON 示例通过验证器。 |
 
 ## 首次推送的提交编号对照
 
