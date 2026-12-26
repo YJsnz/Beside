@@ -140,7 +140,7 @@
 ### R15 断点续读
 
 - [x] R15-01 设备 · 保存段落与偏移 → 再次刷书可选继续或从头开始。
-- [ ] R15-02 设备 · 隔离断点 → 换孩子、换书和不兼容版次均不会自动套用旧位置。
+- [x] R15-02 设备 · 隔离断点 → 换孩子、换书和不兼容版次均不会自动套用旧位置。
 - [ ] R15-03 真机 · 中途断电再启动 → 恢复至最近成功持久化的位置，已结束会话不增加时长。
 
 ### R30 阅读事实
@@ -469,6 +469,7 @@
 | 2026-12-26 | R13-01 | Windows、K1 Mini Ubuntu 24.04.5 | unittest discover -s tests -p test_playback_pause.py 两端均通过 23 项。实际 ButtonEvent 触发暂停恢复，PCM 顺序一致，暂停不累计帧。五键回归 31 项通过。使用注入的输出端，扬声器联动待整机集成。 |
 | 2026-12-26 | R13-03 | Windows、K1 Mini Ubuntu 24.04.5 | unittest discover -s tests -p test_playback_navigation.py 两端通过 6 项。验证首尾不越界、暂停切段、结束保存并重开 SQLite、保存失败可重试。播放暂停 23 项、进度 22 项、五键 31 项回归通过。 |
 | 2026-12-26 | R15-01 | Windows、K1 Mini Ubuntu 24.04.5 | unittest discover -s tests -p test_reading_resume.py 两端通过 11 项。SQLite 重开后续读、从头开始、无断点、失效断点和关闭共享存储边界均通过。使用生成的 WAV 和模拟输出。 |
+| 2026-12-26 | R15-02 | Windows、K1 Mini Ubuntu 24.04.5 | unittest discover -s tests -p test_checkpoint_isolation.py 两端通过 5 项。真实 SQLite 与续读控制器验证换孩子、换书、换版次分别从零开始、独立保存、切回续读及拒绝错误归属断点。复用 R15-01 已实现的隔离逻辑。 |
 
 ## 首次推送的提交编号对照
 
