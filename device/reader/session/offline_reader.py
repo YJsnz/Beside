@@ -30,6 +30,10 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from ..adapters.buttons import ButtonEvent
+from ..dialogue.scheduled_questions import (
+    BoundaryEvent,
+    ScheduledQuestions,
+)
 from ..library.installer import PackInstaller
 from ..player.navigation import NavigationController
 from ..player.playback import DEFAULT_CHUNK_FRAMES
@@ -384,6 +388,144 @@ def _prepare_segments(pack) -> tuple[tuple[str, ...], dict[str, bytes]]:
     return tuple(segment_ids), sliced
 
 
+_SHORT_BUTTON_KINDS = frozenset(
+    {
+        "short",
+        "short_press",
+        "shortpress",
+        "short_click",
+        "shortclick",
+        "single",
+        "single_press",
+        "click",
+        "tap",
+    }
+)
+_BUTTON_KEY_FIELDS = ("key", "button", "name", "control", "id", "code", "label")
+_BUTTON_KIND_FIELDS = (
+    "kind",
+    "action",
+    "press",
+    "press_type",
+    "press_kind",
+    "type",
+    "event_type",
+)
+
+
+def _normalise_button_token(value: object) -> Optional[str]:
+    if value is None:
+        return None
+    if isinstance(value, (bytes, bytearray)):
+        try:
+            value = bytes(value).decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+    token = str(value).strip().lower()
+    if not token:
+        return None
+    return token.replace("-", "_").replace(" ", "_")
+
+
+def _button_event_key_kind(event: object) -> tuple[Optional[str], Optional[str]]:
+    if isinstance(event, ButtonEvent):
+        return (
+            _normalise_button_token(event.key),
+            _normalise_button_token(event.kind),
+        )
+
+    def read(names: tuple[str, ...]) -> object:
+        if isinstance(event, Mapping):
+            for name in names:
+                try:
+                    if name in event:
+                        return event[name]
+                except Exception:
+                    return None
+            return None
+        for name in names:
+            try:
+                if hasattr(event, name):
+                    return getattr(event, name)
+            except Exception:
+                return None
+        return None
+
+    return (
+        _normalise_button_token(read(_BUTTON_KEY_FIELDS)),
+        _normalise_button_token(read(_BUTTON_KIND_FIELDS)),
+    )
+
+
+def _has_published_questions(value: object) -> bool:
+    if value is None:
+        return False
+    if isinstance(value, Mapping):
+        return bool(value)
+    if isinstance(value, (str, bytes, bytearray)):
+        return True
+    try:
+        return len(value) > 0  # type: ignore[arg-type]
+    except (TypeError, AttributeError):
+        return True
+
+
+class _ScheduledQuestionReaderAdapter:
+    """Playback surface exposed to :class:`ScheduledQuestions`.
+
+    The adapter preserves the real session's playing/paused state while
+    treating a completed segment as resumable at the paragraph boundary.  It
+    keeps the question-induced pause separate from the session's own pause
+    flag so skipping a question restores exactly the previous state.
+    """
+
+    def __init__(self, reader: "OfflineReader") -> None:
+        self._reader = reader
+        self._question_pause = False
+
+    def reset(self) -> None:
+        self._question_pause = False
+
+    @property
+    def is_playing(self) -> bool:
+        if self._question_pause:
+            return False
+        session = self._reader._session
+        if session.is_playing:
+            return True
+        scheduler = self._reader._scheduler
+        if scheduler is not None and scheduler.is_question_active:
+            return False
+        if (
+            not session.is_exited
+            and session.navigation is not None
+            and session.current_segment_id is not None
+            and session.is_finished
+        ):
+            return True
+        return False
+
+    @property
+    def is_paused(self) -> bool:
+        if self._question_pause:
+            return True
+        return self._reader._session.is_paused
+
+    def pause(self) -> bool:
+        self._question_pause = True
+        session = self._reader._session
+        if session.is_playing:
+            session.pause()
+        return True
+
+    def resume(self) -> bool:
+        self._question_pause = False
+        session = self._reader._session
+        if session.is_paused:
+            session.resume()
+        return True
+
+
 class OfflineReader:
     """Offline reading facade for one verified installed pack revision.
 
@@ -409,6 +551,9 @@ class OfflineReader:
         sequence_provider: object = None,
         installer: object = None,
         navigation_factory: object = None,
+        speak: object = None,
+        published_questions: object = None,
+        version: object = None,
         chunk_frames: int = DEFAULT_CHUNK_FRAMES,
         **aliases: Any,
     ) -> None:
@@ -456,6 +601,17 @@ class OfflineReader:
             "sequence_source": "sequence_provider",
             "sequence_generator": "sequence_provider",
             "pack_installer": "installer",
+            "speak_callback": "speak",
+            "question_speak": "speak",
+            "tts": "speak",
+            "questions": "published_questions",
+            "published": "published_questions",
+            "published_question": "published_questions",
+            "scheduled_questions": "published_questions",
+            "question_payloads": "published_questions",
+            "scheduled_question_payloads": "published_questions",
+            "question_records": "published_questions",
+            "pack_version": "version",
         }
         explicit = {
             "library_root": library_root,
@@ -471,6 +627,9 @@ class OfflineReader:
             "sequence_provider": sequence_provider,
             "installer": installer,
             "navigation_factory": navigation_factory,
+            "speak": speak,
+            "published_questions": published_questions,
+            "version": version,
             "chunk_frames": chunk_frames,
         }
         unknown = set(aliases) - set(alias_values)
@@ -509,6 +668,9 @@ class OfflineReader:
         sequence_provider = explicit["sequence_provider"]
         installer = explicit["installer"]
         navigation_factory = explicit["navigation_factory"]
+        speak = explicit["speak"]
+        published_questions = explicit["published_questions"]
+        version = explicit["version"]
         chunk_frames = explicit["chunk_frames"]
 
         if library_root is None:
@@ -519,6 +681,19 @@ class OfflineReader:
         if not _is_int(pack_revision) or pack_revision < 1:
             raise ValueError("pack_revision must be a positive integer")
         self._pack_revision = pack_revision
+        if version is None:
+            question_version = str(pack_revision)
+        elif isinstance(version, str):
+            if not version.strip():
+                raise ValueError("version must be a non-empty string")
+            question_version = version
+        elif _is_int(version):
+            question_version = str(version)
+        else:
+            raise TypeError("version must be a non-empty string or integer")
+        self._version = question_version
+        if speak is not None and not callable(speak):
+            raise TypeError("speak must be callable or None")
         self._child_id = _require_nonempty_string(child_id, "child_id")
         self._session_id = _require_nonempty_string(session_id, "session_id")
         if sink is None:
@@ -572,7 +747,21 @@ class OfflineReader:
 
         self._event_id_provider = event_id_provider
         self._sequence_provider = sequence_provider
+        self._speak = speak
+        self._published_questions: list[Any] = []
+        self._scheduler: Optional[ScheduledQuestions] = None
+        self._scheduler_adapter: Optional[_ScheduledQuestionReaderAdapter] = None
+        self._boundary_dispatched: set[tuple[str, str]] = set()
         self._session = self._build_session(self._child_id, self._session_id)
+        if speak is not None or _has_published_questions(published_questions):
+            try:
+                scheduler = self._ensure_scheduler()
+                if published_questions is not None:
+                    added = scheduler.receive_published(published_questions)
+                    self._published_questions.extend(added)
+            except BaseException:
+                self._cleanup_failed_scheduler_init()
+                raise
 
     # ------------------------------------------------------------------
     # Construction helpers and identity management
@@ -607,6 +796,103 @@ class OfflineReader:
         if self._navigation_factory is not None:
             kwargs["navigation_factory"] = self._navigation_factory
         return ReadingResumeSession(**kwargs)
+
+    # ------------------------------------------------------------------
+    # Scheduled question integration (DEV-02)
+    # ------------------------------------------------------------------
+    def _ensure_scheduler(self) -> ScheduledQuestions:
+        if self._scheduler is not None:
+            return self._scheduler
+        adapter = _ScheduledQuestionReaderAdapter(self)
+        scheduler = ScheduledQuestions(reader=adapter, speak=self._speak)
+        scheduler.open_book(
+            self._book_id,
+            self._edition_id,
+            self._version,
+            self._segment_ids,
+            session_token=self._session_id,
+        )
+        self._scheduler_adapter = adapter
+        self._scheduler = scheduler
+        return scheduler
+
+    def _cleanup_failed_scheduler_init(self) -> None:
+        scheduler = self._scheduler
+        adapter = self._scheduler_adapter
+        self._scheduler = None
+        self._scheduler_adapter = None
+        if adapter is not None:
+            adapter.reset()
+        if scheduler is not None:
+            try:
+                scheduler.exit_reading()
+            except Exception:
+                pass
+        try:
+            self._session.close()
+        finally:
+            if self._owns_store:
+                try:
+                    self._store.close()
+                except Exception:
+                    pass
+            self._closed = True
+
+    def _rebind_scheduler(self) -> None:
+        scheduler = self._scheduler
+        if scheduler is None:
+            return
+        adapter = self._scheduler_adapter
+        if adapter is not None:
+            adapter.reset()
+        scheduler.open_book(
+            self._book_id,
+            self._edition_id,
+            self._version,
+            self._segment_ids,
+            session_token=self._session_id,
+        )
+        if self._published_questions:
+            scheduler.receive_published(list(self._published_questions))
+
+    def _exit_scheduled_questions(self) -> None:
+        scheduler = self._scheduler
+        adapter = self._scheduler_adapter
+        if scheduler is not None:
+            scheduler.exit_reading()
+        if adapter is not None:
+            adapter.reset()
+
+    def _question_active(self) -> bool:
+        scheduler = self._scheduler
+        return scheduler is not None and scheduler.is_question_active
+
+    def _dispatch_finished_segment_boundary(self) -> None:
+        scheduler = self._scheduler
+        if scheduler is None or self._closed:
+            return
+        if scheduler.is_question_active:
+            return
+        session = self._session
+        if session.is_exited or session.navigation is None:
+            return
+        if not session.is_finished:
+            return
+        segment_id = session.current_segment_id
+        if not isinstance(segment_id, str) or not segment_id:
+            return
+        key = (self._session_id, segment_id)
+        if key in self._boundary_dispatched:
+            return
+        self._boundary_dispatched.add(key)
+        event = BoundaryEvent(
+            paragraph_id=segment_id,
+            book_id=self._book_id,
+            edition_id=self._edition_id,
+            version=self._version,
+            session_token=self._session_id,
+        )
+        scheduler.on_paragraph_boundary(event)
 
     def _require_reader_open(self) -> None:
         if self._closed:
@@ -682,6 +968,18 @@ class OfflineReader:
         return self._pack_revision
 
     @property
+    def version(self) -> str:
+        return self._version
+
+    @property
+    def pack_version(self) -> str:
+        return self._version
+
+    @property
+    def question_version(self) -> str:
+        return self._version
+
+    @property
     def child_id(self) -> str:
         return self._child_id
 
@@ -717,6 +1015,49 @@ class OfflineReader:
     @property
     def sequence_provider(self) -> object:
         return self._sequence_provider
+
+    @property
+    def scheduler(self) -> Optional[ScheduledQuestions]:
+        return self._scheduler
+
+    @property
+    def question_scheduler(self) -> Optional[ScheduledQuestions]:
+        return self._scheduler
+
+    @property
+    def scheduled_questions(self) -> Optional[ScheduledQuestions]:
+        return self._scheduler
+
+    @property
+    def published_questions(self) -> tuple[Any, ...]:
+        return tuple(self._published_questions)
+
+    @property
+    def active_question(self) -> Optional[Any]:
+        scheduler = self._scheduler
+        if scheduler is None:
+            return None
+        return scheduler.active_question
+
+    @property
+    def current_question(self) -> Optional[Any]:
+        return self.active_question
+
+    @property
+    def is_question_active(self) -> bool:
+        return self._question_active()
+
+    @property
+    def question_active(self) -> bool:
+        return self._question_active()
+
+    @property
+    def has_active_question(self) -> bool:
+        return self._question_active()
+
+    @property
+    def awaiting_question(self) -> bool:
+        return self._question_active()
 
     def __call__(self) -> ReadingResumeSession:
         """Return the active :class:`ReadingResumeSession`."""
@@ -851,10 +1192,14 @@ class OfflineReader:
 
     @property
     def is_playing(self) -> bool:
+        if self._question_active():
+            return False
         return self._session.is_playing
 
     @property
     def is_paused(self) -> bool:
+        if self._question_active():
+            return True
         return self._session.is_paused
 
     @property
@@ -901,39 +1246,109 @@ class OfflineReader:
     start_from_beginning = start_over
     begin = start_over
 
+    def receive_published(self, payloads: object) -> tuple[Any, ...]:
+        """Validate and schedule published question records for this session."""
+        self._require_reader_open()
+        scheduler = self._ensure_scheduler()
+        added = scheduler.receive_published(payloads)
+        self._published_questions.extend(added)
+        return added
+
+    def receive_question(self, payload: object) -> tuple[Any, ...]:
+        return self.receive_published(payload)
+
+    def receive_published_questions(
+        self, payloads: object
+    ) -> tuple[Any, ...]:
+        return self.receive_published(payloads)
+
+    register_published = receive_published
+    register_published_questions = receive_published
+    schedule_questions = receive_published
+    schedule_question = receive_question
+    add_published_questions = receive_published
+
+    def skip_question(self) -> bool:
+        """End the active scheduled question and restore the paused body."""
+        self._require_reader_open()
+        scheduler = self._scheduler
+        if scheduler is None:
+            return False
+        return scheduler.skip_question()
+
+    skip = skip_question
+    skip_scheduled_question = skip_question
+    skip_active_question = skip_question
+
     def step(self) -> int:
         self._require_reader_open()
-        return self._session.step()
+        if self._question_active():
+            return 0
+        emitted = self._session.step()
+        self._dispatch_finished_segment_boundary()
+        return emitted
 
     def pause(self) -> bool:
         self._require_reader_open()
+        if self._question_active():
+            return False
         return self._session.pause()
 
     def resume(self) -> bool:
         self._require_reader_open()
+        if self._question_active():
+            return False
         return self._session.resume()
 
     def toggle_pause(self) -> bool:
         self._require_reader_open()
+        if self._question_active():
+            return False
         return self._session.toggle_pause()
 
     def go_previous(self) -> bool:
         self._require_reader_open()
+        if self._question_active():
+            return False
+        self._dispatch_finished_segment_boundary()
+        if self._question_active():
+            return False
         return self._session.go_previous()
 
     def go_next(self) -> bool:
         self._require_reader_open()
+        if self._question_active():
+            return False
+        self._dispatch_finished_segment_boundary()
+        if self._question_active():
+            return False
         return self._session.go_next()
 
     def finish(self) -> bool:
         self._require_reader_open()
-        return self._session.finish()
+        result = self._session.finish()
+        if result or self._session.is_exited:
+            self._exit_scheduled_questions()
+        return result
 
     save = finish
     save_progress = finish
 
     def handle_button(self, event: object) -> bool:
         self._require_reader_open()
+        key, kind = _button_event_key_kind(event)
+        short_press = kind in _SHORT_BUTTON_KINDS
+        if short_press and key == "finish":
+            result = self._session.handle_button(event)
+            if result or self._session.is_exited:
+                self._exit_scheduled_questions()
+            return result
+        if self._question_active():
+            return False
+        if short_press and key in ("next", "previous"):
+            self._dispatch_finished_segment_boundary()
+            if self._question_active():
+                return False
         return self._session.handle_button(event)
 
     handle_button_event = handle_button
@@ -996,6 +1411,7 @@ class OfflineReader:
         self._child_id = new_child_id
         self._session_id = new_session_id
         self._session = new_session
+        self._rebind_scheduler()
         return new_session
 
     switch_to = switch_child
@@ -1007,10 +1423,13 @@ class OfflineReader:
             return
         self._closed = True
         try:
-            self._session.close()
+            self._exit_scheduled_questions()
         finally:
-            if self._owns_store:
-                self._store.close()
+            try:
+                self._session.close()
+            finally:
+                if self._owns_store:
+                    self._store.close()
 
     def __enter__(self) -> "OfflineReader":
         self._require_reader_open()
