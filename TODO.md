@@ -135,7 +135,7 @@
 
 - [x] R13-01 设备 · 用监听键暂停并恢复 → 播放位置连续，暂停时长不计入阅读。
 - [ ] R13-02 设备 · 长按前后键调整语速 → 变速时保持原段与偏移量并播报档位。
-- [ ] R13-03 设备 · 短按前后键切段 → 首尾边界不越界，结束键可保存并退出。
+- [x] R13-03 设备 · 短按前后键切段 → 首尾边界不越界，结束键可保存并退出。
 
 ### R15 断点续读
 
@@ -467,6 +467,7 @@
 | 2026-12-26 | SYNC-01 | Windows Python、SQLite 临时文件 | unittest discover -s tests -p test_progress_store.py 通过 22 项。SQLite 触发器故障使断点与事件一起回滚，重新打开文件后进度和确认状态一致。重复事件、冲突和旧序号检查通过。 |
 | 2026-12-26 | P03-01 | Windows、K1 Mini Ubuntu 24.04.5 | unittest discover -s tests -p test_storypack_manifest.py 在 Windows 通过 50 项、跳过 2 项符号链接测试，K1 Mini 52 项全部通过。规范中的 JSON 示例通过验证器。 |
 | 2026-12-26 | R13-01 | Windows、K1 Mini Ubuntu 24.04.5 | unittest discover -s tests -p test_playback_pause.py 两端均通过 23 项。实际 ButtonEvent 触发暂停恢复，PCM 顺序一致，暂停不累计帧。五键回归 31 项通过。使用注入的输出端，扬声器联动待整机集成。 |
+| 2026-12-26 | R13-03 | Windows、K1 Mini Ubuntu 24.04.5 | unittest discover -s tests -p test_playback_navigation.py 两端通过 6 项。验证首尾不越界、暂停切段、结束保存并重开 SQLite、保存失败可重试。播放暂停 23 项、进度 22 项、五键 31 项回归通过。 |
 
 ## 首次推送的提交编号对照
 
