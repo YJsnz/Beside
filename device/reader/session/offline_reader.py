@@ -30,6 +30,15 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from ..adapters.buttons import ButtonEvent
+from ..dialogue.followup import DEFAULT_TIMEOUT as INTERACTIVE_ROUND_TIMEOUT
+from ..dialogue.followup import ReviewedBranch
+from ..dialogue.interactive_round import (
+    InteractiveRound,
+    InteractiveRoundResult,
+    InteractiveRoundState,
+    InteractiveRoundStateError,
+    InvalidMainQuestionError,
+)
 from ..dialogue.scheduled_questions import (
     BoundaryEvent,
     ScheduledQuestions,
@@ -50,10 +59,14 @@ __all__ = [
     "CHOICE_CONTINUE",
     "CHOICE_START_OVER",
     "CorruptPackError",
+    "InteractiveRoundResult",
+    "InteractiveRoundState",
+    "InteractiveRoundStateError",
     "InvalidAudioError",
     "InvalidPackError",
     "InvalidResumeCheckpointError",
     "InvalidSegmentError",
+    "NoActiveQuestionError",
     "OfflinePackError",
     "OfflinePackNotFoundError",
     "OfflineReader",
@@ -95,6 +108,13 @@ PackNotFoundError = OfflinePackNotFoundError
 PackLoadError = OfflinePackError
 InvalidPackError = CorruptPackError
 InvalidAudioError = UnsupportedAudioError
+
+
+class NoActiveQuestionError(SessionStateError, InvalidMainQuestionError):
+    """Raised when an interactive round is requested without an active question."""
+
+
+_UNSET = object()
 
 
 def _is_int(value: object) -> bool:
@@ -751,6 +771,7 @@ class OfflineReader:
         self._published_questions: list[Any] = []
         self._scheduler: Optional[ScheduledQuestions] = None
         self._scheduler_adapter: Optional[_ScheduledQuestionReaderAdapter] = None
+        self._interactive_round: Optional[InteractiveRound] = None
         self._boundary_dispatched: set[tuple[str, str]] = set()
         self._session = self._build_session(self._child_id, self._session_id)
         if speak is not None or _has_published_questions(published_questions):
@@ -839,6 +860,8 @@ class OfflineReader:
             self._closed = True
 
     def _rebind_scheduler(self) -> None:
+        if self._interactive_round is not None:
+            self._invalidate_interactive_round("switch_book")
         scheduler = self._scheduler
         if scheduler is None:
             return
@@ -856,12 +879,225 @@ class OfflineReader:
             scheduler.receive_published(list(self._published_questions))
 
     def _exit_scheduled_questions(self) -> None:
+        if self._interactive_round is not None:
+            self._invalidate_interactive_round("exit")
         scheduler = self._scheduler
         adapter = self._scheduler_adapter
         if scheduler is not None:
             scheduler.exit_reading()
         if adapter is not None:
             adapter.reset()
+
+    # ------------------------------------------------------------------
+    # Interactive round integration (DEV-04)
+    # ------------------------------------------------------------------
+    def _invalidate_interactive_round(self, action: str) -> bool:
+        round_ = self._interactive_round
+        if round_ is None:
+            return False
+        self._interactive_round = None
+        if action == "switch_person":
+            round_.switch_person()
+        elif action == "switch_book":
+            round_.switch_book()
+        elif action == "exit":
+            round_.exit()
+        elif action == "cancel":
+            round_.cancel()
+        else:
+            round_.invalidate(action)
+        return True
+
+    def _restore_interactive_body(
+        self,
+        round_: Optional[InteractiveRound],
+        question: Any,
+        child_id: str,
+        session_id: str,
+        session_obj: ReadingResumeSession,
+    ) -> None:
+        if round_ is not None and self._interactive_round is round_:
+            self._interactive_round = None
+        elif (
+            round_ is not None
+            and self._interactive_round is not None
+            and self._interactive_round is not round_
+        ):
+            return
+        if self._closed:
+            return
+        if (
+            self._child_id != child_id
+            or self._session_id != session_id
+            or self._session is not session_obj
+            or self._session.is_exited
+        ):
+            return
+        scheduler = self._scheduler
+        if scheduler is None or scheduler.active_question is not question:
+            return
+        scheduler.skip()
+
+    async def answer_active_question(
+        self,
+        recognized_text: Any = _UNSET,
+        request: Any = _UNSET,
+        local_branch: Any = _UNSET,
+        allowed_references: Any = _UNSET,
+        play: Any = _UNSET,
+        *,
+        timeout: Any = _UNSET,
+        **aliases: Any,
+    ) -> InteractiveRoundResult:
+        """Run one interactive round for the active published main question.
+
+        The round is bound to the reader's current book edition, session id and
+        question draft token.  Successful and timeout-fallback branches are
+        played to completion before the paused body is restored and reading can
+        continue.  Skipping cancels the in-flight request immediately without
+        playing; switching child, finishing or closing invalidates the round
+        without restoring the old session.
+        """
+        alias_map = {
+            "recognized": "recognized_text",
+            "recognizedText": "recognized_text",
+            "text": "recognized_text",
+            "answer_text": "recognized_text",
+            "transcript": "recognized_text",
+            "speech": "recognized_text",
+            "utterance": "recognized_text",
+            "request_fn": "request",
+            "request_callback": "request",
+            "request_branches": "request",
+            "branch_request": "request",
+            "fetch_branch": "request",
+            "localBranch": "local_branch",
+            "branch": "local_branch",
+            "local": "local_branch",
+            "fallback_branch": "local_branch",
+            "reviewed_branch": "local_branch",
+            "allowedReferences": "allowed_references",
+            "allowed_refs": "allowed_references",
+            "references": "allowed_references",
+            "play_callback": "play",
+            "play_branch": "play",
+            "play_answer": "play",
+            "playback": "play",
+            "speak": "play",
+            "play_text": "play",
+            "question_timeout": "timeout",
+            "timeout_seconds": "timeout",
+        }
+        provided: dict[str, Any] = {
+            "recognized_text": recognized_text,
+            "request": request,
+            "local_branch": local_branch,
+            "allowed_references": allowed_references,
+            "play": play,
+            "timeout": timeout,
+        }
+        for alias, value in aliases.items():
+            target = alias_map.get(alias)
+            if target is None:
+                names = ", ".join(sorted([alias]))
+                raise TypeError(
+                    "answer_active_question() got an unexpected keyword "
+                    f"argument: {names}"
+                )
+            if provided[target] is not _UNSET:
+                raise TypeError(
+                    "answer_active_question() got multiple values for "
+                    f"argument {target!r}"
+                )
+            provided[target] = value
+        if provided["timeout"] is _UNSET:
+            provided["timeout"] = INTERACTIVE_ROUND_TIMEOUT
+        if provided["recognized_text"] is _UNSET:
+            provided["recognized_text"] = None
+        if provided["request"] is _UNSET:
+            provided["request"] = None
+        if provided["local_branch"] is _UNSET:
+            provided["local_branch"] = None
+        if provided["allowed_references"] is _UNSET:
+            provided["allowed_references"] = None
+        if provided["play"] is _UNSET:
+            provided["play"] = self._speak
+
+        self._require_reader_open()
+        if self._session.is_exited:
+            raise SessionStateError("the reading session has already exited")
+        scheduler = self._scheduler
+        question = (
+            scheduler.active_question
+            if scheduler is not None and scheduler.is_question_active
+            else None
+        )
+        if question is None:
+            raise NoActiveQuestionError(
+                "no active published question is available for an interactive round"
+            )
+        if (
+            question.book_id != self._book_id
+            or question.edition_id != self._edition_id
+            or question.version != self._version
+        ):
+            raise NoActiveQuestionError(
+                "the active question does not belong to the current book edition"
+            )
+
+        existing = self._interactive_round
+        if existing is not None:
+            if existing.state in (
+                InteractiveRoundState.IDLE,
+                InteractiveRoundState.RUNNING,
+            ):
+                raise InteractiveRoundStateError(
+                    "an interactive round is already active for this question"
+                )
+            self._interactive_round = None
+
+        child_id = self._child_id
+        session_id = self._session_id
+        session_obj = self._session
+        round_ref: list[Optional[InteractiveRound]] = [None]
+
+        def restore_body() -> None:
+            self._restore_interactive_body(
+                round_ref[0],
+                question,
+                child_id,
+                session_id,
+                session_obj,
+            )
+
+        round_ = InteractiveRound(
+            question,
+            provided["recognized_text"],
+            provided["request"],
+            provided["local_branch"],
+            provided["allowed_references"],
+            provided["play"],
+            restore_body,
+            timeout=provided["timeout"],
+            session_id=session_id,
+        )
+        round_ref[0] = round_
+        self._interactive_round = round_
+        try:
+            return await round_.run()
+        finally:
+            if self._interactive_round is round_:
+                self._interactive_round = None
+
+    answer_question = answer_active_question
+    handle_answer = answer_active_question
+    handle_recognized_text = answer_active_question
+    receive_recognized_text = answer_active_question
+    submit_answer = answer_active_question
+    respond_to_question = answer_active_question
+    run_interactive_round = answer_active_question
+    start_interactive_round = answer_active_question
+    interactive_answer = answer_active_question
 
     def _question_active(self) -> bool:
         scheduler = self._scheduler
@@ -1058,6 +1294,22 @@ class OfflineReader:
     @property
     def awaiting_question(self) -> bool:
         return self._question_active()
+
+    @property
+    def active_interactive_round(self) -> Optional[InteractiveRound]:
+        return self._interactive_round
+
+    @property
+    def interactive_round(self) -> Optional[InteractiveRound]:
+        return self._interactive_round
+
+    @property
+    def is_answering_question(self) -> bool:
+        round_ = self._interactive_round
+        return round_ is not None and round_.state in (
+            InteractiveRoundState.IDLE,
+            InteractiveRoundState.RUNNING,
+        )
 
     def __call__(self) -> ReadingResumeSession:
         """Return the active :class:`ReadingResumeSession`."""
@@ -1271,10 +1523,37 @@ class OfflineReader:
     def skip_question(self) -> bool:
         """End the active scheduled question and restore the paused body."""
         self._require_reader_open()
+        round_ = self._interactive_round
+        if round_ is not None:
+            if round_.skip():
+                return True
+            if round_.state in (
+                InteractiveRoundState.IDLE,
+                InteractiveRoundState.RUNNING,
+            ):
+                # Playback of the branch has already been committed.
+                return False
+            self._interactive_round = None
         scheduler = self._scheduler
         if scheduler is None:
             return False
         return scheduler.skip_question()
+
+    def cancel_interactive_round(self) -> bool:
+        """Cancel the active interactive round and restore the current body."""
+        self._require_reader_open()
+        round_ = self._interactive_round
+        if round_ is None:
+            return False
+        if round_.cancel():
+            return True
+        if round_.state in (
+            InteractiveRoundState.IDLE,
+            InteractiveRoundState.RUNNING,
+        ):
+            return False
+        self._interactive_round = None
+        return False
 
     skip = skip_question
     skip_scheduled_question = skip_question
@@ -1326,8 +1605,9 @@ class OfflineReader:
 
     def finish(self) -> bool:
         self._require_reader_open()
+        had_round = self._invalidate_interactive_round("exit")
         result = self._session.finish()
-        if result or self._session.is_exited:
+        if result or self._session.is_exited or had_round:
             self._exit_scheduled_questions()
         return result
 
@@ -1339,8 +1619,9 @@ class OfflineReader:
         key, kind = _button_event_key_kind(event)
         short_press = kind in _SHORT_BUTTON_KINDS
         if short_press and key == "finish":
+            had_round = self._invalidate_interactive_round("exit")
             result = self._session.handle_button(event)
-            if result or self._session.is_exited:
+            if result or self._session.is_exited or had_round:
                 self._exit_scheduled_questions()
             return result
         if self._question_active():
@@ -1383,6 +1664,7 @@ class OfflineReader:
             new_session_id = _require_nonempty_string(session_id, "session_id")
 
         old_session = self._session
+        self._invalidate_interactive_round("switch_person")
         if old_session.navigation is not None and not old_session.is_exited:
             old_session.finish()
 
@@ -1423,6 +1705,7 @@ class OfflineReader:
             return
         self._closed = True
         try:
+            self._invalidate_interactive_round("exit")
             self._exit_scheduled_questions()
         finally:
             try:
