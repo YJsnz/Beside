@@ -1,0 +1,146 @@
+"""In-memory accounting for reading-session facts.
+
+This module is pure Python: it stores only identifiers, millisecond totals,
+source intervals, and question IDs. It performs no I/O, retains no raw text,
+and has no hardware or network dependencies.
+"""
+
+from __future__ import annotations
+
+_ALLOWED_MODES = frozenset({"reading", "paused", "waiting", "demo", "question"})
+
+
+def _validate_id(value: object, name: str) -> None:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{name} must be a nonempty string")
+
+
+def _validate_time(value: object, name: str) -> None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{name} must be an integer")
+    if value < 0:
+        raise ValueError(f"{name} must be nonnegative")
+
+
+def _validate_listened_ms(value: object) -> None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("listened_ms must be an integer")
+    if value <= 0:
+        raise ValueError("listened_ms must be greater than zero")
+
+
+def _validate_mode(mode: object) -> None:
+    if not isinstance(mode, str) or mode not in _ALLOWED_MODES:
+        raise ValueError(f"mode must be one of {sorted(_ALLOWED_MODES)}")
+
+
+def _merge_and_measure_overlap(
+    intervals: list[tuple[int, int]], start_ms: int, end_ms: int
+) -> int:
+    """Merge ``[start_ms, end_ms)`` into a sorted disjoint interval union.
+
+    Adjacent intervals are merged as well as overlapping ones. The return
+    value is the amount of the incoming interval already covered by the
+    previous union. ``intervals`` is updated in place.
+    """
+    lo = 0
+    hi = len(intervals)
+
+    # Find the first interval whose end is at or after the new start.
+    # Using ``< start_ms`` keeps a left-adjacent interval in the merge range.
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if intervals[mid][1] < start_ms:
+            lo = mid + 1
+        else:
+            hi = mid
+
+    index = lo
+    if index < len(intervals) and intervals[index][0] <= end_ms:
+        merged_start = min(start_ms, intervals[index][0])
+        merged_end = end_ms
+        overlap_ms = 0
+        cursor = index
+
+        # Keep merging while the next interval starts at or before the
+        # growing merged end, which handles chains of overlaps and adjacency.
+        while cursor < len(intervals) and intervals[cursor][0] <= merged_end:
+            existing_start, existing_end = intervals[cursor]
+            if existing_end > merged_end:
+                merged_end = existing_end
+
+            overlap_start = max(start_ms, existing_start)
+            overlap_end = min(end_ms, existing_end)
+            if overlap_end > overlap_start:
+                overlap_ms += overlap_end - overlap_start
+
+            cursor += 1
+
+        intervals[index:cursor] = [(merged_start, merged_end)]
+        return overlap_ms
+
+    intervals.insert(index, (start_ms, end_ms))
+    return 0
+
+
+class ReadingFacts:
+    """Accumulate validated reading playback and question facts."""
+
+    def __init__(self) -> None:
+        self._effective_ms = 0
+        self._repeated_source_ms = 0
+        self._unique_source_ms = 0
+        self._question_ids: set[str] = set()
+        self._segment_intervals: dict[str, list[tuple[int, int]]] = {}
+
+    def record_playback(
+        self,
+        segment_id: str,
+        start_ms: int,
+        end_ms: int,
+        listened_ms: int,
+        *,
+        mode: str = "reading",
+    ) -> None:
+        """Record a playback event, ignoring validated non-reading modes."""
+        _validate_id(segment_id, "segment_id")
+        _validate_time(start_ms, "start_ms")
+        _validate_time(end_ms, "end_ms")
+        if end_ms <= start_ms:
+            raise ValueError("end_ms must be greater than start_ms")
+        _validate_listened_ms(listened_ms)
+        _validate_mode(mode)
+
+        if mode != "reading":
+            return
+
+        intervals = self._segment_intervals.get(segment_id)
+        if intervals is None:
+            intervals = []
+            self._segment_intervals[segment_id] = intervals
+
+        overlap_ms = _merge_and_measure_overlap(intervals, start_ms, end_ms)
+        duration_ms = end_ms - start_ms
+
+        self._effective_ms += listened_ms
+        self._repeated_source_ms += overlap_ms
+        self._unique_source_ms += duration_ms - overlap_ms
+
+    def record_question(self, event_id: str, *, mode: str = "reading") -> None:
+        """Record a question event, deduplicating by event ID in reading mode."""
+        _validate_id(event_id, "event_id")
+        _validate_mode(mode)
+
+        if mode != "reading":
+            return
+
+        self._question_ids.add(event_id)
+
+    def snapshot(self) -> dict:
+        """Return a fresh snapshot dictionary of all accumulated facts."""
+        return {
+            "effective_ms": self._effective_ms,
+            "repeated_source_ms": self._repeated_source_ms,
+            "unique_source_ms": self._unique_source_ms,
+            "question_count": len(self._question_ids),
+        }
