@@ -1,0 +1,53 @@
+"""Health endpoints for the SYS-01 service."""
+
+from __future__ import annotations
+
+import os
+
+import psycopg
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+
+app = FastAPI(title="SYS-01")
+
+DB_CONNECT_TIMEOUT_SECONDS = 2
+
+
+def database_is_ready() -> bool:
+    """Return True only when PostgreSQL successfully answers SELECT 1."""
+    database_url = os.environ.get("DATABASE_URL")
+    if not database_url or not database_url.strip():
+        return False
+
+    connection = None
+    try:
+        connection = psycopg.connect(
+            database_url,
+            connect_timeout=DB_CONNECT_TIMEOUT_SECONDS,
+        )
+        cursor = connection.cursor()
+        cursor.execute("SELECT 1")
+    except Exception:
+        # Keep driver errors and connection details out of responses and logs.
+        return False
+    finally:
+        if connection is not None:
+            try:
+                connection.close()
+            except Exception:
+                pass
+    return True
+
+
+@app.get("/health/live")
+def health_live() -> dict[str, str]:
+    """Report process liveness without touching the database."""
+    return {"status": "ok"}
+
+
+@app.get("/health/ready")
+def health_ready() -> JSONResponse:
+    """Report readiness based on a live PostgreSQL query."""
+    if database_is_ready():
+        return JSONResponse(status_code=200, content={"status": "ready"})
+    return JSONResponse(status_code=503, content={"status": "unavailable"})

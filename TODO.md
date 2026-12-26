@@ -72,7 +72,7 @@
 
 ### SYS 可运行的基础工程
 
-- [ ] SYS-01 服务 · 建立 FastAPI 启动与健康检查 → 在干净环境启动，数据库不可用时就绪检查明确失败。
+- [x] SYS-01 服务 · 建立 FastAPI 启动与健康检查 → 在干净环境启动，数据库不可用时就绪检查明确失败。
 - [ ] SYS-02 服务 · 建立空库迁移入口 → 新测试库能按顺序建表，重复启动不重复建表。
 - [ ] SYS-03 服务 · 持久化变更与待通知记录 → 模拟业务事务回滚，收件箱无孤立通知。
 - [ ] SYS-04 服务 · 启动后台任务消费者 → 中途崩溃后重试同一任务，业务结果只有一份。
@@ -462,6 +462,7 @@
 | 2026-12-26 | SIM-02 | Windows Python | python -B -m unittest discover -s tests -p test_sim_buttons.py 通过 31 项，覆盖五键、599/600ms 边界、抖动、连按、同时按键和非法时间。SIM-01 回归 16 项、PN532 回归 3 项通过。 |
 | 2026-12-26 | SIM-03 | Windows Python | python -B -m unittest discover -s tests -p test_sim_replay.py 通过 30 项。验证相同输入重复运行输出一致、同页切段、重复识别、切书后迟到结果及低置信过滤、JSON 命令行和非法输入。SIM-01、SIM-02、PN532 分别回归 16、31、3 项通过。 |
 | 2026-12-26 | SIM-04 | Windows Python | python -B -m unittest discover -s tests -p test_sim_network.py 通过 19 项。验证离线保留、恢复顺序、丢失确认重试去重、部分失败、事件内容快照。已有模拟及 NFC 回归 80 项通过。仅验证内存模拟队列。 |
+| 2026-12-26 | SYS-01 | Windows 独立 Python 虚拟环境 | unittest discover -s tests -p test_server_health.py 通过 5 项，覆盖模拟数据库成功、连接失败和查询失败。实际启动 Uvicorn 并连接不可用 PostgreSQL 地址，live 返回 200，ready 返回 503，进程已退出。真实数据库成功连接待 SYS-02 联调。 |
 
 ## 首次推送的提交编号对照
 
