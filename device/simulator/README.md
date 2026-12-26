@@ -9,3 +9,7 @@
 - 可观察当前孩子、会话来源、段落、播放动作、待传队列与服务端确认。以[样书](../../lab/storypack/boat/story.json)作为首批固定输入。
 
 模拟结果只验证软件行为。收音、响应时延、灯光、功耗、相机定位准确率及长期运行需单独做真机测试。
+
+## 五键模拟
+
+device.simulator.buttons.ButtonSimulator 提供 press、elease 和 dvance，时间单位为毫秒。默认消抖 30ms，长按阈值 600ms，可在构造时配置。稳定松开后产生一次 short 或 long 事件。阈值为模拟默认值，实体按键仍需真机调试。
