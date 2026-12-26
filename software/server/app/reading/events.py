@@ -200,10 +200,21 @@ def _result_event_id(raw):
     return None
 
 
-def receive_batch(conn, device_id, events, *, allow_free_pack=None):
+def receive_batch(
+    conn,
+    device_id,
+    events,
+    *,
+    allow_free_pack=None,
+    credential_id=None,
+):
     """Process a bounded batch of reading events.
 
-    ``device_id`` must come from authentication, never from an event body.
+    ``device_id`` and the optional trusted ``credential_id`` must come from
+    authentication, never from an event body.  When ``credential_id`` is
+    supplied, its credential/device/binding state is rechecked inside every
+    event transaction after the active context lock, so a credential revoked
+    between authentication and insertion cannot be used to write events.
     The connection must be in autocommit mode; each event uses its own
     transaction block.
     """
@@ -217,6 +228,8 @@ def receive_batch(conn, device_id, events, *, allow_free_pack=None):
         raise ValueError("batch exceeds maximum size")
     if allow_free_pack is not None and not callable(allow_free_pack):
         raise ValueError("allow_free_pack must be callable")
+    if credential_id is not None and not _is_safe_id(credential_id):
+        raise ValueError("invalid credential_id")
 
     results = []
     for raw in events:
@@ -226,15 +239,19 @@ def receive_batch(conn, device_id, events, *, allow_free_pack=None):
                 {"event_id": _result_event_id(raw), "status": "invalid"}
             )
             continue
-        status = _process_event(conn, device_id, event, allow_free_pack)
+        status = _process_event(
+            conn, device_id, event, allow_free_pack, credential_id
+        )
         results.append({"event_id": event["event_id"], "status": status})
     return results
 
 
-def _process_event(conn, device_id, event, allow_free_pack):
+def _process_event(conn, device_id, event, allow_free_pack, credential_id=None):
     try:
         with conn.transaction():
-            return _process_event_tx(conn, device_id, event, allow_free_pack)
+            return _process_event_tx(
+                conn, device_id, event, allow_free_pack, credential_id
+            )
     except _EventOutcome as outcome:
         return outcome.status
     except Exception as exc:
@@ -269,6 +286,43 @@ def _lock_active_context(cur, device_id, profile_id):
     if row is None:
         raise _EventOutcome("forbidden")
     return row[2]
+
+
+def _require_active_credential(cur, credential_id, device_id, profile_id):
+    """Recheck the authenticated credential inside the event transaction.
+
+    The active device/binding/profile context has already been locked FOR
+    UPDATE.  Lock the credential FOR SHARE and verify it is still unrevoked,
+    unexpired, bound to the same device and active context, while the device
+    remains ready.  A concurrent revocation must therefore either commit
+    before this check (and reject the event) or wait for the event outcome.
+    """
+    cur.execute(
+        """
+        SELECT c.id
+          FROM device_credentials c
+          JOIN device_bindings b
+            ON b.id = c.binding_id
+           AND b.device_id = c.device_id
+          JOIN devices d
+            ON d.id = c.device_id
+          JOIN device_profiles p
+            ON p.binding_id = b.id
+           AND p.family_id = b.family_id
+         WHERE c.id = %s
+           AND c.device_id = %s
+           AND p.id = %s
+           AND c.revoked_at IS NULL
+           AND c.expires_at > now()
+           AND b.ended_at IS NULL
+           AND p.ended_at IS NULL
+           AND d.state = 'ready'
+         FOR SHARE OF c
+        """,
+        (credential_id, device_id, profile_id),
+    )
+    if cur.fetchone() is None:
+        raise _EventOutcome("forbidden")
 
 
 def _find_authorized_assignment(cur, child_id, pack_id, assignment_id):
@@ -499,10 +553,16 @@ def _row_matches(row, device_id, event):
     return expected_payload == stored_canonical
 
 
-def _process_event_tx(conn, device_id, event, allow_free_pack):
+def _process_event_tx(
+    conn, device_id, event, allow_free_pack, credential_id=None
+):
     profile_id = event["profile_id"]
     with conn.cursor() as cur:
         child_id = _lock_active_context(cur, device_id, profile_id)
+        if credential_id is not None:
+            _require_active_credential(
+                cur, credential_id, device_id, profile_id
+            )
 
         if event["kind"] == "started":
             _started_event(
