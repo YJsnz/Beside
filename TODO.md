@@ -35,7 +35,7 @@
 
 ### SIM 设备模拟
 
-- [ ] SIM-01 设备 · 实现可注入的刷卡输入 → 同一张书贴连续触发两次只开启一次选书。
+- [x] SIM-01 设备 · 实现可注入的刷卡输入 → 同一张书贴连续触发两次只开启一次选书。
 - [ ] SIM-02 设备 · 模拟五键的按下与释放 → 用可控时钟区分短按、长按和抖动。
 - [ ] SIM-03 设备 · 支持重放页段和识别结果 → 同一组输入两次运行得到相同的会话动作序列。
 - [ ] SIM-04 设备 · 注入网络断开和恢复 → 离线产生的事件在重连前仍在待发队列。
@@ -458,6 +458,7 @@
 | 2026-12-26 | HW-10 | Windows、K1 Mini Ubuntu 24.04.5，PN532 I²C-3 0x24，驱动 SHA-256 前缀 ce6261b43ecf | 两端 python -B -m unittest discover -s tests/hardware -p test_pn532.py 均通过 3 项。板端 python3 -Bu device/reader/adapters/pn532.py --seconds 12 持续放卡只输出一次 1。同一 Reader 首次读卡后 close 再轮询 20 次均无新事件。物理重接待 HW-01。 |
 | 2026-12-26 | HW-01 | K1 Mini Ubuntu 24.04.5、PN532 I²C-3 0x24、驱动 daed44e | 重接前正式驱动逐张换卡依次上报 1、2、1。断电重接由现场操作确认，SSH 核对启动 ID 变化及驱动 SHA-256 一致，固件响应 32010607。将一张圆贴保持在天线中心，python3 -Bu device/reader/adapters/pn532.py --seconds 23 只上报一次 1，退出码 0。 |
 | 2026-12-26 | HW-03 | K1 Mini Ubuntu 24.04.5、USB PnP Audio 0c76:1203 | 现场保持 USB 声卡连接并断电启动。SSH 执行 lsusb、aplay -l 和读取 /proc/asound/cards 均识别声卡。通过 plughw:CARD=Device,DEV=0 播放三个低音量短音，aplay 退出码 0。此前现场已确认双扬声器均可听见。 |
+| 2026-12-26 | SIM-01 | Windows Python | python -B -m unittest discover -s tests -p test_sim_scan.py 通过 16 项。注入同一书号两次仅开启一次，换书和移卡后再刷可重新开启。CLI 实际入口通过。PN532 回归 3 项通过。 |
 
 ## 首次推送的提交编号对照
 
