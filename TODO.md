@@ -98,7 +98,7 @@
 
 ### SYNC 通信与离线
 
-- [ ] SYNC-01 设备 · SQLite 同事务保存进度和待发事件 → 故障注入后两者一起保存或一起回滚。
+- [x] SYNC-01 设备 · SQLite 同事务保存进度和待发事件 → 故障注入后两者一起保存或一起回滚。
 - [ ] SYNC-02 服务 · 批量接收事件 → 同 ID 重试不重复计时，同 ID 不同内容报告冲突。
 - [ ] SYNC-03 服务 · 处理乱序会话事件 → 序号缺口补齐后汇总正确，旧进度不能覆盖结束状态。
 - [ ] SYNC-04 设备 · 按游标拉取变更 → 应用失败时不推进游标，游标过期拉快照仍保留未确认事件。
@@ -464,6 +464,7 @@
 | 2026-12-26 | SIM-04 | Windows Python | python -B -m unittest discover -s tests -p test_sim_network.py 通过 19 项。验证离线保留、恢复顺序、丢失确认重试去重、部分失败、事件内容快照。已有模拟及 NFC 回归 80 项通过。仅验证内存模拟队列。 |
 | 2026-12-26 | SYS-01 | Windows 独立 Python 虚拟环境 | unittest discover -s tests -p test_server_health.py 通过 5 项，覆盖模拟数据库成功、连接失败和查询失败。实际启动 Uvicorn 并连接不可用 PostgreSQL 地址，live 返回 200，ready 返回 503，进程已退出。真实数据库成功连接待 SYS-02 联调。 |
 | 2026-12-26 | SYS-02 | Windows、临时 PostgreSQL 17.12 | 从仓库根目录运行 python software/server/migrate.py，首次应用 001，第二次无待执行迁移。数据库共 29 张表，迁移记录仅一条。设置测试 DATABASE_URL 后运行 test_server_migrations.py，21 项通过。真实数据库就绪检查成功。 |
+| 2026-12-26 | SYNC-01 | Windows Python、SQLite 临时文件 | unittest discover -s tests -p test_progress_store.py 通过 22 项。SQLite 触发器故障使断点与事件一起回滚，重新打开文件后进度和确认状态一致。重复事件、冲突和旧序号检查通过。 |
 
 ## 首次推送的提交编号对照
 
