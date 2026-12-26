@@ -1,8 +1,9 @@
-"""Tests for SYNC-02 reading event ingestion.
+"""Tests for SYNC-02/SYNC-03 reading event ingestion and summaries.
 
 Standalone validation tests always run.  PostgreSQL integration tests are
 skipped unless ``BESIDE_TEST_DATABASE_URL`` is set; they create an isolated
-schema, apply ``software/server/db/001_core.sql``, and drop the schema on
+schema, apply ``software/server/db/001_core.sql`` and
+``software/server/db/002_reading_summary.sql``, and drop the schema on
 cleanup.
 """
 
@@ -13,7 +14,7 @@ import sys
 import threading
 import unittest
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 try:
@@ -44,8 +45,15 @@ from app.reading.events import (  # noqa: E402
     _validate_event,
     receive_batch,
 )
+from app.reading.summary import (  # noqa: E402
+    MAX_MS as SUMMARY_MAX_MS,
+    replay_events,
+)
 
 BASELINE_PATH = REPO_ROOT / "software" / "server" / "db" / "001_core.sql"
+MIGRATION_PATH = (
+    REPO_ROOT / "software" / "server" / "db" / "002_reading_summary.sql"
+)
 DATABASE_URL = os.environ.get("BESIDE_TEST_DATABASE_URL")
 
 
@@ -298,9 +306,208 @@ TRUNCATE_TABLES = (
     "pairing_challenges, device_bindings, device_profiles, schools, "
     "classrooms, teaching, family_invitations, invitation_children, "
     "class_invites, enrollments, class_grants, story_packs, tasks, "
-    "task_revisions, assignments, deliveries, reading_sessions, "
-    "reading_events, sync_heads, changes, notification_outbox"
+    "task_revisions, assignments, deliveries, reading_session_summaries, "
+    "reading_sessions, reading_events, sync_heads, changes, "
+    "notification_outbox"
 )
+
+
+class SummaryReplayTests(unittest.TestCase):
+    T0 = datetime(2025, 1, 1, tzinfo=timezone.utc)
+
+    def _start(self, occurred_at=None):
+        return (
+            1,
+            "started",
+            occurred_at or self.T0,
+            {"pack_id": "pack-1", "assignment_id": "assign-1"},
+        )
+
+    def _progress(
+        self,
+        seq,
+        *,
+        segment_id="seg-1",
+        offset_ms=0,
+        effective_ms=0,
+        occurred_at=None,
+        kind="progress",
+    ):
+        return (
+            seq,
+            kind,
+            occurred_at or (self.T0 + timedelta(seconds=seq)),
+            {
+                "segment_id": segment_id,
+                "offset_ms": offset_ms,
+                "effective_ms": effective_ms,
+            },
+        )
+
+    def _question(self, seq, occurred_at=None):
+        return (
+            seq,
+            "question",
+            occurred_at or (self.T0 + timedelta(seconds=seq)),
+            {},
+        )
+
+    def test_replay_orders_input_and_stops_at_first_gap(self):
+        state = replay_events(
+            [
+                self._question(3),
+                self._progress(2, effective_ms=500, offset_ms=1000),
+                self._start(),
+            ]
+        )
+        self.assertEqual(state.last_contiguous_seq, 3)
+        self.assertEqual(state.effective_ms, 500)
+        self.assertEqual(state.question_count, 1)
+        self.assertEqual(state.latest_segment_id, "seg-1")
+        self.assertEqual(state.latest_offset_ms, 1000)
+        self.assertFalse(state.ended)
+        self.assertIsNone(state.invalid_seq)
+        self.assertIsNone(state.ended_at)
+
+        gap_state = replay_events([self._start(), self._question(3)])
+        self.assertEqual(gap_state.last_contiguous_seq, 1)
+        self.assertEqual(gap_state.question_count, 0)
+        self.assertEqual(gap_state.effective_ms, 0)
+        self.assertIsNone(gap_state.latest_segment_id)
+        self.assertIsNone(gap_state.invalid_seq)
+
+    def test_replay_allows_backward_position_and_equal_effective_ms(self):
+        state = replay_events(
+            [
+                self._start(),
+                self._progress(
+                    2,
+                    segment_id="seg-b",
+                    offset_ms=2000,
+                    effective_ms=500,
+                ),
+                self._progress(
+                    3,
+                    segment_id="seg-a",
+                    offset_ms=0,
+                    effective_ms=500,
+                ),
+            ]
+        )
+        self.assertEqual(state.last_contiguous_seq, 3)
+        self.assertEqual(state.effective_ms, 500)
+        self.assertEqual(state.latest_segment_id, "seg-a")
+        self.assertEqual(state.latest_offset_ms, 0)
+        self.assertIsNone(state.invalid_seq)
+
+        decreasing = replay_events(
+            [
+                self._start(),
+                self._progress(2, effective_ms=500, offset_ms=1000),
+                self._progress(3, effective_ms=499, offset_ms=1200),
+                self._progress(4, effective_ms=900, offset_ms=1300),
+            ]
+        )
+        self.assertEqual(decreasing.last_contiguous_seq, 2)
+        self.assertEqual(decreasing.effective_ms, 500)
+        self.assertEqual(decreasing.latest_offset_ms, 1000)
+        self.assertEqual(decreasing.invalid_seq, 3)
+
+    def test_replay_ended_rules_and_timestamps(self):
+        early_end = replay_events(
+            [
+                self._start(),
+                self._progress(
+                    2,
+                    effective_ms=100,
+                    kind="ended",
+                    occurred_at=self.T0 - timedelta(seconds=1),
+                ),
+            ]
+        )
+        self.assertEqual(early_end.last_contiguous_seq, 1)
+        self.assertFalse(early_end.ended)
+        self.assertIsNone(early_end.ended_at)
+        self.assertEqual(early_end.invalid_seq, 2)
+
+        ended_at = self.T0 + timedelta(seconds=5)
+        valid = replay_events(
+            [
+                self._start(),
+                self._progress(2, effective_ms=100),
+                self._progress(
+                    3,
+                    effective_ms=200,
+                    offset_ms=50,
+                    kind="ended",
+                    occurred_at=ended_at,
+                ),
+                self._question(4),
+                self._progress(5, effective_ms=900, offset_ms=999),
+            ]
+        )
+        self.assertEqual(valid.last_contiguous_seq, 3)
+        self.assertEqual(valid.effective_ms, 200)
+        self.assertEqual(valid.latest_offset_ms, 50)
+        self.assertTrue(valid.ended)
+        self.assertEqual(valid.ended_at, ended_at)
+        self.assertEqual(valid.question_count, 0)
+        self.assertEqual(valid.invalid_seq, 4)
+
+    def test_replay_rejects_malformed_or_unrecognized_events_safely(self):
+        base = self._start()
+        malformed_rows = [
+            (2, "mystery", self.T0 + timedelta(seconds=1), {}),
+            (2, "progress", self.T0 + timedelta(seconds=1), {}),
+            (2, "progress", self.T0 + timedelta(seconds=1), []),
+            (
+                2,
+                "progress",
+                self.T0 + timedelta(seconds=1),
+                {"segment_id": 1, "offset_ms": 0, "effective_ms": 0},
+            ),
+            (
+                2,
+                "progress",
+                self.T0 + timedelta(seconds=1),
+                {"segment_id": "seg-1", "offset_ms": 0, "effective_ms": True},
+            ),
+            (
+                2,
+                "progress",
+                self.T0 + timedelta(seconds=1),
+                {
+                    "segment_id": "seg-1",
+                    "offset_ms": 0,
+                    "effective_ms": SUMMARY_MAX_MS + 1,
+                },
+            ),
+            (2, "question", self.T0 + timedelta(seconds=1), {"text": "x"}),
+            (2, "started", self.T0 + timedelta(seconds=1), {"pack_id": "pack-1"}),
+            (2, "question", datetime(2025, 1, 1), {}),
+            (2, "question", "not-a-timestamp", {}),
+        ]
+        for bad in malformed_rows:
+            with self.subTest(bad=bad):
+                state = replay_events([base, bad, self._question(3)])
+                self.assertEqual(state.last_contiguous_seq, 1)
+                self.assertEqual(state.effective_ms, 0)
+                self.assertEqual(state.question_count, 0)
+                self.assertFalse(state.ended)
+                self.assertEqual(state.invalid_seq, 2)
+
+        bad_first = replay_events(
+            [(1, "progress", self.T0, {"segment_id": "s", "offset_ms": 0, "effective_ms": 0})]
+        )
+        self.assertEqual(bad_first.last_contiguous_seq, 0)
+        self.assertEqual(bad_first.invalid_seq, 1)
+
+        mismatched_start = replay_events(
+            [self._start()],
+            started_at=self.T0 + timedelta(seconds=1),
+        )
+        self.assertEqual(mismatched_start.last_contiguous_seq, 0)
+        self.assertEqual(mismatched_start.invalid_seq, 1)
 
 
 @unittest.skipUnless(
@@ -310,8 +517,9 @@ TRUNCATE_TABLES = (
 class ReadingEventsIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.schema = "beside_sync02_" + uuid.uuid4().hex[:16]
+        cls.schema = "beside_sync03_" + uuid.uuid4().hex[:16]
         baseline_sql = BASELINE_PATH.read_text(encoding="utf-8")
+        migration_sql = MIGRATION_PATH.read_text(encoding="utf-8")
         with psycopg.connect(DATABASE_URL, autocommit=True) as conn:
             conn.execute(
                 psycopg_sql.SQL("CREATE SCHEMA {}").format(
@@ -324,6 +532,7 @@ class ReadingEventsIntegrationTests(unittest.TestCase):
                 )
             )
             conn.execute(baseline_sql)
+            conn.execute(migration_sql)
 
     @classmethod
     def tearDownClass(cls):
@@ -495,6 +704,17 @@ class ReadingEventsIntegrationTests(unittest.TestCase):
     def _receive(self, device_id, events, **kwargs):
         return receive_batch(self.conn, device_id, events, **kwargs)
 
+    def _summary(self, session_id="sess-1"):
+        return self.conn.execute(
+            """
+            SELECT last_contiguous_seq, effective_ms, question_count,
+                   latest_segment_id, latest_offset_ms, ended, invalid_seq
+              FROM reading_session_summaries
+             WHERE session_id = %s
+            """,
+            (session_id,),
+        ).fetchone()
+
     def test_started_duplicate_and_all_kinds(self):
         self._seed_basic()
         started = make_event()
@@ -544,7 +764,11 @@ class ReadingEventsIntegrationTests(unittest.TestCase):
             "SELECT ended_at FROM reading_sessions WHERE id = %s",
             ("sess-1",),
         ).fetchone()[0]
-        self.assertIsNone(ended_at)
+        self.assertEqual(ended_at, datetime(2025, 1, 1, tzinfo=timezone.utc))
+        self.assertEqual(
+            self._summary(),
+            (3, 500, 0, "seg-1", 1000, True, 4),
+        )
         count = self.conn.execute(
             "SELECT count(*) FROM reading_events"
         ).fetchone()[0]
@@ -1094,6 +1318,576 @@ class ReadingEventsIntegrationTests(unittest.TestCase):
                 "SELECT count(*) FROM reading_events"
             ).fetchone()[0],
             3,
+        )
+
+    def test_summary_ordered_replay_questions_and_backward_rereading(self):
+        self._seed_basic()
+        started = make_event(occurred_at="2025-01-01T00:00:00Z")
+        self.assertEqual(
+            self._receive("dev-a", [started])[0]["status"], "accepted"
+        )
+        self.assertEqual(
+            self._summary(), (1, 0, 0, None, None, False, None)
+        )
+
+        progress = [
+            make_event(
+                "progress",
+                event_id="ev-2",
+                seq=2,
+                occurred_at="2025-01-01T00:00:01Z",
+                payload={
+                    "segment_id": "seg-2",
+                    "offset_ms": 2000,
+                    "effective_ms": 500,
+                },
+            ),
+            make_event(
+                "progress",
+                event_id="ev-3",
+                seq=3,
+                occurred_at="2025-01-01T00:00:02Z",
+                payload={
+                    "segment_id": "seg-1",
+                    "offset_ms": 500,
+                    "effective_ms": 650,
+                },
+            ),
+            make_event(
+                "progress",
+                event_id="ev-4",
+                seq=4,
+                occurred_at="2025-01-01T00:00:03Z",
+                payload={
+                    "segment_id": "seg-0",
+                    "offset_ms": 0,
+                    "effective_ms": 700,
+                },
+            ),
+        ]
+        self.assertEqual(
+            [row["status"] for row in self._receive("dev-a", progress)],
+            ["accepted", "accepted", "accepted"],
+        )
+        self.assertEqual(
+            self._summary(), (4, 700, 0, "seg-0", 0, False, None)
+        )
+
+        question = make_event(
+            "question",
+            event_id="ev-5",
+            seq=5,
+            occurred_at="2025-01-01T00:00:04Z",
+            payload={},
+        )
+        ended = make_event(
+            "ended",
+            event_id="ev-6",
+            seq=6,
+            occurred_at="2025-01-01T00:00:10Z",
+            payload={
+                "segment_id": "seg-9",
+                "offset_ms": 123,
+                "effective_ms": 900,
+            },
+        )
+        self.assertEqual(
+            self._receive("dev-a", [question, ended])[0]["status"],
+            "accepted",
+        )
+        self.assertEqual(
+            self._summary(), (6, 900, 1, "seg-9", 123, True, None)
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT ended_at FROM reading_sessions WHERE id=%s",
+                ("sess-1",),
+            ).fetchone()[0],
+            datetime(2025, 1, 1, 0, 0, 10, tzinfo=timezone.utc),
+        )
+
+        self.assertEqual(
+            self._receive("dev-a", [question, ended])[0]["status"],
+            "duplicate",
+        )
+        self.assertEqual(
+            self._summary(), (6, 900, 1, "seg-9", 123, True, None)
+        )
+
+    def test_summary_gap_waits_for_missing_event_and_replays_ordered(self):
+        self._seed_basic()
+        self.assertEqual(
+            self._receive(
+                "dev-a",
+                [make_event(event_id="ev-1", session_id="sess-1")],
+            )[0]["status"],
+            "accepted",
+        )
+        p3 = make_event(
+            "progress",
+            event_id="ev-3",
+            seq=3,
+            payload={
+                "segment_id": "seg-1",
+                "offset_ms": 1000,
+                "effective_ms": 500,
+            },
+        )
+        q4 = make_event(
+            "question",
+            event_id="ev-4",
+            seq=4,
+            occurred_at="2025-01-01T00:00:04Z",
+            payload={},
+        )
+        self.assertEqual(
+            self._receive("dev-a", [p3, q4])[0]["status"], "accepted"
+        )
+        self.assertEqual(
+            self._summary(), (1, 0, 0, None, None, False, None)
+        )
+
+        p2 = make_event(
+            "progress",
+            event_id="ev-2",
+            seq=2,
+            occurred_at="2025-01-01T00:00:02Z",
+            payload={
+                "segment_id": "seg-1",
+                "offset_ms": 1000,
+                "effective_ms": 300,
+            },
+        )
+        self.assertEqual(
+            self._receive("dev-a", [p2])[0]["status"], "accepted"
+        )
+        self.assertEqual(
+            self._summary(), (4, 500, 1, "seg-1", 1000, False, None)
+        )
+
+        self.assertEqual(
+            self._receive("dev-a", [p2])[0]["status"], "duplicate"
+        )
+        conflicting = mutate(p2, event_id="ev-2-other")
+        self.assertEqual(
+            self._receive("dev-a", [conflicting])[0]["status"], "conflict"
+        )
+        self.assertEqual(
+            self._summary(), (4, 500, 1, "seg-1", 1000, False, None)
+        )
+
+    def test_summary_ended_then_late_events_mark_invalid_and_stop(self):
+        self._seed_basic()
+        started = make_event(occurred_at="2025-01-01T00:00:00Z")
+        ended = make_event(
+            "ended",
+            event_id="ev-2",
+            seq=2,
+            occurred_at="2025-01-01T00:00:10Z",
+            payload={
+                "segment_id": "seg-1",
+                "offset_ms": 1000,
+                "effective_ms": 500,
+            },
+        )
+        self.assertEqual(
+            self._receive("dev-a", [started, ended])[1]["status"], "accepted"
+        )
+        ended_at = datetime(2025, 1, 1, 0, 0, 10, tzinfo=timezone.utc)
+        self.assertEqual(
+            self._summary(), (2, 500, 0, "seg-1", 1000, True, None)
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT ended_at FROM reading_sessions WHERE id=%s",
+                ("sess-1",),
+            ).fetchone()[0],
+            ended_at,
+        )
+
+        late_progress = make_event(
+            "progress",
+            event_id="ev-3",
+            seq=3,
+            occurred_at="2025-01-01T00:00:20Z",
+            payload={
+                "segment_id": "seg-2",
+                "offset_ms": 2000,
+                "effective_ms": 900,
+            },
+        )
+        late_question = make_event(
+            "question",
+            event_id="ev-4",
+            seq=4,
+            occurred_at="2025-01-01T00:00:21Z",
+            payload={},
+        )
+        self.assertEqual(
+            self._receive("dev-a", [late_progress, late_question])[0][
+                "status"
+            ],
+            "accepted",
+        )
+        self.assertEqual(
+            self._summary(), (2, 500, 0, "seg-1", 1000, True, 3)
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT ended_at FROM reading_sessions WHERE id=%s",
+                ("sess-1",),
+            ).fetchone()[0],
+            ended_at,
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT count(*) FROM reading_events"
+            ).fetchone()[0],
+            4,
+        )
+
+    def test_summary_decreasing_effective_ms_and_ended_is_invalid(self):
+        self._seed_basic()
+        started = make_event()
+        p2 = make_event(
+            "progress",
+            event_id="ev-2",
+            seq=2,
+            occurred_at="2025-01-01T00:00:02Z",
+            payload={
+                "segment_id": "seg-1",
+                "offset_ms": 1000,
+                "effective_ms": 500,
+            },
+        )
+        p3 = make_event(
+            "progress",
+            event_id="ev-3",
+            seq=3,
+            occurred_at="2025-01-01T00:00:03Z",
+            payload={
+                "segment_id": "seg-1",
+                "offset_ms": 1200,
+                "effective_ms": 499,
+            },
+        )
+        p4 = make_event(
+            "progress",
+            event_id="ev-4",
+            seq=4,
+            occurred_at="2025-01-01T00:00:04Z",
+            payload={
+                "segment_id": "seg-1",
+                "offset_ms": 1300,
+                "effective_ms": 900,
+            },
+        )
+        self.assertEqual(
+            self._receive("dev-a", [started, p2, p3, p4])[1]["status"],
+            "accepted",
+        )
+        self.assertEqual(
+            self._summary(), (2, 500, 0, "seg-1", 1000, False, 3)
+        )
+
+        started_e = make_event(
+            event_id="ev-e1", session_id="sess-dec-end"
+        )
+        p_e2 = make_event(
+            "progress",
+            event_id="ev-e2",
+            session_id="sess-dec-end",
+            seq=2,
+            occurred_at="2025-01-01T00:00:02Z",
+            payload={
+                "segment_id": "seg-1",
+                "offset_ms": 1000,
+                "effective_ms": 500,
+            },
+        )
+        ended_e3 = make_event(
+            "ended",
+            event_id="ev-e3",
+            session_id="sess-dec-end",
+            seq=3,
+            occurred_at="2025-01-01T00:00:03Z",
+            payload={
+                "segment_id": "seg-1",
+                "offset_ms": 1200,
+                "effective_ms": 400,
+            },
+        )
+        self.assertEqual(
+            [
+                self._receive("dev-a", [started_e])[0]["status"],
+                self._receive("dev-a", [p_e2])[0]["status"],
+                self._receive("dev-a", [ended_e3])[0]["status"],
+            ],
+            ["accepted", "accepted", "accepted"],
+        )
+        self.assertEqual(
+            self._summary("sess-dec-end"),
+            (2, 500, 0, "seg-1", 1000, False, 3),
+        )
+        self.assertIsNone(
+            self.conn.execute(
+                "SELECT ended_at FROM reading_sessions WHERE id=%s",
+                ("sess-dec-end",),
+            ).fetchone()[0]
+        )
+
+    def test_summary_timestamps_and_ended_before_start(self):
+        self._seed_basic()
+        started = make_event(
+            occurred_at="2025-01-01T02:00:00+02:00"
+        )
+        early_ended = make_event(
+            "ended",
+            event_id="ev-2",
+            seq=2,
+            occurred_at="2024-12-31T23:59:59Z",
+            payload={
+                "segment_id": "seg-1",
+                "offset_ms": 100,
+                "effective_ms": 100,
+            },
+        )
+        self.assertEqual(
+            self._receive("dev-a", [started])[0]["status"], "accepted"
+        )
+        self.assertEqual(
+            self._receive("dev-a", [early_ended])[0]["status"], "accepted"
+        )
+        self.assertEqual(
+            self._summary(), (1, 0, 0, None, None, False, 2)
+        )
+        self.assertIsNone(
+            self.conn.execute(
+                "SELECT ended_at FROM reading_sessions WHERE id=%s",
+                ("sess-1",),
+            ).fetchone()[0]
+        )
+
+        started_ok = make_event(
+            event_id="ev-ok1",
+            session_id="sess-tz-ok",
+            occurred_at="2025-01-01T02:00:00+02:00",
+        )
+        ended_ok = make_event(
+            "ended",
+            event_id="ev-ok2",
+            session_id="sess-tz-ok",
+            seq=2,
+            occurred_at="2025-01-01T00:00:05Z",
+            payload={
+                "segment_id": "seg-1",
+                "offset_ms": 5,
+                "effective_ms": 100,
+            },
+        )
+        self.assertEqual(
+            self._receive("dev-a", [started_ok, ended_ok])[1]["status"],
+            "accepted",
+        )
+        self.assertEqual(
+            self._summary("sess-tz-ok"),
+            (2, 100, 0, "seg-1", 5, True, None),
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT ended_at FROM reading_sessions WHERE id=%s",
+                ("sess-tz-ok",),
+            ).fetchone()[0],
+            datetime(2025, 1, 1, 0, 0, 5, tzinfo=timezone.utc),
+        )
+
+    def test_summary_rejects_malformed_stored_events_without_failing(self):
+        self._seed_basic()
+        self.assertEqual(
+            self._receive(
+                "dev-a",
+                [make_event(event_id="ev-1", session_id="sess-1")],
+            )[0]["status"],
+            "accepted",
+        )
+        with self.conn.transaction():
+            self.conn.execute(
+                """
+                INSERT INTO reading_events
+                    (device_id, event_id, session_id, profile_id, seq, kind,
+                     occurred_at, payload)
+                VALUES (%s, %s, %s, %s, %s, %s, %s::timestamptz, %s::jsonb)
+                """,
+                (
+                    "dev-a",
+                    "ev-raw-malformed",
+                    "sess-1",
+                    "prof-a",
+                    2,
+                    "progress",
+                    "2025-01-01T00:00:01Z",
+                    "{}",
+                ),
+            )
+        q3 = make_event(
+            "question",
+            event_id="ev-3",
+            seq=3,
+            occurred_at="2025-01-01T00:00:03Z",
+            payload={},
+        )
+        self.assertEqual(
+            self._receive("dev-a", [q3])[0]["status"], "accepted"
+        )
+        self.assertEqual(
+            self._summary(), (1, 0, 0, None, None, False, 2)
+        )
+
+        self.assertEqual(
+            self._receive(
+                "dev-a",
+                [make_event(event_id="ev-u1", session_id="sess-unknown")],
+            )[0]["status"],
+            "accepted",
+        )
+        with self.conn.transaction():
+            self.conn.execute(
+                """
+                INSERT INTO reading_events
+                    (device_id, event_id, session_id, profile_id, seq, kind,
+                     occurred_at, payload)
+                VALUES (%s, %s, %s, %s, %s, %s, %s::timestamptz, %s::jsonb)
+                """,
+                (
+                    "dev-a",
+                    "ev-raw-unknown",
+                    "sess-unknown",
+                    "prof-a",
+                    2,
+                    "mystery",
+                    "2025-01-01T00:00:01Z",
+                    "{}",
+                ),
+            )
+        p3 = make_event(
+            "progress",
+            event_id="ev-u3",
+            session_id="sess-unknown",
+            seq=3,
+            occurred_at="2025-01-01T00:00:03Z",
+            payload={
+                "segment_id": "seg-1",
+                "offset_ms": 1000,
+                "effective_ms": 500,
+            },
+        )
+        self.assertEqual(
+            self._receive("dev-a", [p3])[0]["status"], "accepted"
+        )
+        self.assertEqual(
+            self._summary("sess-unknown"),
+            (1, 0, 0, None, None, False, 2),
+        )
+
+    def test_summary_duplicate_and_conflicting_questions_do_not_count(self):
+        self._seed_basic()
+        started = make_event()
+        q2 = make_event(
+            "question",
+            event_id="ev-q2",
+            seq=2,
+            occurred_at="2025-01-01T00:00:02Z",
+            payload={},
+        )
+        q3 = make_event(
+            "question",
+            event_id="ev-q3",
+            seq=3,
+            occurred_at="2025-01-01T00:00:03Z",
+            payload={},
+        )
+        self.assertEqual(
+            self._receive("dev-a", [started, q2])[1]["status"], "accepted"
+        )
+        self.assertEqual(
+            self._receive("dev-a", [q2])[0]["status"], "duplicate"
+        )
+        conflict_q = mutate(q2, event_id="ev-q2-conflict")
+        self.assertEqual(
+            self._receive("dev-a", [conflict_q])[0]["status"], "conflict"
+        )
+        self.assertEqual(
+            self._receive("dev-a", [q3])[0]["status"], "accepted"
+        )
+        self.assertEqual(
+            self._summary(), (3, 0, 2, None, None, False, None)
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT count(*) FROM reading_events"
+            ).fetchone()[0],
+            3,
+        )
+
+    def test_summary_concurrent_events_are_serialized_and_replayed(self):
+        self._seed_basic()
+        started = make_event(occurred_at="2025-01-01T00:00:00Z")
+        self.assertEqual(
+            self._receive("dev-a", [started])[0]["status"], "accepted"
+        )
+        p2 = make_event(
+            "progress",
+            event_id="ev-2",
+            seq=2,
+            occurred_at="2025-01-01T00:00:02Z",
+            payload={
+                "segment_id": "seg-1",
+                "offset_ms": 1000,
+                "effective_ms": 500,
+            },
+        )
+        q3 = make_event(
+            "question",
+            event_id="ev-3",
+            seq=3,
+            occurred_at="2025-01-01T00:00:03Z",
+            payload={},
+        )
+        barrier = threading.Barrier(2)
+        results = [None, None]
+        errors = []
+
+        def worker(index, event):
+            conn = psycopg.connect(DATABASE_URL, autocommit=True)
+            try:
+                conn.execute(
+                    psycopg_sql.SQL("SET search_path TO {}").format(
+                        psycopg_sql.Identifier(self.schema)
+                    )
+                )
+                barrier.wait(timeout=10)
+                results[index] = receive_batch(conn, "dev-a", [event])
+            except BaseException as exc:
+                errors.append(exc)
+            finally:
+                conn.close()
+
+        threads = [
+            threading.Thread(target=worker, args=(0, p2)),
+            threading.Thread(target=worker, args=(1, q3)),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        self.assertEqual(errors, [])
+        self.assertEqual(
+            sorted(result[0]["status"] for result in results),
+            ["accepted", "accepted"],
+        )
+        self.assertEqual(
+            self._summary(), (3, 500, 1, "seg-1", 1000, False, None)
         )
 
 

@@ -1,10 +1,12 @@
-"""SYNC-02 reading event ingestion.
+"""SYNC-02/SYNC-03 reading event ingestion and session summaries.
 
 The public entry point is :func:`receive_batch`.  It receives an already
 authenticated ``device_id`` and a bounded batch of reading events, and returns
 one status dictionary per event.  Each event is processed in its own
 transaction on an autocommit connection so that a rejected event cannot leave
-behind a partially created reading session.
+behind a partially created reading session.  After a newly accepted event the
+session summary is replayed deterministically from stored events in the same
+transaction while the session row is locked.
 """
 
 from __future__ import annotations
@@ -12,6 +14,8 @@ from __future__ import annotations
 import json
 import re
 from datetime import datetime, timezone
+
+from .summary import replay_events
 
 MAX_BATCH_SIZE = 100
 MAX_ID_LENGTH = 128
@@ -388,7 +392,7 @@ def _non_started_event(cur, profile_id, child_id, event):
         SELECT profile_id, child_id
           FROM reading_sessions
          WHERE id = %s
-         FOR SHARE
+         FOR UPDATE
         """,
         (session_id,),
     )
@@ -399,6 +403,68 @@ def _non_started_event(cur, profile_id, child_id, event):
         raise _EventOutcome("forbidden")
     if session[1] != child_id:
         raise _EventOutcome("conflict")
+
+
+def _recompute_summary(cur, session_id):
+    """Rebuild and persist the summary from stored events in this transaction.
+
+    The caller already holds ``FOR UPDATE`` on the reading session row.  The
+    replay never trusts ordering in storage and stops safely at gaps or
+    malformed/invalid events.
+    """
+    cur.execute(
+        "SELECT started_at FROM reading_sessions WHERE id = %s",
+        (session_id,),
+    )
+    session = cur.fetchone()
+    if session is None:
+        raise _EventOutcome("retry")
+    started_at = session[0]
+
+    cur.execute(
+        """
+        SELECT seq, kind, occurred_at, payload
+          FROM reading_events
+         WHERE session_id = %s
+         ORDER BY seq
+        """,
+        (session_id,),
+    )
+    summary = replay_events(cur.fetchall(), started_at=started_at)
+
+    cur.execute(
+        """
+        INSERT INTO reading_session_summaries
+            (session_id, last_contiguous_seq, effective_ms, question_count,
+             latest_segment_id, latest_offset_ms, ended, invalid_seq)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (session_id) DO UPDATE
+           SET last_contiguous_seq = EXCLUDED.last_contiguous_seq,
+               effective_ms = EXCLUDED.effective_ms,
+               question_count = EXCLUDED.question_count,
+               latest_segment_id = EXCLUDED.latest_segment_id,
+               latest_offset_ms = EXCLUDED.latest_offset_ms,
+               ended = EXCLUDED.ended,
+               invalid_seq = EXCLUDED.invalid_seq
+        """,
+        (
+            session_id,
+            summary.last_contiguous_seq,
+            summary.effective_ms,
+            summary.question_count,
+            summary.latest_segment_id,
+            summary.latest_offset_ms,
+            summary.ended,
+            summary.invalid_seq,
+        ),
+    )
+
+    # Only a valid ended event is allowed to close the session.
+    if summary.ended and summary.ended_at is not None:
+        cur.execute(
+            "UPDATE reading_sessions SET ended_at = %s WHERE id = %s",
+            (summary.ended_at, session_id),
+        )
 
 
 def _row_matches(row, device_id, event):
@@ -475,6 +541,7 @@ def _process_event_tx(conn, device_id, event, allow_free_pack):
             ),
         )
         if cur.rowcount == 1:
+            _recompute_summary(cur, event["session_id"])
             return "accepted"
 
         cur.execute(
