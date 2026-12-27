@@ -47,6 +47,22 @@ def split_text(text: str, limit: int = 120) -> tuple[str, ...]:
     return tuple(parts)
 
 
+def split_spoken_text(text: str) -> tuple[str, ...]:
+    """Prefer a short natural first phrase for a prompt response."""
+    split_text(text)  # Validate the same input accepted by synthesize.
+    remaining = text.strip()
+    parts = []
+    while len(remaining) > 40:
+        window = remaining[:40]
+        cuts = [i + 1 for i, c in enumerate(window) if i >= 7 and c in "。！？!?；;，,\n"]
+        cut = cuts[0] if cuts else 40
+        parts.append(remaining[:cut])
+        remaining = remaining[cut:]
+    if remaining:
+        parts.append(remaining)
+    return tuple(parts)
+
+
 class SherpaTts:
     """One model per worker. Calls are serialized; PCM is never written to disk."""
 
@@ -167,6 +183,21 @@ class SherpaTts:
                     raise TtsError("synthesized audio exceeds 90 seconds")
                 chunks.append(chunk.pcm)
             return PcmSpeech(self.sample_rate, b"".join(chunks))
+
+    def synthesize_chunks(self, text: str, *, speed: float = 1.0):
+        """Yield bounded phrases as soon as the resident worker renders each one."""
+        parts = split_spoken_text(text)
+        if (isinstance(speed, bool) or not isinstance(speed, (int, float))
+                or not math.isfinite(speed) or not 0.7 <= speed <= 1.3):
+            raise ValueError("speed must be in [0.7, 1.3]")
+        size = 0
+        for part in parts:
+            with self._lock:
+                chunk = self._chunk(part, speed)
+            size += len(chunk.pcm)
+            if size > self.sample_rate * 2 * 90:
+                raise TtsError("synthesized audio exceeds 90 seconds")
+            yield chunk
 
     def close(self):
         with self._lock:

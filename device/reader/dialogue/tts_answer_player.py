@@ -1,11 +1,21 @@
 """Play an approved evidence answer through local TTS while its reader is current."""
 
+from contextlib import closing
+from dataclasses import dataclass
+import time
+
 from ..adapters.alsa_output import AlsaPcmOutput
 from .question_flow import (
     QuestionFlowStateError,
     _assert_state_unchanged,
     _capture_reader_state,
 )
+
+
+@dataclass(frozen=True)
+class AnswerPlaybackTiming:
+    first_write_ms: int
+    total_ms: int
 
 
 def current_answer_guard(reader):
@@ -47,16 +57,42 @@ class TtsAnswerPlayer:
             if not self.is_current(flow):
                 raise QuestionFlowStateError("reading context changed before answer playback completed")
 
-        check()
-        speech = self.tts.synthesize(flow.answer)
-        check()
-        output = self.output_factory(sample_rate=speech.sample_rate, channels=1, device=self.device)
+        def chunks():
+            if callable(getattr(type(self.tts), "synthesize_chunks", None)):
+                yield from self.tts.synthesize_chunks(flow.answer)
+            else:
+                yield self.tts.synthesize(flow.answer)
+
+        started = time.monotonic()
+        output = None
+        rate = None
+        first_write = None
         try:
-            for offset in range(0, len(speech.pcm), 4096):
+            with closing(chunks()) as stream:
+                while True:
+                    check()
+                    try:
+                        speech = next(stream)
+                    except StopIteration:
+                        break
+                    check()
+                    if output is None:
+                        rate = speech.sample_rate
+                        output = self.output_factory(sample_rate=rate, channels=1, device=self.device)
+                    if speech.sample_rate != rate:
+                        raise ValueError("inconsistent speech sample rate")
+                    for offset in range(0, len(speech.pcm), 4096):
+                        check()
+                        if first_write is None:
+                            first_write = time.monotonic()
+                        output.write(speech.pcm[offset:offset + 4096])
                 check()
-                output.write(speech.pcm[offset:offset + 4096])
-            check()
-            output.close()
+                if output is None or first_write is None:
+                    raise ValueError("empty synthesized speech")
+                output.close()
         except BaseException:
-            output.abort()
+            if output is not None:
+                output.abort()
             raise
+        return AnswerPlaybackTiming(round((first_write - started) * 1000),
+                                    round((time.monotonic() - started) * 1000))
