@@ -22,6 +22,11 @@ from .dialogue.pending_questions import PendingQuestionStore
 from .dialogue.prepared_voice import DEFAULT_PREPARED_VOICE_ID, make_hybrid_answer_player
 from .host import make_alsa_reader_factory
 from .library.installer import PackInstaller
+from .library.installer import PackInstallError
+from .library.pack_client import PackManifestClient, PackClientError
+from .library.asset_download import AssetDownloader
+from .library.download_install import DownloadInstallError
+from .library.free_prepare import FreePackPreparer
 from .loop import ReaderLoop
 from .runtime import ReaderRuntime
 from .session.card_registry import CardRegistry
@@ -198,6 +203,22 @@ def upload_reading_batch(settings, token_provider):
         return len(result.acknowledged), len(result.preserved)
 
 
+def prepare_authorized_packs(settings, token_provider):
+    """Refresh grants, then prepare each authorized free-reading pack."""
+    sync_authorizations(settings, token_provider)
+    settings.state_dir.mkdir(parents=True, exist_ok=True)
+    with ExitStack() as stack:
+        replica = SyncReplica(settings.replica_path, scope=settings.scope)
+        stack.callback(replica.close)
+        grants = ReplicaReaderAccess(replica).grants()
+        preparer = FreePackPreparer(PackManifestClient(settings.api_url, token_provider),
+            AssetDownloader(settings.api_url, token_provider), PackInstaller(settings.library_root),
+            settings.state_dir / "asset-cache", voice_id=settings.voice_id, temp_dir=settings.state_dir)
+        for grant in grants:
+            preparer.prepare(grant.binding)
+        return len(grants)
+
+
 def run_session(runtime, nfc, recognizer, monitor_factory, stop, *, child_id=None,
                 dynamic_client=None, follow_microphone=None, commands=None, on_status=lambda *_: None):
     """Own the reader loop. Only status codes, never questions or UIDs, leave it."""
@@ -335,10 +356,15 @@ def main(argv=None):
     mode.add_argument("--run", action="store_true", help="open NFC and audio devices")
     mode.add_argument("--sync", action="store_true", help="refresh authorized reading grants without opening devices")
     mode.add_argument("--upload", action="store_true", help="refresh rights and upload one reading batch")
+    mode.add_argument("--prepare", action="store_true", help="download and install authorized free-reading packs")
     parser.add_argument("--control-stdin", action="store_true", help="enable local reading controls on stdin")
     args = parser.parse_args(argv)
     try:
         settings = Settings.load(args.config)
+        if args.prepare:
+            count = prepare_authorized_packs(settings, lambda: os.environ.get("BESIDE_DEVICE_TOKEN", ""))
+            print(f"authorized packs prepared: {count}", flush=True)
+            return 0
         if args.upload:
             acknowledged, preserved = upload_reading_batch(settings, lambda: os.environ.get("BESIDE_DEVICE_TOKEN", ""))
             print(f"reading upload: {acknowledged} acknowledged, {preserved} pending", flush=True)
@@ -376,7 +402,8 @@ def main(argv=None):
             run(settings, replica, stop, commands=commands,
                 on_status=lambda kind, status: print(f"{kind}: {status}", flush=True))
             return 0
-    except (OSError, ValueError, RuntimeError, ReadingSyncError) as error:
+    except (OSError, ValueError, RuntimeError, ReadingSyncError, PackClientError,
+            DownloadInstallError, PackInstallError) as error:
         # Avoid printing configuration, credentials, transcripts or card IDs.
         print(f"reader stopped: {type(error).__name__}", flush=True)
         return 1

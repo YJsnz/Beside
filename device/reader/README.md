@@ -50,7 +50,7 @@
 
 先运行 `python3 -m device.reader.serve --config /path/device.local.json --check` 检查已授权书包、音色标识和识别模型文件。随后用 `--run` 开启设备。可加 `--control-stdin`，在本地终端输入 `listen`、`follow`、`pause`、`resume` 或 `stop`。跟读需要每段对应一句的书包。有历史进度时自动续读。NFC 断线会退避重试。
 
-首次接入时，设置 `api_url`、设备凭据环境变量 `BESIDE_DEVICE_TOKEN`，并令 `scope` 等于设备绑定 ID。运行同一入口的 `--sync` 拉取自由阅读授权快照，随后安装对应书包并执行 `--check`。同步失败保留旧副本，授权到期后拒绝阅读。
+首次接入时，设置 `api_url`、设备凭据环境变量 `BESIDE_DEVICE_TOKEN`，并令 `scope` 等于设备绑定 ID。运行同一入口的 `--prepare` 刷新自由阅读授权并下载、校验和安装对应书包，再执行 `--check`。只刷新授权可用 `--sync`。准备须单进程执行，失败保留已安装版本及可续传缓存。授权到期后拒绝阅读。
 
 同步副本须由可信认证流程按[阅读授权约定](sync/README.md)提供。现有服务端同步协议仍需联调。默认离线使用已审核录音及可复用正文。配置 `api_url` 并通过环境变量 `BESIDE_DEVICE_TOKEN` 提供设备凭据后，可请求在线答案。只有已核验授权与音色一致的本地模型才配置 `tts`，字段为 `python`、`model_dir`、`speaker`、`voice_id`。现有 Sherpa 适配器使用 AISHELL-3 格式，所选童声尚无可用的动态模型。
 
