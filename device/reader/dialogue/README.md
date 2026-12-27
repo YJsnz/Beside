@@ -1,5 +1,7 @@
 # 设备对话
 
+已安装书包的可选答案索引通过 `load_prepared_answers` 加载，格式见[预生成答案索引](../../../content/storypack/prepared-answers.md)。
+
 [所属模块](../README.md) · `dialogue`
 
 检索审核证据，决定播放、追问或记录待答。
