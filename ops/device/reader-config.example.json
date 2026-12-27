@@ -15,6 +15,7 @@
   "i2c_device": "/dev/i2c-3",
   "i2c_address": 36,
   "api_url": null,
+  "sync_interval_seconds": null,
   "echo": null,
   "tts": null
 }

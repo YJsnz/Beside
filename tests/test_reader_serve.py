@@ -1,4 +1,4 @@
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 import io
 import json
 import os
@@ -58,6 +58,15 @@ class ServeTests(unittest.TestCase):
         self.config.write_text(json.dumps(self.data), encoding="utf-8")
         with self.assertRaises(ValueError):
             Settings.load(self.config)
+
+    def test_sync_interval_requires_api_and_valid_range(self):
+        self.data["sync_interval_seconds"] = 30
+        self.config.write_text(json.dumps(self.data), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            Settings.load(self.config)
+        self.data["api_url"] = "https://example.invalid"
+        self.config.write_text(json.dumps(self.data), encoding="utf-8")
+        self.assertEqual(Settings.load(self.config).sync_interval_seconds, 30)
 
     def test_assembled_host_scans_asks_and_resumes_with_simulated_devices(self):
         settings = Settings.load(self.config)
@@ -179,6 +188,26 @@ class ServeTests(unittest.TestCase):
              patch("device.reader.serve.ReadingHttpsClient") as upload, redirect_stdout(io.StringIO()):
             self.assertEqual(main(["--config", str(self.config), "--upload"]), 1)
             upload.assert_not_called()
+
+    def test_background_sync_runs_off_reading_thread_and_stops(self):
+        self.data.update(api_url="https://example.invalid", sync_interval_seconds=30)
+        self.config.write_text(json.dumps(self.data), encoding="utf-8")
+        settings = Settings.load(self.config)
+        called = threading.Event()
+        threads = []
+        def sync(*_):
+            threads.append(threading.current_thread())
+            called.set()
+            return 0, 0
+        def session(*args, **kwargs):
+            self.assertTrue(called.wait(2))
+            self.assertIsNot(threads[0], threading.current_thread())
+        with patch.dict(os.environ, {"BESIDE_DEVICE_TOKEN": "test-token"}), \
+             patch("device.reader.serve.upload_reading_batch", side_effect=sync), \
+             patch("device.reader.serve.ZipformerStream", return_value=nullcontext(object())), \
+             patch("device.reader.serve.Pn532Reader"), patch("device.reader.serve.run_session", side_effect=session):
+            run(settings, self.replica, threading.Event())
+        self.assertFalse(threads[0].is_alive())
 
 
 if __name__ == "__main__":

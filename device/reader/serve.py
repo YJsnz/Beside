@@ -32,6 +32,7 @@ from .sync.reader_access import ReplicaReaderAccess
 from .sync.change_pull import ChangePullClient
 from .sync.https_client import ReadingHttpsClient, ReadingSyncError
 from .sync.authorized_journal import AuthorizedJournalView
+from .sync.host_worker import HostSyncWorker
 from .sync.journaled_reader import JournaledReader
 from .sync.reading_journal import ReadingJournal
 from .sync.replica import SyncReplica
@@ -54,6 +55,7 @@ class Settings:
     api_url: str | None
     echo: dict | None
     tts: dict | None
+    sync_interval_seconds: int | None = None
 
     @classmethod
     def load(cls, path):
@@ -93,6 +95,9 @@ class Settings:
             raise ValueError("invalid I2C address")
         voice_id = string("voice_id", DEFAULT_PREPARED_VOICE_ID)
         tts = data.get("tts")
+        interval = data.get("sync_interval_seconds")
+        if interval is not None and (type(interval) is not int or not 30 <= interval <= 300 or not url):
+            raise ValueError("sync interval requires an API URL and must be 30–300 seconds")
         if tts is not None:
             if (not isinstance(tts, dict) or set(tts) != {"python", "model_dir", "speaker", "voice_id"}
                     or tts["voice_id"] != voice_id or type(tts["speaker"]) is not int
@@ -104,7 +109,7 @@ class Settings:
         return cls(location("library_root"), location("state_dir"), location("replica_path"), location("model_root"),
                    string("scope"), registry, child, string("audio_input", "plughw:CARD=Device,DEV=0"),
                    string("audio_output", "plughw:CARD=Device,DEV=0"), string("i2c_device", "/dev/i2c-3"),
-                   address, voice_id, url, echo, tts)
+                   address, voice_id, url, echo, tts, interval)
 
 
 class RetryingNfc:
@@ -290,9 +295,8 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
     if settings.api_url:
         def token():
             return os.environ.get("BESIDE_DEVICE_TOKEN", "")
-        if not token():
-            raise ValueError("BESIDE_DEVICE_TOKEN is required for online answers")
-        dynamic = DynamicAnswerClient(settings.api_url, token)
+        if token():
+            dynamic = DynamicAnswerClient(settings.api_url, token)
 
     with ExitStack() as stack:
         journal = ReadingJournal(settings.state_dir / "reading-journal.sqlite3")
@@ -307,6 +311,17 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
             resolve_access=access.resolve_access, reader_factory=open_reader, pending_store=pending,
             answer_player_factory=answer_player)
         nfc = RetryingNfc(Pn532Reader(device=settings.i2c_device, addr=settings.i2c_address), on_status=on_status)
+        if settings.sync_interval_seconds is not None:
+            sync_stop = threading.Event()
+            worker = HostSyncWorker(lambda: upload_reading_batch(settings,
+                lambda: os.environ.get("BESIDE_DEVICE_TOKEN", "")),
+                interval=settings.sync_interval_seconds, on_status=on_status)
+            thread = threading.Thread(target=worker.run, args=(sync_stop,), name="reader-sync", daemon=True)
+            thread.start()
+            def stop_sync():
+                sync_stop.set()
+                thread.join()
+            stack.callback(stop_sync)
         run_session(runtime, nfc, recognizer, monitor_factory, stop, child_id=settings.child_id,
             dynamic_client=dynamic, follow_microphone=AlsaStreamingInput(settings.audio_input),
             commands=commands, on_status=on_status)
