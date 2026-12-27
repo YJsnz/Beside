@@ -9,6 +9,7 @@ BESIDE_TEST_DATABASE_URL.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import secrets
@@ -17,6 +18,7 @@ import sys
 import tempfile
 import unittest
 import uuid
+import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
@@ -52,6 +54,7 @@ if PSYCOPG_AVAILABLE and FASTAPI_AVAILABLE:
             asset_downloads,
             asset_routes,
             manifest_routes,
+            publications,
         )
 
         SERVER_AVAILABLE = True
@@ -60,12 +63,14 @@ if PSYCOPG_AVAILABLE and FASTAPI_AVAILABLE:
         asset_downloads = None
         asset_routes = None
         manifest_routes = None
+        publications = None
         SERVER_AVAILABLE = False
 else:  # pragma: no cover - depends on test environment
     app_main = None
     asset_downloads = None
     asset_routes = None
     manifest_routes = None
+    publications = None
     SERVER_AVAILABLE = False
 
 MIGRATIONS = (
@@ -849,6 +854,201 @@ class PackAssetDownloadIntegrationTests(unittest.TestCase):
     def _assert_no_store(self, response):
         self.assertEqual(response.headers.get("cache-control"), "no-store")
         self.assertEqual(response.headers.get("pragma"), "no-cache")
+
+    def test_original_three_page_sample_end_to_end_publication_and_download(self):
+        builder_path = (
+            ROOT / "content" / "storypack" / "compiler" / "build_sample.py"
+        )
+        module_name = "_p03_03_sample_builder"
+        spec = importlib.util.spec_from_file_location(
+            module_name, builder_path
+        )
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        builder = importlib.util.module_from_spec(spec)
+        sys.modules[module_name] = builder
+        self.addCleanup(sys.modules.pop, module_name, None)
+        spec.loader.exec_module(builder)
+
+        zip_path = self.root_dir / "pond-paper-boat-sample.zip"
+        builder.build_sample(
+            script_path=builder.DEFAULT_SCRIPT,
+            resources_dir=builder.DEFAULT_RESOURCES,
+            output_path=zip_path,
+        )
+
+        extract_dir = self.root_dir / "sample-extracted"
+        extract_dir.mkdir()
+        with zipfile.ZipFile(zip_path) as archive:
+            names = archive.namelist()
+            self.assertIn("manifest.json", names)
+            for name in names:
+                parts = name.split("/")
+                self.assertFalse(name.startswith("/"))
+                self.assertNotIn("\\", name)
+                self.assertNotIn("", parts)
+                self.assertNotIn(".", parts)
+                self.assertNotIn("..", parts)
+                target = extract_dir.joinpath(*parts)
+                if name.endswith("/"):
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(archive.read(name))
+
+        manifest_path = extract_dir / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual(manifest["manifestVersion"], 1)
+        self.assertEqual(len(manifest["segments"]), 3)
+        self.assertEqual(
+            sorted(segment["page"] for segment in manifest["segments"]),
+            [1, 2, 3],
+        )
+        self.assertEqual(len(manifest["assets"]), 3)
+        canonical_manifest = _canonical_bytes(manifest)
+
+        family_one = self._create_family("Acceptance Family One")
+        family_two = self._create_family("Acceptance Family Two")
+        context = self._setup_context(family_id=family_one)
+        review_reference = (
+            "P03-03 human review: original synthetic three-page sample "
+            "approved"
+        )
+
+        def publish(path=manifest_path, root=extract_dir):
+            return publications.publish_story_pack(
+                self.conn,
+                manifest_path=path,
+                asset_root=root,
+                store_root=self.store,
+                visibility="family",
+                family_id=family_one,
+                review_reference=review_reference,
+            )
+
+        pack_id = publish()
+        self.assertIsInstance(pack_id, str)
+        self.assertTrue(pack_id)
+
+        assets = []
+        for asset in manifest["assets"]:
+            data = (extract_dir / asset["path"]).read_bytes()
+            digest = hashlib.sha256(data).hexdigest()
+            self.assertEqual(digest, asset["sha256"])
+            self.assertEqual(len(data), asset["size"])
+            assets.append((asset, data))
+
+        # Ungranted download denied.
+        for asset, data in assets:
+            denied = self._get(
+                context["token"],
+                pack_id,
+                context["profile_id"],
+                asset["sha256"],
+            )
+            self.assertEqual(denied.status_code, 404)
+            self._assert_no_store(denied)
+            self.assertEqual(denied.json(), {"detail": "not found"})
+            self.assertNotIn(data, denied.content)
+
+        self._insert_grant(context["profile_id"], pack_id)
+
+        # Granted manifest and every asset bytes match.
+        granted_manifest = self.client.get(
+            f"/v1/packs/{pack_id}/manifest",
+            params={"profile_id": context["profile_id"]},
+            headers={"Authorization": f"Bearer {context['token']}"},
+        )
+        self.assertEqual(granted_manifest.status_code, 200)
+        self._assert_no_store(granted_manifest)
+        self.assertEqual(granted_manifest.content, canonical_manifest)
+        self.assertEqual(granted_manifest.json(), manifest)
+
+        for asset, data in assets:
+            response = self._get(
+                context["token"],
+                pack_id,
+                context["profile_id"],
+                asset["sha256"],
+            )
+            self.assertEqual(response.status_code, 200)
+            self._assert_no_store(response)
+            self.assertEqual(response.content, data)
+            self.assertEqual(
+                response.headers.get("content-length"), str(len(data))
+            )
+            self.assertEqual(
+                response.headers.get("etag"), f'"{asset["sha256"]}"'
+            )
+
+        # Repeated publish is idempotent.
+        self.assertEqual(publish(), pack_id)
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "SELECT count(*) FROM story_pack_publications "
+                "WHERE pack_id = %s",
+                (pack_id,),
+            )
+            self.assertEqual(cur.fetchone()[0], 1)
+
+        # Changed same-revision manifest is rejected.
+        changed_manifest = json.loads(json.dumps(manifest))
+        changed_manifest["title"] = (
+            changed_manifest["title"] + " (changed same revision)"
+        )
+        changed_path = self.root_dir / "changed-manifest.json"
+        changed_path.write_text(
+            json.dumps(changed_manifest, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        self.assertNotEqual(
+            _canonical_bytes(changed_manifest), canonical_manifest
+        )
+        with self.assertRaises(publications.PublicationConflict):
+            publish(path=changed_path)
+
+        # Original remains downloadable unchanged.
+        original_manifest = self.client.get(
+            f"/v1/packs/{pack_id}/manifest",
+            params={"profile_id": context["profile_id"]},
+            headers={"Authorization": f"Bearer {context['token']}"},
+        )
+        self.assertEqual(original_manifest.status_code, 200)
+        self._assert_no_store(original_manifest)
+        self.assertEqual(original_manifest.content, canonical_manifest)
+        for asset, data in assets:
+            response = self._get(
+                context["token"],
+                pack_id,
+                context["profile_id"],
+                asset["sha256"],
+            )
+            self.assertEqual(response.status_code, 200)
+            self._assert_no_store(response)
+            self.assertEqual(response.content, data)
+
+        # Other-family access denied even with a device grant.
+        other_context = self._setup_context(family_id=family_two)
+        self._insert_grant(other_context["profile_id"], pack_id)
+        other_manifest = self.client.get(
+            f"/v1/packs/{pack_id}/manifest",
+            params={"profile_id": other_context["profile_id"]},
+            headers={"Authorization": f"Bearer {other_context['token']}"},
+        )
+        self.assertEqual(other_manifest.status_code, 404)
+        self._assert_no_store(other_manifest)
+        self.assertEqual(other_manifest.json(), {"detail": "not found"})
+        for asset, data in assets:
+            other_asset = self._get(
+                other_context["token"],
+                pack_id,
+                other_context["profile_id"],
+                asset["sha256"],
+            )
+            self.assertEqual(other_asset.status_code, 404)
+            self._assert_no_store(other_asset)
+            self.assertEqual(other_asset.json(), {"detail": "not found"})
+            self.assertNotIn(data, other_asset.content)
 
     def test_full_download_returns_exact_bytes_and_headers(self):
         context = self._setup_context()
