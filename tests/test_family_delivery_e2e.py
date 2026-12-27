@@ -1,4 +1,4 @@
-"""R25-02 family plan delivery end-to-end acceptance tests.
+"""R25-02/R25-03 family plan delivery end-to-end acceptance tests.
 
 The integration tests compose (without inheriting) the isolated PostgreSQL
 fixture from :mod:`tests.test_family_delivery_list`, seed a trusted synthetic
@@ -204,6 +204,167 @@ class _RecordingClient:
         return self.response
 
 
+class _InterruptedAssetResponse:
+    """Response proxy that raises after serving one contiguous prefix."""
+
+    def __init__(self, response, prefix_length):
+        if (
+            isinstance(prefix_length, bool)
+            or not isinstance(prefix_length, int)
+            or prefix_length <= 0
+        ):
+            raise ValueError("prefix_length must be a positive integer")
+        self._response = response
+        self.status = response.status
+        self.status_code = response.status_code
+        self.headers = response.headers
+        self._remaining = prefix_length
+        self.prefix_length = prefix_length
+        self.served = 0
+        self.interruptions = 0
+        self.closed = False
+
+    def read(self, amount=-1):
+        if self.closed:
+            return b""
+        if isinstance(amount, bool) or not isinstance(amount, int):
+            raise TypeError("amount must be an integer")
+        if amount == 0:
+            return b""
+        if self._remaining <= 0:
+            self.interruptions += 1
+            raise RuntimeError("injected asset response interruption")
+        take = (
+            self._remaining
+            if amount < 0
+            else min(amount, self._remaining)
+        )
+        data = self._response.read(take)
+        self._remaining -= len(data)
+        self.served += len(data)
+        return data
+
+    def close(self):
+        if self.closed:
+            return
+        self.closed = True
+        self._response.close()
+
+    def getcode(self):
+        return self.status
+
+
+class _CorruptedFinalByteResponse:
+    """Response proxy preserving headers/length but corrupting the last byte."""
+
+    def __init__(self, response):
+        self._response = response
+        self.status = response.status
+        self.status_code = response.status_code
+        self.headers = response.headers
+        self._body = None
+        self._offset = 0
+        self.served = 0
+        self.corrupted = False
+        self.body_length = None
+        self.last_byte_changed = False
+        self.closed = False
+
+    def _load_body(self):
+        if self._body is not None:
+            return
+        chunks = []
+        while True:
+            chunk = self._response.read(64 * 1024)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        body = bytearray(b"".join(chunks))
+        if not body:
+            raise AssertionError(
+                "corrupted asset response requires a non-empty body"
+            )
+        original_last = body[-1]
+        body[-1] ^= 0xFF
+        self._body = bytes(body)
+        self.corrupted = True
+        self.body_length = len(body)
+        self.last_byte_changed = body[-1] != original_last
+
+    def read(self, amount=-1):
+        if self.closed:
+            return b""
+        if isinstance(amount, bool) or not isinstance(amount, int):
+            raise TypeError("amount must be an integer")
+        self._load_body()
+        if amount == 0:
+            return b""
+        if amount < 0:
+            data = self._body[self._offset :]
+        else:
+            data = self._body[self._offset : self._offset + amount]
+        self._offset += len(data)
+        self.served += len(data)
+        return data
+
+    def close(self):
+        if self.closed:
+            return
+        self.closed = True
+        self._response.close()
+
+    def getcode(self):
+        return self.status
+
+
+class _FaultInjectingTransport:
+    """Delegate to a real transport and inject one asset response fault."""
+
+    _FAULTS = ("interrupt", "corrupt_final_bytes")
+
+    def __init__(
+        self, base_transport, *, asset_path, fault, prefix_length=None
+    ):
+        if fault not in self._FAULTS:
+            raise ValueError("unsupported asset fault")
+        if fault == "interrupt":
+            if prefix_length is None:
+                raise ValueError("interrupt fault requires prefix_length")
+            if (
+                isinstance(prefix_length, bool)
+                or not isinstance(prefix_length, int)
+                or prefix_length <= 0
+            ):
+                raise ValueError(
+                    "prefix_length must be a positive integer"
+                )
+        self._base_transport = base_transport
+        self._asset_path = asset_path
+        self._fault = fault
+        self._prefix_length = prefix_length
+        self.calls = base_transport.calls
+        self.injected_responses = []
+
+    def __call__(self, method, url, headers, body, timeout):
+        response = self._base_transport(
+            method, url, headers, body, timeout
+        )
+        if (
+            method == "GET"
+            and urlsplit(url).path == self._asset_path
+            and not self.injected_responses
+        ):
+            if self._fault == "interrupt":
+                wrapped = _InterruptedAssetResponse(
+                    response, self._prefix_length
+                )
+            else:
+                wrapped = _CorruptedFinalByteResponse(response)
+            self.injected_responses.append(wrapped)
+            return wrapped
+        return response
+
+
 class FamilyDeliveryTransportAdapterTests(unittest.TestCase):
     """Non-database tests for the in-process HTTP transport semantics."""
 
@@ -342,6 +503,14 @@ class FamilyDeliveryEndToEndTests(unittest.TestCase):
         return parse_qs(
             urlsplit(call["url"]).query, keep_blank_values=True
         )
+
+    @staticmethod
+    def _response_header(call, name):
+        lowered = name.lower()
+        for key, value in call["response_headers"].items():
+            if key.lower() == lowered:
+                return value
+        return None
 
     def _new_transport(self):
         return _TestClientTransport(self.test_client)
@@ -970,6 +1139,420 @@ class FamilyDeliveryEndToEndTests(unittest.TestCase):
                 manifest["packRevision"],
                 verify=True,
             )
+        )
+
+    def test_interrupted_asset_response_preserves_partial_then_resumes_with_range(
+        self,
+    ):
+        fixture = self.fixture
+        context = fixture._setup_context()
+        pack_id, digest, data, canonical, manifest = (
+            self._insert_asset_pack(
+                visibility="family", family_id=context["family_id"]
+            )
+        )
+        delivery_id = "e2e-interrupted-001"
+        plan_id, _ = fixture._create_family_delivery(
+            context, pack_id, delivery_id=delivery_id
+        )
+        self.assertIsNotNone(plan_id)
+        prefix_length = 23_731
+        self.assertGreater(prefix_length, 0)
+        self.assertLess(prefix_length, len(data))
+        manifest_path = f"/v1/packs/{pack_id}/manifest"
+        asset_path = f"/v1/packs/{pack_id}/assets/{digest}"
+        ack_path = f"{LIST_PATH}/{delivery_id}/ack"
+
+        transport = self._new_transport()
+        fault_transport = _FaultInjectingTransport(
+            transport,
+            asset_path=asset_path,
+            fault="interrupt",
+            prefix_length=prefix_length,
+        )
+        parts = self._make_worker(context, fault_transport)
+
+        first = parts.worker.poll_once()
+
+        self.assertFalse(first.ok)
+        self.assertTrue(first.complete)
+        self.assertFalse(first.stopped)
+        self.assertIsNone(first.list_error)
+        self.assertEqual(first.listed_count, 1)
+        self.assertEqual(first.prepared_count, 0)
+        self.assertEqual(first.reused_count, 0)
+        self.assertEqual(first.failed_count, 1)
+        self.assertEqual(
+            [
+                (failure.delivery_id, failure.pack_id, failure.category)
+                for failure in first.failures
+            ],
+            [(delivery_id, pack_id, "network_error")],
+        )
+        self.assertEqual(first.cache_size, 0)
+        self.assertEqual(parts.worker.cached_delivery_ids, ())
+        self.assertNotIn(context["token"], repr(first))
+
+        self.assertEqual(len(fault_transport.injected_responses), 1)
+        interrupted = fault_transport.injected_responses[0]
+        self.assertTrue(interrupted.closed)
+        self.assertEqual(interrupted.prefix_length, prefix_length)
+        self.assertEqual(interrupted.served, prefix_length)
+        self.assertEqual(interrupted.interruptions, 1)
+
+        part_path = parts.cache_dir / (digest + ".part")
+        asset_file = parts.cache_dir / (digest + ".asset")
+        self.assertTrue(part_path.is_file())
+        self.assertFalse(asset_file.exists())
+        self.assertEqual(part_path.read_bytes(), data[:prefix_length])
+        self.assertEqual(
+            sorted(path.name for path in parts.cache_dir.iterdir()),
+            [digest + ".part"],
+        )
+        self.assertIsNone(
+            parts.installer.get_installed(
+                manifest["bookId"],
+                manifest["editionId"],
+                manifest["packRevision"],
+                verify=True,
+            )
+        )
+        self.assertEqual(
+            [
+                (row[0], row[1])
+                for row in self._delivery_rows((delivery_id,))
+            ],
+            [(delivery_id, "queued")],
+        )
+        self.assertEqual(
+            [
+                call
+                for call in transport.calls
+                if self._call_path(call).startswith(LIST_PATH + "/")
+                and self._call_path(call).endswith("/ack")
+            ],
+            [],
+        )
+        self.assertEqual(
+            [self._call_path(call) for call in transport.calls],
+            [LIST_PATH, manifest_path, asset_path],
+        )
+        first_asset = transport.calls[2]
+        self.assertEqual(first_asset["method"], "GET")
+        self.assertEqual(first_asset["response_status"], 200)
+        self.assertEqual(
+            self._call_query(first_asset).get("profile_id"),
+            [context["profile_id"]],
+        )
+        self.assertEqual(
+            self._call_query(first_asset).get("delivery_id"),
+            [delivery_id],
+        )
+        self.assertNotIn(
+            "assignment_id", self._call_query(first_asset)
+        )
+        self.assertNotIn("Range", first_asset["headers"])
+
+        second = parts.worker.poll_once()
+
+        self.assertTrue(second.ok)
+        self.assertTrue(second.complete)
+        self.assertFalse(second.stopped)
+        self.assertIsNone(second.list_error)
+        self.assertEqual(second.listed_count, 1)
+        self.assertEqual(second.prepared_count, 1)
+        self.assertEqual(second.reused_count, 0)
+        self.assertEqual(second.failed_count, 0)
+        self.assertEqual(second.failures, ())
+        self.assertEqual(second.cache_size, 1)
+        self.assertEqual(
+            parts.worker.cached_delivery_ids, (delivery_id,)
+        )
+        self.assertEqual(len(fault_transport.injected_responses), 1)
+
+        second_calls = transport.calls[3:]
+        self.assertEqual(
+            [self._call_path(call) for call in second_calls],
+            [LIST_PATH, manifest_path, asset_path, ack_path],
+        )
+        resume_call = second_calls[2]
+        self.assertEqual(resume_call["method"], "GET")
+        self.assertEqual(resume_call["response_status"], 206)
+        self.assertEqual(
+            resume_call["headers"].get("Range"),
+            f"bytes={prefix_length}-",
+        )
+        self.assertEqual(
+            self._call_query(resume_call).get("profile_id"),
+            [context["profile_id"]],
+        )
+        self.assertEqual(
+            self._call_query(resume_call).get("delivery_id"),
+            [delivery_id],
+        )
+        self.assertNotIn(
+            "assignment_id", self._call_query(resume_call)
+        )
+        self.assertEqual(
+            self._response_header(resume_call, "Content-Range"),
+            f"bytes {prefix_length}-{len(data) - 1}/{len(data)}",
+        )
+        self.assertEqual(
+            self._response_header(resume_call, "Content-Length"),
+            str(len(data) - prefix_length),
+        )
+        self.assertEqual(
+            self._response_header(resume_call, "ETag"),
+            f'"{digest}"',
+        )
+
+        ack_calls = [
+            call
+            for call in transport.calls
+            if self._call_path(call) == ack_path
+        ]
+        self.assertEqual(len(ack_calls), 1)
+        ack_call = ack_calls[0]
+        self.assertEqual(ack_call["method"], "POST")
+        self.assertEqual(ack_call["response_status"], 200)
+        self.assertEqual(
+            json.loads(ack_call["body"].decode("utf-8")),
+            {
+                "profile_id": context["profile_id"],
+                "pack_id": pack_id,
+            },
+        )
+
+        self.assertFalse(part_path.exists())
+        self.assertTrue(asset_file.is_file())
+        self.assertEqual(asset_file.read_bytes(), data)
+        self.assertEqual(
+            hashlib.sha256(asset_file.read_bytes()).hexdigest(), digest
+        )
+        self.assertEqual(
+            sorted(path.name for path in parts.cache_dir.iterdir()),
+            [digest + ".asset"],
+        )
+        installed = parts.installer.get_installed(
+            manifest["bookId"],
+            manifest["editionId"],
+            manifest["packRevision"],
+            verify=True,
+        )
+        self.assertIsNotNone(installed)
+        marker = parts.worker.success_cache[delivery_id]
+        self.assertEqual(marker.pack_id, pack_id)
+        self.assertEqual(marker.content_digest, installed.content_digest)
+        self.assertEqual(
+            [
+                (row[0], row[1])
+                for row in self._delivery_rows((delivery_id,))
+            ],
+            [(delivery_id, "ready")],
+        )
+
+    def test_corrupted_final_asset_bytes_clean_partial_then_retry_succeeds(
+        self,
+    ):
+        fixture = self.fixture
+        context = fixture._setup_context()
+        pack_id, digest, data, canonical, manifest = (
+            self._insert_asset_pack(
+                visibility="family", family_id=context["family_id"]
+            )
+        )
+        delivery_id = "e2e-corrupted-001"
+        plan_id, _ = fixture._create_family_delivery(
+            context, pack_id, delivery_id=delivery_id
+        )
+        self.assertIsNotNone(plan_id)
+        manifest_path = f"/v1/packs/{pack_id}/manifest"
+        asset_path = f"/v1/packs/{pack_id}/assets/{digest}"
+        ack_path = f"{LIST_PATH}/{delivery_id}/ack"
+
+        transport = self._new_transport()
+        fault_transport = _FaultInjectingTransport(
+            transport,
+            asset_path=asset_path,
+            fault="corrupt_final_bytes",
+        )
+        parts = self._make_worker(context, fault_transport)
+
+        first = parts.worker.poll_once()
+
+        self.assertFalse(first.ok)
+        self.assertTrue(first.complete)
+        self.assertFalse(first.stopped)
+        self.assertIsNone(first.list_error)
+        self.assertEqual(first.listed_count, 1)
+        self.assertEqual(first.prepared_count, 0)
+        self.assertEqual(first.reused_count, 0)
+        self.assertEqual(first.failed_count, 1)
+        self.assertEqual(
+            [
+                (failure.delivery_id, failure.pack_id, failure.category)
+                for failure in first.failures
+            ],
+            [(delivery_id, pack_id, "asset_error")],
+        )
+        self.assertEqual(first.cache_size, 0)
+        self.assertEqual(parts.worker.cached_delivery_ids, ())
+        self.assertNotIn(context["token"], repr(first))
+
+        self.assertEqual(len(fault_transport.injected_responses), 1)
+        corrupted = fault_transport.injected_responses[0]
+        self.assertTrue(corrupted.closed)
+        self.assertTrue(corrupted.corrupted)
+        self.assertTrue(corrupted.last_byte_changed)
+        self.assertEqual(corrupted.body_length, len(data))
+        self.assertEqual(corrupted.served, len(data))
+
+        part_path = parts.cache_dir / (digest + ".part")
+        asset_file = parts.cache_dir / (digest + ".asset")
+        self.assertFalse(part_path.exists())
+        self.assertFalse(asset_file.exists())
+        self.assertEqual(list(parts.cache_dir.iterdir()), [])
+        self.assertIsNone(
+            parts.installer.get_installed(
+                manifest["bookId"],
+                manifest["editionId"],
+                manifest["packRevision"],
+                verify=True,
+            )
+        )
+        self.assertEqual(
+            [
+                (row[0], row[1])
+                for row in self._delivery_rows((delivery_id,))
+            ],
+            [(delivery_id, "queued")],
+        )
+        self.assertEqual(
+            [
+                call
+                for call in transport.calls
+                if self._call_path(call).startswith(LIST_PATH + "/")
+                and self._call_path(call).endswith("/ack")
+            ],
+            [],
+        )
+        self.assertEqual(
+            [self._call_path(call) for call in transport.calls],
+            [LIST_PATH, manifest_path, asset_path],
+        )
+        first_asset = transport.calls[2]
+        self.assertEqual(first_asset["method"], "GET")
+        self.assertEqual(first_asset["response_status"], 200)
+        self.assertEqual(
+            self._response_header(first_asset, "ETag"),
+            f'"{digest}"',
+        )
+        self.assertEqual(
+            self._response_header(first_asset, "Content-Length"),
+            str(len(data)),
+        )
+        self.assertEqual(
+            self._call_query(first_asset).get("profile_id"),
+            [context["profile_id"]],
+        )
+        self.assertEqual(
+            self._call_query(first_asset).get("delivery_id"),
+            [delivery_id],
+        )
+        self.assertNotIn(
+            "assignment_id", self._call_query(first_asset)
+        )
+        self.assertNotIn("Range", first_asset["headers"])
+
+        second = parts.worker.poll_once()
+
+        self.assertTrue(second.ok)
+        self.assertTrue(second.complete)
+        self.assertFalse(second.stopped)
+        self.assertIsNone(second.list_error)
+        self.assertEqual(second.listed_count, 1)
+        self.assertEqual(second.prepared_count, 1)
+        self.assertEqual(second.reused_count, 0)
+        self.assertEqual(second.failed_count, 0)
+        self.assertEqual(second.failures, ())
+        self.assertEqual(second.cache_size, 1)
+        self.assertEqual(
+            parts.worker.cached_delivery_ids, (delivery_id,)
+        )
+        self.assertEqual(len(fault_transport.injected_responses), 1)
+
+        second_calls = transport.calls[3:]
+        self.assertEqual(
+            [self._call_path(call) for call in second_calls],
+            [LIST_PATH, manifest_path, asset_path, ack_path],
+        )
+        retry_call = second_calls[2]
+        self.assertEqual(retry_call["method"], "GET")
+        self.assertEqual(retry_call["response_status"], 200)
+        self.assertNotIn("Range", retry_call["headers"])
+        self.assertEqual(
+            self._response_header(retry_call, "ETag"),
+            f'"{digest}"',
+        )
+        self.assertEqual(
+            self._response_header(retry_call, "Content-Length"),
+            str(len(data)),
+        )
+        self.assertEqual(
+            self._call_query(retry_call).get("profile_id"),
+            [context["profile_id"]],
+        )
+        self.assertEqual(
+            self._call_query(retry_call).get("delivery_id"),
+            [delivery_id],
+        )
+        self.assertNotIn(
+            "assignment_id", self._call_query(retry_call)
+        )
+
+        ack_calls = [
+            call
+            for call in transport.calls
+            if self._call_path(call) == ack_path
+        ]
+        self.assertEqual(len(ack_calls), 1)
+        ack_call = ack_calls[0]
+        self.assertEqual(ack_call["method"], "POST")
+        self.assertEqual(ack_call["response_status"], 200)
+        self.assertEqual(
+            json.loads(ack_call["body"].decode("utf-8")),
+            {
+                "profile_id": context["profile_id"],
+                "pack_id": pack_id,
+            },
+        )
+
+        self.assertFalse(part_path.exists())
+        self.assertTrue(asset_file.is_file())
+        self.assertEqual(asset_file.read_bytes(), data)
+        self.assertEqual(
+            hashlib.sha256(asset_file.read_bytes()).hexdigest(), digest
+        )
+        self.assertEqual(
+            sorted(path.name for path in parts.cache_dir.iterdir()),
+            [digest + ".asset"],
+        )
+        installed = parts.installer.get_installed(
+            manifest["bookId"],
+            manifest["editionId"],
+            manifest["packRevision"],
+            verify=True,
+        )
+        self.assertIsNotNone(installed)
+        marker = parts.worker.success_cache[delivery_id]
+        self.assertEqual(marker.pack_id, pack_id)
+        self.assertEqual(marker.content_digest, installed.content_digest)
+        self.assertEqual(
+            [
+                (row[0], row[1])
+                for row in self._delivery_rows((delivery_id,))
+            ],
+            [(delivery_id, "ready")],
         )
 
 
