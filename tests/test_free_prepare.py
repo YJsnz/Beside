@@ -1,6 +1,7 @@
 """Verify authenticated pack preparation with synthetic StoryPack assets."""
 
 import hashlib
+from dataclasses import replace
 import json
 from pathlib import Path
 import tempfile
@@ -76,6 +77,30 @@ class FreePrepareTests(unittest.TestCase):
             preparer.prepare(self.binding)
         self.assertIsNone(self.installer.get_installed(self.binding.book_id, self.binding.edition_id,
                                                        self.binding.pack_revision, verify=True))
+
+    def test_family_and_class_use_the_same_source_for_every_request(self):
+        calls = []
+        owner = self
+        class Manifest:
+            def fetch_manifest_bytes(self, *args, **kwargs):
+                calls.append(("manifest", args, kwargs))
+                return owner.raw
+        class Assets:
+            def download_asset(self, *args, **kwargs):
+                calls.append(("asset", args[:3], kwargs))
+                (args[5] / (args[3] + ".asset")).write_bytes(owner.blobs[args[3]])
+        preparer = FreePackPreparer(Manifest(), Assets(), self.installer, self.root / "cache",
+                                    voice_id=self.voice, temp_dir=self.root)
+        preparer.prepare(replace(self.binding, family_delivery_id="family"))
+        self.assertTrue(all(call[1][2] is None for call in calls))
+        self.assertTrue(all(call[2]["delivery_id"] == "family" for call in calls))
+        self.assertTrue(all(not call[2]["free_reading"] for call in calls if call[0] == "asset"))
+        calls.clear()
+        preparer.installer = PackInstaller(self.root / "class-library")
+        preparer.prepare(replace(self.binding, assignment_id="class"))
+        self.assertTrue(all(call[1] == ("pack", "profile", "class") for call in calls))
+        self.assertTrue(all("delivery_id" not in call[2] for call in calls))
+        self.assertTrue(all(not call[2]["free_reading"] for call in calls if call[0] == "asset"))
 
 
 if __name__ == "__main__":
