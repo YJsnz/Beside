@@ -11,3 +11,13 @@ aplay -q -D plughw:CARD=Device,DEV=0 lab/voice/reference/approved-storyteller.wa
 ```
 
 运行 `python3 -B -m unittest discover -s tests -p test_voice_reference.py -v` 可校验参考文件。
+
+## 预生成答案测试包
+
+从项目根目录运行以下命令，生成新的本地测试 ZIP。
+
+```sh
+python3 -B lab/voice/build_prepared_demo.py /tmp/approved-voice-demo.zip
+```
+
+测试包正文使用完整参考音频，固定答案取两句之间停顿后的连续原声。答案文本为“你看，小船在河面上轻轻摇。”。构建时核对参考文件摘要与音频格式，输出已存在时拒绝覆盖。安装后可通过[预生成答案索引](../../../content/storypack/prepared-answers.md)播放。此包仅供链路验证，未提供任意文本合成能力，也未获得正式内容发布授权。
