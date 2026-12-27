@@ -1381,6 +1381,13 @@ class OfflineReader:
                 kwargs[name] = value
         return _flow(self, **kwargs)
 
+    def handle_spoken_question(self, recognizer, microphone, **kwargs):
+        """Capture one question and route complete turns through evidence retrieval."""
+        from ..dialogue.spoken_question import handle_spoken_question
+
+        self._require_reader_open()
+        return handle_spoken_question(self, recognizer, microphone, **kwargs)
+
     @property
     def active_question(self) -> Optional[Any]:
         scheduler = self._scheduler
