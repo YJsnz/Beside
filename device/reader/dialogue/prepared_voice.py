@@ -1,6 +1,7 @@
 """Assemble reviewed recordings for the current offline reading session."""
 
 from .prepared_answer_player import MissingPreparedAnswer, PreparedAnswerError, PreparedAnswerPlayer
+from .narration_answer_player import NarrationAnswerPlayer
 from .prepared_pack import INDEX_PATH, load_prepared_answers
 from .tts_answer_player import TtsAnswerPlayer, current_answer_guard
 from ..adapters.alsa_output import AlsaPcmOutput
@@ -39,7 +40,7 @@ def make_hybrid_answer_player(reader, *, tts=None, tts_voice_id=None,
         raise PreparedAnswerError("configured synthesis voice does not match selected voice")
     pack = reader.installed_pack
     has_index = any(asset.get("path") == INDEX_PATH for asset in pack.manifest["assets"])
-    if tts is not None and not has_index:
+    if not has_index:
         if pack.manifest.get("narrationId") != voice_id:
             raise PreparedAnswerError("narration voice does not match selected voice")
         prepared = PreparedAnswerPlayer(pack.root, (), voice_id=voice_id, is_current=current_answer_guard(reader),
@@ -47,15 +48,23 @@ def make_hybrid_answer_player(reader, *, tts=None, tts_voice_id=None,
     else:
         prepared = make_prepared_answer_player(reader, voice_id=voice_id, device=device,
                                                output_factory=output_factory)
-    if tts is None:
-        return prepared
-    synthesized = TtsAnswerPlayer(tts, is_current=current_answer_guard(reader), device=device,
-                                  output_factory=output_factory)
+    narration = (NarrationAnswerPlayer(reader, voice_id=voice_id, is_current=current_answer_guard(reader),
+                                      device=device, output_factory=output_factory)
+                 if hasattr(reader, "segment_wavs") else None)
+    synthesized = (TtsAnswerPlayer(tts, is_current=current_answer_guard(reader), device=device,
+                                   output_factory=output_factory) if tts is not None else None)
 
     def play(flow):
         try:
             return prepared(flow)
         except MissingPreparedAnswer:
+            if narration is not None:
+                try:
+                    return narration(flow)
+                except MissingPreparedAnswer:
+                    pass
+            if synthesized is None:
+                raise
             return synthesized(flow)
 
     return play
