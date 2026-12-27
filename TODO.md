@@ -254,7 +254,7 @@
 ### R31 基本许可
 
 - [ ] R31-01 家长 · 按用途选择接收人和范围 → 家庭语音、教学答疑、匿名共读与回放可分别开关。
-- [ ] R31-02 设备 · 尊重孩子拒绝分享 → 即使监护人已授权，本次拒绝后也不发送。
+- [x] R31-02 设备 · 尊重孩子拒绝分享 → 即使监护人已授权，本次拒绝后也不发送。
 - [ ] R31-03 服务 · 撤回许可并使旧授权失效 → 重连先处理撤销，再检查待发数据和缓存。
 
 ### E2E 家庭联调
@@ -736,6 +736,7 @@
 | 2026-12-28 | SYNC-04 | Windows、K1 Mini Ubuntu 24.04.5、模拟 HTTPS | 两端 test_sync_replica.py、test_change_pull.py 各 2 项通过，test_question_sync.py 25 项通过。验证撤销、事务失败不推进、游标过期快照及未确认事件保留。服务端变更接口按草案待联调。 |
 | 2026-12-28 | SYNC-05 | Windows、K1 Mini Ubuntu 24.04.5、本地 TLS WSS | 两端 test_realtime_sync.py 3 项通过，覆盖心跳、重连、补拉失败和退避。K1 使用 websocket-client 1.9.2 与临时证书通过 test_wss_transport.py 本地 TLS 握手及通知测试。未连接生产 WSS。 |
 | 2026-12-28 | SYNC-06 | Windows、K1 Mini Ubuntu 24.04.5、模拟 HTTPS | 两端 test_sync_coordinator.py 3 项通过，模拟 WSS 断开后通过 HTTPS 应用计划和撤销，验证关键刷新及失败时间不更新。实际服务接口待联调。 |
+| 2026-12-28 | R31-02 | Windows、K1 Mini Ubuntu 24.04.5、模拟授权 | 两端 test_sharing_consent.py 3 项通过，验证儿童拒绝优先、撤权换人失效、模拟排除及单次发送。服务端仍须独立鉴权。 |
 
 ## 首次推送的提交编号对照
 
