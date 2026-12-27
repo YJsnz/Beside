@@ -14,7 +14,8 @@ class JournaledReader:
     def __init__(self, reader, journal, binding, grant_id=None):
         self._reader = reader
         self._bridge = ReaderBridge(reader, journal, profile_id=binding.profile_id,
-            pack_id=binding.pack_id, assignment_id=binding.assignment_id, local_grant_id=grant_id)
+            pack_id=binding.pack_id, assignment_id=binding.assignment_id,
+            family_delivery_id=binding.family_delivery_id, local_grant_id=grant_id)
         if not reader.awaiting_choice:
             self._bridge.start()
 

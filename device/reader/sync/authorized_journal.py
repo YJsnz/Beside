@@ -14,7 +14,8 @@ class AuthorizedJournalView:
     def pending(self, limit=100):
         if type(limit) is not int or not 0 <= limit <= 100:
             raise ValueError("invalid batch limit")
-        allowed = {(g.grant_id, g.binding.profile_id, g.binding.pack_id, g.binding.assignment_id)
+        allowed = {(g.grant_id, g.binding.profile_id, g.binding.pack_id,
+                    g.binding.assignment_id, g.binding.family_delivery_id)
                    for g in self.access.grants() if g.grant_id is not None}
         events, after = [], 0
         while len(events) < limit:
@@ -23,8 +24,9 @@ class AuthorizedJournalView:
                 break
             for cursor, event, origin, grant_id in rows:
                 after = cursor
-                key = (grant_id, event["profile_id"], origin.get("pack_id"), origin.get("assignment_id"))
-                if "family_delivery_id" not in origin and key in allowed:
+                key = (grant_id, event["profile_id"], origin.get("pack_id"),
+                       origin.get("assignment_id"), origin.get("family_delivery_id"))
+                if key in allowed:
                     events.append(event)
                     if len(events) == limit:
                         break

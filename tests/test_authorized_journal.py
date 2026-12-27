@@ -62,6 +62,25 @@ class AuthorizedJournalTests(unittest.TestCase):
         self.snapshot([], "2")
         self.assertEqual(AuthorizedJournalView(self.journal, self.access).pending(), [])
 
+    def test_family_and_class_origins_never_fall_back_to_free(self):
+        self.journal.started("profile", "free", "pack", local_grant_id="free-grant")
+        self.journal.started("profile", "family", "pack", family_delivery_id="delivery",
+                             local_grant_id="family-grant")
+        self.journal.started("profile", "class", "pack", assignment_id="assignment",
+                             local_grant_id="class-grant")
+        self.journal.question("family")
+        def scoped(grant_id, **source):
+            item = self.grant(grant_id, "child", "profile", "pack")
+            item["value"]["binding"].update(source)
+            return item
+        self.snapshot([scoped("free-grant"), scoped("family-grant", family_delivery_id="delivery"),
+                       scoped("class-grant", assignment_id="assignment")], "1")
+        view = AuthorizedJournalView(self.journal, self.access)
+        self.assertEqual([e["session_id"] for e in view.pending()], ["free", "family", "class", "family"])
+        self.snapshot([scoped("free-grant"), scoped("family-grant", family_delivery_id="other"),
+                       scoped("class-grant", assignment_id="other")], "2")
+        self.assertEqual([e["session_id"] for e in view.pending()], ["free"])
+
 
 if __name__ == "__main__":
     unittest.main()
