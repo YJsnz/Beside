@@ -143,7 +143,7 @@
 - [x] PLAN-06 服务 · 提供计划取消接口 → 重复取消幂等，撤权与旧版本拒绝。
 - [ ] P01-04 家长 · 修改计划 → 保存新修订，过期编辑提示冲突，原阅读记录仍指向旧版本。
 - [ ] P01-05 家长 · 取消计划 → 停止新投递，离线补传不恢复已取消任务。
-- [ ] P01-06 设备 · 选择阅读来源 → 同书同时有家庭与班级任务时可明确选一项或自由读。
+- [x] P01-06 设备 · 选择阅读来源 → 同书同时有家庭与班级任务时可明确选一项或自由读。
 - [x] PS-01 设备 · 解析并固定阅读来源 → 校验孩子、档案与书包范围，显式选择后写入阅读日志。
 - [ ] P01-07 服务 · 计算家庭计划进度 → 完成条件满足才结束，任课老师查不到家庭计划。
 - [x] SR-01 服务 · 验证家庭阅读事件来源 → 按投递核验档案、孩子、书包和有效修订，保存计划来源，撤销后拒绝补传。
@@ -625,6 +625,7 @@
 | 2026-12-27 | SR-01 | Windows、隔离 PostgreSQL | python -B -m unittest test_family_reading_events test_reading_events -q 共 40 项通过。覆盖家庭来源、越权、取消、修订和兼容，重复并发起读 20 轮通过。 |
 | 2026-12-27 | SR-02 | Windows、SQLite | python -B -m unittest test_device_reading_events test_reading_journal test_reader_bridge -q 共 65 项通过。验证家庭来源互斥、持久化重开与桥接，保留自由和班级路径。 |
 | 2026-12-27 | PS-01 | Windows、SQLite | python -B -m unittest test_reading_source test_reader_bridge test_reading_journal test_device_reading_events -q 共 76 项通过。验证同书来源冲突、显式选择、范围校验与日志输出。 |
+| 2026-12-27 | P01-06 | Windows、模拟按键与语音、SQLite | python -B -m unittest test_reading_source_selection test_reading_source test_reader_bridge -q 共 50 项通过。验证前后切换、监听确认、结束取消、自由与各任务分别写入，语音失败不提交。实体按键及扬声器待测。 |
 | 2026-12-27 | P01-02 | Windows、FastAPI、临时 PostgreSQL | PLAN-01 与 PLAN-02 的 26 项测试通过，核对监护、书包、页段、日期及幂等创建接口。 |
 
 ## 首次推送的提交编号对照
