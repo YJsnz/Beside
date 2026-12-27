@@ -183,23 +183,43 @@ class ReadingEventBuilder:
             "payload": payload,
         }
 
-    def started(self, pack_id: str, assignment_id: Optional[str] = None) -> Dict[str, Any]:
+    def started(
+        self,
+        pack_id: str,
+        assignment_id: Optional[str] = None,
+        *,
+        family_delivery_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """Emit the mandatory first ``started`` event.
 
-        ``assignment_id`` is optional; when it is ``None`` the key is omitted
-        from the payload.  An explicitly supplied value must be a valid ID.
+        ``assignment_id`` and ``family_delivery_id`` are optional and mutually
+        exclusive; when both are ``None`` their keys are omitted from the
+        payload.  Supplying both values is rejected before any identifier or
+        timestamp is generated or any builder state changes.  An explicitly
+        supplied value must be a valid ID.
         """
         if self._started or self._ended:
             raise ReadingEventStateError("started may only be emitted once")
+        if assignment_id is not None and family_delivery_id is not None:
+            raise ReadingEventValidationError(
+                "assignment_id and family_delivery_id are mutually exclusive"
+            )
         valid_pack_id = _validate_id(pack_id, "pack_id")
         valid_assignment_id = None
         if assignment_id is not None:
             valid_assignment_id = _validate_id(assignment_id, "assignment_id")
+        valid_family_delivery_id = None
+        if family_delivery_id is not None:
+            valid_family_delivery_id = _validate_id(
+                family_delivery_id, "family_delivery_id"
+            )
 
         seq, event_id, occurred_at = self._make_metadata()
         payload: Dict[str, Any] = {"pack_id": valid_pack_id}
         if valid_assignment_id is not None:
             payload["assignment_id"] = valid_assignment_id
+        elif valid_family_delivery_id is not None:
+            payload["family_delivery_id"] = valid_family_delivery_id
 
         event = self._commit(seq, event_id, "started", occurred_at, payload)
         self._started = True

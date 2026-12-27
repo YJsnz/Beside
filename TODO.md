@@ -145,7 +145,7 @@
 - [ ] P01-06 设备 · 选择阅读来源 → 同书同时有家庭与班级任务时可明确选一项或自由读。
 - [ ] P01-07 服务 · 计算家庭计划进度 → 完成条件满足才结束，任课老师查不到家庭计划。
 - [x] SR-01 服务 · 验证家庭阅读事件来源 → 按投递核验档案、孩子、书包和有效修订，保存计划来源，撤销后拒绝补传。
-- [ ] SR-02 设备 · 持久化家庭阅读来源 → 开始事件携带投递标识，重启重放保持来源且与班级分配互斥。
+- [x] SR-02 设备 · 持久化家庭阅读来源 → 开始事件携带投递标识，重启重放保持来源且与班级分配互斥。
 
 ### R25 绘本安装与离线
 
@@ -620,6 +620,7 @@
 | 2026-12-27 | R25-02 | Windows、FastAPI、隔离 PostgreSQL、合成书包 | python -B -m unittest test_family_delivery_e2e -v 共 5 项通过。两次独立投递仅下载一次资源并各自确认，复查复用，取消与撤销不再下载。 |
 | 2026-12-27 | R25-03 | Windows、FastAPI、隔离 PostgreSQL、故障注入 | python -B -m unittest test_family_delivery_e2e -v 共 7 项通过。断流保留前缀，重试通过 206 续传并校验后确认；损坏资源清理且不回执，重试成功。 |
 | 2026-12-27 | SR-01 | Windows、隔离 PostgreSQL | python -B -m unittest test_family_reading_events test_reading_events -q 共 40 项通过。覆盖家庭来源、越权、取消、修订和兼容，重复并发起读 20 轮通过。 |
+| 2026-12-27 | SR-02 | Windows、SQLite | python -B -m unittest test_device_reading_events test_reading_journal test_reader_bridge -q 共 65 项通过。验证家庭来源互斥、持久化重开与桥接，保留自由和班级路径。 |
 | 2026-12-27 | P01-02 | Windows、FastAPI、临时 PostgreSQL | PLAN-01 与 PLAN-02 的 26 项测试通过，核对监护、书包、页段、日期及幂等创建接口。 |
 
 ## 首次推送的提交编号对照

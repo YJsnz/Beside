@@ -275,6 +275,84 @@ class TestNormalOperation(ReadingEventTestCase):
                 self.assertEqual(ids.calls, 1)
                 self.assertEqual(clock.calls, 1)
 
+    def test_started_family_delivery_source_is_exclusive_and_ordered(self):
+        builder, ids, clock = self.new_builder()
+        event = builder.started(
+            "pack-1", family_delivery_id="family-delivery-1"
+        )
+        self.assertEqual(
+            event["payload"],
+            {"pack_id": "pack-1", "family_delivery_id": "family-delivery-1"},
+        )
+        self.assertEqual(
+            list(event["payload"].keys()), ["pack_id", "family_delivery_id"]
+        )
+        self.assertEqual(list(event.keys()), ENVELOPE_KEYS)
+        self.assertEqual(ids.calls, 1)
+        self.assertEqual(clock.calls, 1)
+
+        # Explicit None keeps the legacy free/assignment shapes unchanged.
+        for kwargs in (
+            {"assignment_id": "assign-1", "family_delivery_id": None},
+            {"assignment_id": None, "family_delivery_id": None},
+        ):
+            with self.subTest(kwargs=kwargs):
+                builder2, _, _ = self.new_builder()
+                event2 = builder2.started("pack-1", **kwargs)
+                if kwargs["assignment_id"] is None:
+                    self.assertEqual(event2["payload"], {"pack_id": "pack-1"})
+                else:
+                    self.assertEqual(
+                        event2["payload"],
+                        {"pack_id": "pack-1", "assignment_id": "assign-1"},
+                    )
+
+    def test_started_mutual_exclusion_and_invalid_source_do_not_advance(self):
+        builder, ids, clock = self.new_builder()
+        both_cases = [
+            ("assign-1", "family-delivery-1"),
+            ("", "family-delivery-1"),
+            ("assign-1", ""),
+            ("", ""),
+        ]
+        for assignment_id, family_delivery_id in both_cases:
+            with self.subTest(
+                assignment_id=assignment_id,
+                family_delivery_id=family_delivery_id,
+            ):
+                with self.assertRaises(ReadingEventValidationError):
+                    builder.started(
+                        "pack-1",
+                        assignment_id,
+                        family_delivery_id=family_delivery_id,
+                    )
+        for bad in BAD_IDS + [42, True, b"family", ["family"]]:
+            with self.subTest(family_delivery_id=bad):
+                with self.assertRaises((ValueError, TypeError)):
+                    builder.started("pack-1", family_delivery_id=bad)
+        self.assertEqual((ids.calls, clock.calls), (0, 0))
+
+        # Still unstarted, so a valid family start succeeds.
+        started = builder.started(
+            "pack-1", family_delivery_id="family-delivery-1"
+        )
+        self.assertEqual((started["event_id"], started["seq"]), ("evt-1", 1))
+        self.assertEqual((ids.calls, clock.calls), (1, 1))
+
+        # Source cannot change because started is emitted at most once.
+        before = (ids.calls, clock.calls)
+        for args, kwargs in (
+            (("pack-2", "assign-2"), {}),
+            (
+                ("pack-2",),
+                {"family_delivery_id": "family-delivery-2"},
+            ),
+        ):
+            with self.subTest(args=args, kwargs=kwargs):
+                with self.assertRaises(ReadingEventStateError):
+                    builder.started(*args, **kwargs)
+        self.assertEqual((ids.calls, clock.calls), before)
+
     def test_question_payload_is_empty_and_accepts_no_text(self):
         builder, ids, clock = self.new_builder()
         builder.started("pack-1")

@@ -11,7 +11,8 @@ reopen or crash.
 Public API::
 
     journal = ReadingJournal(path)
-    journal.started(profile_id, session_id, pack_id, assignment_id=None)
+    journal.started(profile_id, session_id, pack_id, assignment_id=None,
+                    family_delivery_id=None)
     journal.progress(session_id, segment_id, offset_ms, effective_ms)
     journal.question(session_id)
     journal.ended(session_id, segment_id, offset_ms, effective_ms)
@@ -372,7 +373,11 @@ class ReadingJournal:
             kind = row["kind"]
             payload = json.loads(row["payload_json"])
             if kind == "started":
-                builder.started(payload["pack_id"], payload.get("assignment_id"))
+                builder.started(
+                    payload["pack_id"],
+                    payload.get("assignment_id"),
+                    family_delivery_id=payload.get("family_delivery_id"),
+                )
             elif kind == "progress":
                 builder.progress(
                     payload["segment_id"],
@@ -403,8 +408,16 @@ class ReadingJournal:
         session_id: str,
         pack_id: str,
         assignment_id: Optional[str] = None,
+        *,
+        family_delivery_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Create the initial ``started`` event for a new session."""
+        """Create the initial ``started`` event for a new session.
+
+        The optional source identifiers ``assignment_id`` and
+        ``family_delivery_id`` are mutually exclusive.  A session's source is
+        fixed by its single ``started`` event and is preserved across reopen
+        and replay.
+        """
         valid_profile_id = _validate_id(profile_id, "profile_id")
         valid_session_id = _validate_id(session_id, "session_id")
         with self._lock:
@@ -428,7 +441,11 @@ class ReadingJournal:
                         id_factory=self._id_factory,
                         clock=self._clock,
                     )
-                    event = builder.started(pack_id, assignment_id)
+                    event = builder.started(
+                        pack_id,
+                        assignment_id,
+                        family_delivery_id=family_delivery_id,
+                    )
                     self._insert_event(connection, event)
                     connection.execute("COMMIT")
                     return event

@@ -15,6 +15,7 @@ Lifecycle::
         profile_id="profile-1",
         pack_id="pack-1",
         assignment_id=None,
+        family_delivery_id=None,
         progress_interval_ms=10_000,
     )
     bridge.start()                 # resolves await-choice, journals "started"
@@ -88,7 +89,8 @@ class ReaderBridge:
     """Compose one ``OfflineReader`` session with one ``ReadingJournal``.
 
     Parameters mirror the wire protocol: ``profile_id``, ``pack_id`` and the
-    optional ``assignment_id`` are written into the initial ``started`` event.
+    optional, mutually exclusive ``assignment_id``/``family_delivery_id`` are
+    written into the initial ``started`` event.
     ``progress_interval_ms`` controls how much cumulative effective playback
     time must elapse between periodic progress events (segment changes and
     pauses flush earlier when progress actually changed).
@@ -102,6 +104,7 @@ class ReaderBridge:
         profile_id: str,
         pack_id: str,
         assignment_id: Optional[str] = None,
+        family_delivery_id: Optional[str] = None,
         progress_interval_ms: int = DEFAULT_PROGRESS_INTERVAL_MS,
     ) -> None:
         if reader is None:
@@ -129,6 +132,11 @@ class ReaderBridge:
                 "progress_interval_ms must be a non-negative integer"
             )
 
+        if assignment_id is not None and family_delivery_id is not None:
+            raise ValueError(
+                "assignment_id and family_delivery_id are mutually exclusive"
+            )
+
         self._reader = reader
         self._journal: ReadingJournal = journal
         self._profile_id = _require_nonempty_string(profile_id, "profile_id")
@@ -137,7 +145,12 @@ class ReaderBridge:
             assignment_id = _require_nonempty_string(
                 assignment_id, "assignment_id"
             )
+        if family_delivery_id is not None:
+            family_delivery_id = _require_nonempty_string(
+                family_delivery_id, "family_delivery_id"
+            )
         self._assignment_id = assignment_id
+        self._family_delivery_id = family_delivery_id
         self._progress_interval_ms = progress_interval_ms
 
         # Bind the bridge to exactly one reader child/session identity.
@@ -200,6 +213,10 @@ class ReaderBridge:
     @property
     def assignment_id(self) -> Optional[str]:
         return self._assignment_id
+
+    @property
+    def family_delivery_id(self) -> Optional[str]:
+        return self._family_delivery_id
 
     @property
     def progress_interval_ms(self) -> int:
@@ -464,12 +481,23 @@ class ReaderBridge:
         # Journal ``started`` before touching reader choice/navigation state.
         # If the journal write fails, no reader state changed and no audio
         # can have been emitted, so a later start() can retry cleanly.
-        event = self._journal.started(
-            self._profile_id,
-            self._session_id,
-            self._pack_id,
-            self._assignment_id,
-        )
+        if self._family_delivery_id is None:
+            # Preserve the legacy four-argument call for journals/stubs that
+            # only support assignment and free reading sources.
+            event = self._journal.started(
+                self._profile_id,
+                self._session_id,
+                self._pack_id,
+                self._assignment_id,
+            )
+        else:
+            event = self._journal.started(
+                self._profile_id,
+                self._session_id,
+                self._pack_id,
+                None,
+                family_delivery_id=self._family_delivery_id,
+            )
         self._started = True
         self._started_event = dict(event) if isinstance(event, Mapping) else event
         self._resolve_start_choice(choice)

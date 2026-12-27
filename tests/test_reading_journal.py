@@ -260,6 +260,90 @@ class ReopenAndResumeTests(ReadingJournalTestCase):
             final.ended("session-1", "seg-1", 0, 400)
         self.assertEqual(len(final.pending()), 5)
 
+    def test_family_delivery_source_persists_and_replays_after_reopen(self):
+        first = self.make_journal(
+            id_factory=QueuedIds(["fam-1", "fam-2"]),
+            clock=QueuedClock(
+                [
+                    datetime(2025, 1, 1, 1, 0, 0, tzinfo=timezone.utc),
+                    datetime(2025, 1, 1, 1, 0, 1, tzinfo=timezone.utc),
+                ]
+            ),
+        )
+        started = first.started(
+            "profile-1",
+            "family-session",
+            "pack-1",
+            family_delivery_id="family-delivery-1",
+        )
+        self.assertEqual(
+            started["payload"],
+            {"pack_id": "pack-1", "family_delivery_id": "family-delivery-1"},
+        )
+        first.progress("family-session", "seg-1", 100, 100)
+        first.close()
+
+        reopened = self.make_journal(
+            id_factory=QueuedIds(["fam-3"]),
+            clock=QueuedClock(
+                [datetime(2025, 1, 1, 1, 0, 2, tzinfo=timezone.utc)]
+            ),
+        )
+        ended = reopened.ended("family-session", "seg-1", 200, 250)
+        self.assertEqual(ended["seq"], 3)
+        self.assertEqual(ended["event_id"], "fam-3")
+        pending = reopened.pending()
+        self.assertEqual(pending[0], started)
+        self.assertEqual(
+            pending[0]["payload"],
+            {"pack_id": "pack-1", "family_delivery_id": "family-delivery-1"},
+        )
+
+        # The session source cannot be switched by starting it again with a
+        # different source or identity.
+        after = reopened.pending()
+        for kwargs in (
+            {"assignment_id": "assign-1"},
+            {"family_delivery_id": "family-delivery-2"},
+            {},
+        ):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ReadingJournalStateError):
+                    reopened.started(
+                        "profile-1", "family-session", "pack-1", **kwargs
+                    )
+        self.assertEqual(reopened.pending(), after)
+
+    def test_legacy_assignment_source_replays_after_reopen(self):
+        first = self.make_journal(
+            id_factory=QueuedIds(["legacy-1", "legacy-2"]),
+            clock=QueuedClock(
+                [
+                    datetime(2025, 1, 1, 1, 0, 0, tzinfo=timezone.utc),
+                    datetime(2025, 1, 1, 1, 0, 1, tzinfo=timezone.utc),
+                ]
+            ),
+        )
+        started = first.started(
+            "profile-1", "legacy-session", "pack-1", assignment_id="assign-1"
+        )
+        first.progress("legacy-session", "seg-1", 0, 10)
+        first.close()
+
+        reopened = self.make_journal(
+            id_factory=QueuedIds(["legacy-3"]),
+            clock=QueuedClock(
+                [datetime(2025, 1, 1, 1, 0, 2, tzinfo=timezone.utc)]
+            ),
+        )
+        question = reopened.question("legacy-session")
+        self.assertEqual(question["seq"], 3)
+        self.assertEqual(
+            reopened.pending()[0]["payload"],
+            {"pack_id": "pack-1", "assignment_id": "assign-1"},
+        )
+        self.assertEqual(reopened.pending()[0], started)
+
 
 class AcknowledgementTests(ReadingJournalTestCase):
     def test_ack_is_exact_idempotent_and_keeps_history(self):
@@ -511,6 +595,64 @@ class ConflictAndRollbackTests(ReadingJournalTestCase):
             journal.acknowledge("")
         with self.assertRaises(ReadingEventValidationError):
             journal.acknowledge(123)
+
+    def test_invalid_started_sources_are_rejected_before_any_write(self):
+        ids = CountingIds("src")
+        clock = FixedClock()
+        journal = self.make_journal(id_factory=ids, clock=clock)
+
+        with self.assertRaises(ReadingEventValidationError):
+            journal.started(
+                "profile-1",
+                "session-1",
+                "pack-1",
+                "assign-1",
+                family_delivery_id="family-delivery-1",
+            )
+        # Mutual exclusion is checked even when one side is an empty value.
+        for assignment_id, family_delivery_id in (
+            ("", "family-delivery-1"),
+            ("assign-1", ""),
+            ("", ""),
+        ):
+            with self.subTest(
+                assignment_id=assignment_id,
+                family_delivery_id=family_delivery_id,
+            ):
+                with self.assertRaises(ReadingEventValidationError):
+                    journal.started(
+                        "profile-1",
+                        "session-1",
+                        "pack-1",
+                        assignment_id,
+                        family_delivery_id=family_delivery_id,
+                    )
+        for bad in ("", " ", "bad id", "x" * 129, 42, True, b"family"):
+            with self.subTest(family_delivery_id=bad):
+                with self.assertRaises((ValueError, TypeError)):
+                    journal.started(
+                        "profile-1",
+                        "session-1",
+                        "pack-1",
+                        family_delivery_id=bad,
+                    )
+        self.assertEqual((ids.calls, clock.calls), (0, 0))
+        self.assertEqual(journal.pending(), [])
+        with self.assertRaises(ReadingJournalStateError):
+            journal.progress("session-1", "seg-1", 0, 1)
+
+        started = journal.started(
+            "profile-1",
+            "session-1",
+            "pack-1",
+            family_delivery_id="family-delivery-1",
+        )
+        self.assertEqual(started["event_id"], "src-1")
+        self.assertEqual(
+            started["payload"],
+            {"pack_id": "pack-1", "family_delivery_id": "family-delivery-1"},
+        )
+        self.assertEqual((ids.calls, clock.calls), (1, 1))
 
 
 class ConcurrencyTests(ReadingJournalTestCase):

@@ -14,7 +14,10 @@ from device.reader.sync.reader_bridge import (
     ReaderBridgeIdentityError,
     ReaderBridgeStateError,
 )
-from device.reader.sync.reading_journal import ReadingJournal
+from device.reader.sync.reading_journal import (
+    ReadingJournal,
+    ReadingJournalStateError,
+)
 
 try:
     from test_offline_reader import build_pack_zip, make_pcm_and_wav, segment
@@ -44,11 +47,27 @@ class FlakyJournal:
             self._fail_once.remove(kind)
             raise RuntimeError(f"injected journal {kind} failure")
 
-    def started(self, profile_id, session_id, pack_id, assignment_id=None):
+    def started(
+        self,
+        profile_id,
+        session_id,
+        pack_id,
+        assignment_id=None,
+        *,
+        family_delivery_id=None,
+    ):
         self.calls.append("started")
         self._maybe_fail("started")
+        if family_delivery_id is None:
+            return self.inner.started(
+                profile_id, session_id, pack_id, assignment_id
+            )
         return self.inner.started(
-            profile_id, session_id, pack_id, assignment_id
+            profile_id,
+            session_id,
+            pack_id,
+            assignment_id,
+            family_delivery_id=family_delivery_id,
         )
 
     def progress(self, session_id, segment_id, offset_ms, effective_ms):
@@ -296,6 +315,141 @@ class ReaderBridgeTests(unittest.TestCase):
             bridge.record_child_question("q-after")
         with self.assertRaises(ReaderBridgeStateError):
             bridge.start()
+
+    # ------------------------------------------------------------------
+    # Family delivery source propagation and invalid source rejection
+    # ------------------------------------------------------------------
+    def test_family_delivery_source_propagates_through_bridge(self):
+        _pcm, _wav = make_pcm_and_wav(frames=1000, rate=1000)
+        self.install_pack(two_segments=False)
+        chunks: list[bytes] = []
+        reader = self.make_reader(chunks=chunks)
+        _inner, journal = self.make_journal()
+        bridge = ReaderBridge(
+            reader,
+            journal,
+            profile_id="profile-1",
+            pack_id="pack-1",
+            family_delivery_id="family-delivery-1",
+            progress_interval_ms=1000,
+        )
+        self.assertIsNone(bridge.assignment_id)
+        self.assertEqual(bridge.family_delivery_id, "family-delivery-1")
+        self.assertTrue(bridge.start())
+        self.assertEqual(chunks, [])
+        events = self.pending(journal)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(
+            events[0]["payload"],
+            {"pack_id": "pack-1", "family_delivery_id": "family-delivery-1"},
+        )
+        self.assertEqual(bridge.started_event, events[0])
+
+        self.assertEqual(bridge.step(), 100)
+        self.assertTrue(bridge.finish())
+        events = self.pending(journal)
+        self.assertEqual(
+            [event["kind"] for event in events],
+            ["started", "ended"],
+        )
+        self.assertEqual(
+            events[0]["payload"],
+            {"pack_id": "pack-1", "family_delivery_id": "family-delivery-1"},
+        )
+
+        # The source cannot be switched in the same journal session.
+        _inner2, journal2 = self.make_journal(
+            path=self.root / "journal-switch.sqlite3"
+        )
+        switch_reader = self.make_reader(
+            child_id="child-switch",
+            session_id="session-switch",
+            chunks=[],
+        )
+        family_bridge = ReaderBridge(
+            switch_reader,
+            journal2,
+            profile_id="profile-1",
+            pack_id="pack-1",
+            family_delivery_id="family-delivery-1",
+            progress_interval_ms=1000,
+        )
+        self.assertTrue(family_bridge.start())
+        assignment_bridge = ReaderBridge(
+            switch_reader,
+            journal2,
+            profile_id="profile-1",
+            pack_id="pack-1",
+            assignment_id="assign-1",
+            progress_interval_ms=1000,
+        )
+        with self.assertRaises(ReadingJournalStateError):
+            assignment_bridge.start()
+        self.assertEqual(
+            [event["kind"] for event in self.pending(journal2)],
+            ["started"],
+        )
+        self.assertEqual(
+            self.pending(journal2)[0]["payload"],
+            {"pack_id": "pack-1", "family_delivery_id": "family-delivery-1"},
+        )
+
+    def test_invalid_bridge_source_configuration_is_rejected(self):
+        _pcm, _wav = make_pcm_and_wav(frames=1000, rate=1000)
+        self.install_pack(two_segments=False)
+        chunks: list[bytes] = []
+        reader = self.make_reader(chunks=chunks)
+        _inner, journal = self.make_journal()
+
+        for assignment_id, family_delivery_id in (
+            ("assign-1", "family-delivery-1"),
+            ("", "family-delivery-1"),
+            ("assign-1", ""),
+        ):
+            with self.subTest(
+                assignment_id=assignment_id,
+                family_delivery_id=family_delivery_id,
+            ):
+                with self.assertRaises(ValueError):
+                    ReaderBridge(
+                        reader,
+                        journal,
+                        profile_id="profile-1",
+                        pack_id="pack-1",
+                        assignment_id=assignment_id,
+                        family_delivery_id=family_delivery_id,
+                    )
+                self.assertEqual(self.pending(journal), [])
+                self.assertEqual(chunks, [])
+
+        for bad in ("", "   ", 42, True, b"family", ["family"]):
+            with self.subTest(family_delivery_id=bad):
+                with self.assertRaises((ValueError, TypeError)):
+                    ReaderBridge(
+                        reader,
+                        journal,
+                        profile_id="profile-1",
+                        pack_id="pack-1",
+                        family_delivery_id=bad,
+                    )
+                self.assertEqual(self.pending(journal), [])
+                self.assertEqual(chunks, [])
+
+        # A family source with invalid protocol characters is still rejected
+        # by the journal before any reading choice or audio occurs.
+        invalid = ReaderBridge(
+            reader,
+            journal,
+            profile_id="profile-1",
+            pack_id="pack-1",
+            family_delivery_id="bad id",
+            progress_interval_ms=1000,
+        )
+        with self.assertRaises(ValueError):
+            invalid.start()
+        self.assertFalse(invalid.is_started)
+        self.assertEqual(self.pending(journal), [])
+        self.assertEqual(chunks, [])
 
     # ------------------------------------------------------------------
     # Awaiting-choice resolution and started failure before audio
