@@ -131,6 +131,7 @@ def read_published_manifest(
     profile_id,
     assignment_id=None,
     delivery_id=None,
+    lock_mode=None,
 ) -> bytes:
     """Return verified canonical manifest bytes for one authorized request.
 
@@ -161,6 +162,15 @@ def read_published_manifest(
     and the plan status, delivery status and current revision are re-confirmed
     after acquiring that lock so concurrent cancellation or plan revision
     updates cannot authorize stale access.
+
+    ``lock_mode`` defaults to ``None`` (equivalent to ``"share"``) and keeps
+    the original shared delivery lock used by reads.  The internal
+    ``"update"`` mode requires an explicit ``delivery_id`` and keeps the plan
+    and revision locks shared while locking the delivery row ``FOR UPDATE``
+    after them.  Callers that update the delivery in the same outer
+    transaction can therefore serialize concurrent acknowledgements without
+    two transactions holding a shared delivery lock and then deadlocking while
+    upgrading it.
     """
     device_id = getattr(principal, "device_id", None)
     credential_id = getattr(principal, "credential_id", None)
@@ -182,6 +192,15 @@ def read_published_manifest(
         raise InvalidManifestInput(
             "assignment_id and delivery_id are mutually exclusive"
         )
+    if lock_mode is None or lock_mode == "share":
+        lock_mode = "share"
+    elif lock_mode == "update":
+        if delivery_id is None:
+            raise InvalidManifestInput(
+                "update lock mode requires delivery_id"
+            )
+    else:
+        raise InvalidManifestInput("lock_mode is invalid")
 
     with conn.transaction():
         with conn.cursor(row_factory=dict_row) as cur:
@@ -365,8 +384,18 @@ def read_published_manifest(
                         "authorized family delivery not found"
                     )
 
+                # Keep the plan and revision rows shared-locked.  For an
+                # acknowledgement (the internal "update" lock mode), lock the
+                # delivery row FOR UPDATE afterwards instead of FOR SHARE, so
+                # two concurrent confirmations serialize on the delivery
+                # rather than both holding SHARE and deadlocking on upgrade.
+                delivery_lock_clause = (
+                    "FOR SHARE OF p, r\n                     FOR UPDATE OF d"
+                    if lock_mode == "update"
+                    else "FOR SHARE OF p, d, r"
+                )
                 cur.execute(
-                    """
+                    f"""
                     SELECT p.id AS family_plan_id,
                            p.status AS plan_status,
                            d.status AS delivery_status,
@@ -388,7 +417,7 @@ def read_published_manifest(
                        AND d.child_id = %s
                        AND d.family_id = %s
                        AND d.pack_id = %s
-                     FOR SHARE OF p, d, r
+                     {delivery_lock_clause}
                     """,
                     (
                         delivery_id,

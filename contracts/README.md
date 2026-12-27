@@ -81,6 +81,7 @@ sequenceDiagram
 | GET /v1/packs/{pack_id}/manifest?profile_id=… | 设备 | 返回已审核且未过期的清单。自由阅读须有该档案的精确书包授权；带 assignment_id 核对班级任务，带 delivery_id 核对家庭计划的当前有效投递，两者互斥，失败不回退自由阅读。家庭私有书包须匹配绑定家庭。 |
 | POST /events/batches | 设备 | 逐条返回已接收、已重复、可重试、禁止或格式错误。前两种才视为同步成功。 |
 | POST /v1/questions | 设备 | Bearer 设备凭据。JSON 包含 source_event_id、profile_id、pack_id、segment_id、question_text，可选 assignment_id。成功返回 question_id 和 created；同内容重传返回原 ID，冲突 409。权限失效 401 或 404，失败不确认出队。 |
+| POST /v1/family-plan-deliveries/{id}/ack | 设备 | Bearer 设备凭据，JSON 仅含 profile_id、pack_id。校验当前有效家庭投递后返回 delivery_id 和 status=ready；重复确认不更新时间。 |
 | WSS /realtime，POST /deliveries/{id}/ack | 设备、应用 | 心跳、变更提示和临时会话；资源准备回执走 HTTPS，重复回执不回退状态。 |
 | GET /questions，POST /questions/{id}/drafts，POST /drafts/{id}/review | 家长、教师、审核员 | 按范围列待办、提交补答、审核发布或退回。相同问题只建一个工单。 |
 | POST /school-threads，GET /school-threads | 监护人、在任教师 | 按个人任务 assignmentId 或授权问题投递 questionDeliveryId 二选一，校验双方关系，返回或创建双方在该事项下的讨论。列表仅含当前有权参与的讨论。 |

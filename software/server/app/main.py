@@ -16,6 +16,7 @@ from .devices.unbinding_routes import router as device_unbinding_router
 from .devices.wipe_routes import router as device_wipe_router
 from .families.routes import router as families_router
 from .pairing.routes import router as pairing_router
+from .plans.delivery_routes import router as delivery_router
 from .plans.routes import router as plans_router
 from .questions.routes import router as questions_router
 from .reading.routes import router as reading_router
@@ -30,6 +31,7 @@ app.include_router(device_wipe_router)
 app.include_router(families_router)
 app.include_router(pairing_router)
 app.include_router(plans_router)
+app.include_router(delivery_router)
 app.include_router(questions_router)
 app.include_router(reading_router)
 
