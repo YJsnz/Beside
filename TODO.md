@@ -25,7 +25,7 @@
 孩子贴书贴后自动完整朗读，可随时主动提问，设备携带当前及已读页上下文快速回答并续读。支持自主听读和逐句跟读。无音频外设时先用模拟输入输出与 K1 可用能力验收，现场听感、童声音色和硬件项目保留待测。
 
 - [x] READ-01 语音问答 · 容忍少量转写错漏 → 仅匹配当前及已读页的审核问法，歧义和关键语义变化保留待答，原转写保留。
-- [ ] READ-02 上下文 · 组织动态回答上下文 → 仅包含当前书版、当前段和已读证据及必要问题，越界引用拒绝。
+- [x] READ-02 上下文 · 组织动态回答上下文 → 仅包含当前书版、当前段和已读证据及必要问题，越界引用拒绝。
 - [ ] READ-03 服务 · 接入 DeepSeek 动态回答 → 校验证据与长度，超时、无依据和网络失败安全回退。
 - [ ] READ-04 设备 · 接入动态问答传输 → 会话变化取消迟到结果，失败保留待答并续读。
 - [ ] READ-05 语音 · 优化回答首声延迟 → 常驻合成、测量首声与完整耗时，流式输出保持会话守卫。
@@ -717,6 +717,7 @@
 | 2026-12-28 | TTS-10 | Windows、K1 Mini Ubuntu 24.04.5、隔离工程 | 两端运行 `python -B -m unittest discover -s tests -p test_build_prepared_pack.py -v`、`test_prepared_pack.py` 和 `test_pond_story_check.py`，分别 6、4、4 项通过。使用独立测试音色与现有合成 WAV 验证确定性打包、安装、已读页问答播放及异常拒绝。未生成选定童声全文，现场实播见 TTS-11。 |
 | 2026-12-28 | P03-08 | Windows、K1 Mini Ubuntu 24.04.5、隔离工程 | 两端运行 `python -B -m unittest discover -s tests -p test_reviewed_pack_export.py -v` 共 3 项通过，录音包回归 6 项通过。验证资源缺失或损坏、原文引用无效、音频绑定和版次不符时拒绝导出，新修订安装及已有输出保护通过。使用合成测试音频，人工内容与授权审核仍需执行。 |
 | 2026-12-28 | READ-01 | Windows、K1 Mini Ubuntu 24.04.5、模拟语音 | 两端运行 `test_spoken_matching.py`、`test_spoken_question.py`、`test_reading_question_flow.py`，分别 5、9、15 项通过。验证少量错漏、分词空格、原转写保留、未读页与歧义拒绝。现场转写误命中率仍需后续实测。 |
+| 2026-12-28 | READ-02 | Windows、K1 Mini Ubuntu 24.04.5 | 两端运行 `python -B -m unittest discover -s tests -p test_reader_context.py -v` 共 5 项通过。核对当前与已读段、预算、版本、身份变化拒绝和模型输入字段。 |
 
 ## 首次推送的提交编号对照
 
