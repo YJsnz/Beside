@@ -27,6 +27,7 @@ invalidated.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import math
@@ -92,6 +93,12 @@ _CONFIRMATION_TOKEN_PATTERN = re.compile(
     rf"[A-Za-z0-9_-]{{{_TOKEN_LENGTH}}}\Z", re.ASCII
 )
 
+# Fixed domain-separation purpose for the deterministic device credential
+# derived from a pairing challenge's private confirmation token.  Only the
+# SHA-256 digest of the derived token is stored in device_credentials.
+DEVICE_TOKEN_PURPOSE = "beside-pairing-device-token:v1"
+DEVICE_CREDENTIAL_TTL_SECONDS = 30 * 24 * 60 * 60
+
 
 class PairingError(Exception):
     """Base class for sanitized pairing operation failures."""
@@ -153,6 +160,24 @@ class InvalidFamilyAdmin(PairingError):
     """Raised when the supplied family member is not an effective administrator."""
 
 
+class PairingChallengeNotClaimed(PairingError):
+    """Raised when device confirmation runs before an administrator claim."""
+
+
+class InvalidConfirmationToken(PairingError):
+    """Raised when the private confirmation token does not match the challenge."""
+
+
+class PairingConfirmationUnavailable(PairingError):
+    """Raised when a consumed challenge cannot safely replay its credential.
+
+    This covers a missing completion mapping, an unbound binding, a revoked or
+    expired device credential, or a mismatched derived credential digest.  Such
+    state is terminal for that challenge: no credential is returned and no
+    binding or credential is recreated.
+    """
+
+
 class PairingChallengeSecret(NamedTuple):
     """One-time secret material returned to the authenticated device."""
 
@@ -194,6 +219,24 @@ class PairingClaimResult(NamedTuple):
     @property
     def claimed_by(self) -> str:
         return self.admin_member_id
+
+
+class PairingConfirmationResult(NamedTuple):
+    """Successful device confirmation result.
+
+    The same challenge and private token always derive the same device token,
+    so a retry after a lost response returns this same binding/credential
+    result without creating another binding or credential.
+    """
+
+    challenge_id: str
+    device_id: str
+    binding_id: str
+    family_id: str
+    credential_id: str
+    device_token: str
+    expires_at: datetime
+    replayed: bool = False
 
 
 def _require_id(value: object, field: str) -> str:
@@ -300,6 +343,56 @@ def compute_confirmation_token_digest(token: object) -> str:
         encoded = token.encode("utf-8")
     except UnicodeEncodeError:
         raise InvalidPairingInput("confirmation token is invalid") from None
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def validate_confirmation_token(token: object) -> str:
+    """Validate a private confirmation token supplied to device confirmation."""
+
+    if type(token) is not str:
+        raise InvalidPairingInput("confirmation token must be a string")
+    if len(token) != _TOKEN_LENGTH:
+        raise InvalidPairingInput("confirmation token is invalid")
+    if _CONFIRMATION_TOKEN_PATTERN.fullmatch(token) is None:
+        raise InvalidPairingInput("confirmation token is invalid")
+    return token
+
+
+def derive_device_token(
+    confirmation_token: object,
+    challenge_id: object,
+) -> str:
+    """Derive the deterministic 43-character device credential token.
+
+    HMAC-SHA256 uses the high-entropy private confirmation token as the key
+    and a fixed purpose label plus the challenge id as the message.  The
+    32-byte digest is encoded as unpadded base64url (43 ASCII characters).
+    """
+
+    confirmation_token = validate_confirmation_token(confirmation_token)
+    challenge_id = _require_id(challenge_id, "challenge_id")
+    message = (
+        DEVICE_TOKEN_PURPOSE.encode("ascii")
+        + b"\x00"
+        + challenge_id.encode("utf-8")
+    )
+    digest = hmac.new(
+        confirmation_token.encode("ascii"), message, hashlib.sha256
+    ).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+
+def compute_device_token_digest(token: object) -> str:
+    """Return the SHA-256 digest persisted for a derived device token."""
+
+    if type(token) is not str:
+        raise InvalidPairingInput("device token must be a string")
+    if len(token) > _MAX_TOKEN_LENGTH:
+        raise InvalidPairingInput("device token is too long")
+    try:
+        encoded = token.encode("utf-8")
+    except UnicodeEncodeError:
+        raise InvalidPairingInput("device token is invalid") from None
     return hashlib.sha256(encoded).hexdigest()
 
 
@@ -683,10 +776,304 @@ def claim_pairing_code(
     return result
 
 
+def confirm_pairing_challenge(
+    conn,
+    device_id: object,
+    challenge_id: object,
+    confirmation_token: object,
+) -> PairingConfirmationResult:
+    """Atomically consume a claimed challenge and bind the device.
+
+    The authenticated factory device identity is supplied by the caller and
+    must own the challenge.  Lock order matches the existing claim flow:
+    account, family, family member (all shared), device (exclusive), then the
+    challenge row (exclusive).  Authentication is performed in the same
+    transaction by the caller.
+
+    A fresh confirmation requires an effective claimed administrator, a ready
+    device, no active binding, an unclaimed-failure/expiry-valid challenge and
+    the correct private token.  It sets ``consumed_at``, inserts exactly one
+    binding, one credential and one completion mapping row.
+
+    Replaying the same challenge and private token after the challenge was
+    consumed returns the same binding and credential only while the admin,
+    device, binding and credential are still valid.  The replay query takes
+    shared row locks on the existing binding and credential while the device
+    row lock is held, then re-reads the wall clock, so a concurrent revocation
+    or unbind either commits before the replay (making it unavailable) or
+    waits for the replay transaction to finish.  Revoked credentials, ended
+    bindings, invalid admins or a wrong private token never return credential
+    material and never recreate a binding or credential.
+    """
+
+    device_id = _require_id(device_id, "device_id")
+    challenge_id = _require_id(challenge_id, "challenge_id")
+    confirmation_token = validate_confirmation_token(confirmation_token)
+    expected_confirmation_digest = compute_confirmation_token_digest(
+        confirmation_token
+    )
+    device_token = derive_device_token(confirmation_token, challenge_id)
+    device_token_digest = compute_device_token_digest(device_token)
+
+    result: PairingConfirmationResult | None = None
+
+    with conn.transaction():
+        with conn.cursor(row_factory=dict_row) as cur:
+            # Read only a hint of the challenge first to learn the claimed
+            # administrator.  No lock is taken here; the row is fully
+            # revalidated under lock after the device lock below.
+            cur.execute(
+                """
+                SELECT id, device_id, claimed_by
+                FROM pairing_challenges
+                WHERE id = %s
+                """,
+                (challenge_id,),
+            )
+            hint = cur.fetchone()
+            if hint is None or hint["device_id"] != device_id:
+                raise PairingChallengeNotFound()
+            if hint["claimed_by"] is None:
+                raise PairingChallengeNotClaimed()
+
+            member = _lock_effective_family_admin(cur, hint["claimed_by"])
+
+            cur.execute(
+                """
+                SELECT id, state
+                FROM devices
+                WHERE id = %s
+                FOR UPDATE
+                """,
+                (device_id,),
+            )
+            device = cur.fetchone()
+            if device is None or device["state"] != "ready":
+                raise DeviceNotPairable()
+
+            cur.execute(
+                """
+                SELECT id,
+                       device_id,
+                       confirmation_token_digest,
+                       expires_at,
+                       failures,
+                       claimed_by,
+                       consumed_at,
+                       invalidated_at
+                FROM pairing_challenges
+                WHERE id = %s
+                  AND device_id = %s
+                FOR UPDATE
+                """,
+                (challenge_id, device_id),
+            )
+            challenge = cur.fetchone()
+            if challenge is None:
+                raise PairingChallengeNotFound()
+            if challenge["claimed_by"] is None:
+                raise PairingChallengeNotClaimed()
+            if challenge["claimed_by"] != member["id"]:
+                raise InvalidFamilyAdmin()
+            if challenge["invalidated_at"] is not None:
+                raise PairingChallengeInvalidated()
+            if int(challenge["failures"]) >= MAX_PAIRING_FAILURES:
+                raise PairingChallengeExhausted()
+
+            stored_digest = challenge["confirmation_token_digest"]
+            token_matches = (
+                isinstance(stored_digest, str)
+                and hmac.compare_digest(
+                    stored_digest, expected_confirmation_digest
+                )
+            )
+            if not token_matches:
+                raise InvalidConfirmationToken()
+
+            # Wall clock is read only after the account/family/member shared
+            # locks and the device/challenge exclusive locks are held.  now()
+            # would be pinned to transaction start and could accept an expired
+            # challenge after a lock wait.
+            cur.execute("SELECT clock_timestamp() AS db_now")
+            db_now = cur.fetchone()["db_now"]
+
+            if challenge["consumed_at"] is not None:
+                # Idempotent replay path.  Never insert or repair any row; the
+                # stored completion must still point at a valid active binding
+                # and credential for the same effective admin/device.
+                cur.execute(
+                    """
+                    SELECT m.binding_id,
+                           m.credential_id,
+                           b.device_id AS binding_device_id,
+                           b.family_id AS binding_family_id,
+                           b.ended_at AS binding_ended_at,
+                           c.device_id AS credential_device_id,
+                           c.binding_id AS credential_binding_id,
+                           c.token_digest,
+                           c.revoked_at AS credential_revoked_at,
+                           c.expires_at AS credential_expires_at
+                    FROM pairing_confirmations AS m
+                    JOIN device_bindings AS b
+                      ON b.id = m.binding_id
+                    JOIN device_credentials AS c
+                      ON c.id = m.credential_id
+                    WHERE m.challenge_id = %s
+                    FOR SHARE OF b, c
+                    """,
+                    (challenge_id,),
+                )
+                replay = cur.fetchone()
+                if replay is None:
+                    raise PairingConfirmationUnavailable()
+                # Read the wall clock only after the binding and credential
+                # shared row locks are held, so a lock wait observes a
+                # concurrent revocation/unbind or an elapsed expiry.
+                cur.execute("SELECT clock_timestamp() AS db_now")
+                replay_now = cur.fetchone()["db_now"]
+                if (
+                    replay["binding_device_id"] != device_id
+                    or replay["binding_family_id"] != member["family_id"]
+                    or replay["binding_ended_at"] is not None
+                    or replay["credential_device_id"] != device_id
+                    or replay["credential_binding_id"] != replay["binding_id"]
+                    or replay["credential_revoked_at"] is not None
+                    or replay["credential_expires_at"] <= replay_now
+                ):
+                    raise PairingConfirmationUnavailable()
+                if not isinstance(replay["token_digest"], str) or not (
+                    hmac.compare_digest(
+                        replay["token_digest"], device_token_digest
+                    )
+                ):
+                    raise PairingConfirmationUnavailable()
+                result = PairingConfirmationResult(
+                    challenge_id=challenge_id,
+                    device_id=device_id,
+                    binding_id=replay["binding_id"],
+                    family_id=member["family_id"],
+                    credential_id=replay["credential_id"],
+                    device_token=device_token,
+                    expires_at=replay["credential_expires_at"],
+                    replayed=True,
+                )
+            else:
+                if challenge["expires_at"] <= db_now:
+                    raise PairingChallengeExpired()
+
+                cur.execute(
+                    """
+                    SELECT 1
+                    FROM device_bindings
+                    WHERE device_id = %s
+                      AND ended_at IS NULL
+                    LIMIT 1
+                    """,
+                    (device_id,),
+                )
+                if cur.fetchone() is not None:
+                    raise DeviceNotPairable()
+
+                cur.execute(
+                    """
+                    UPDATE pairing_challenges
+                    SET consumed_at = %s
+                    WHERE id = %s
+                      AND device_id = %s
+                      AND claimed_by = %s
+                      AND consumed_at IS NULL
+                      AND invalidated_at IS NULL
+                      AND failures < %s
+                      AND expires_at > %s
+                    """,
+                    (
+                        db_now,
+                        challenge_id,
+                        device_id,
+                        member["id"],
+                        MAX_PAIRING_FAILURES,
+                        db_now,
+                    ),
+                )
+                if cur.rowcount != 1:
+                    raise PairingChallengeAlreadyClaimed()
+
+                binding_id = str(uuid.uuid4())
+                credential_id = str(uuid.uuid4())
+                credential_expires_at = db_now + timedelta(
+                    seconds=DEVICE_CREDENTIAL_TTL_SECONDS
+                )
+
+                cur.execute(
+                    """
+                    INSERT INTO device_bindings
+                        (id, device_id, family_id, bound_at, ended_at)
+                    VALUES (%s, %s, %s, %s, NULL)
+                    """,
+                    (
+                        binding_id,
+                        device_id,
+                        member["family_id"],
+                        db_now,
+                    ),
+                )
+                cur.execute(
+                    """
+                    INSERT INTO device_credentials
+                        (id, device_id, binding_id, token_digest,
+                         issued_at, expires_at, revoked_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, NULL)
+                    """,
+                    (
+                        credential_id,
+                        device_id,
+                        binding_id,
+                        device_token_digest,
+                        db_now,
+                        credential_expires_at,
+                    ),
+                )
+                cur.execute(
+                    """
+                    INSERT INTO pairing_confirmations
+                        (challenge_id, binding_id, credential_id, created_at)
+                    VALUES (%s, %s, %s, %s)
+                    """,
+                    (
+                        challenge_id,
+                        binding_id,
+                        credential_id,
+                        db_now,
+                    ),
+                )
+                result = PairingConfirmationResult(
+                    challenge_id=challenge_id,
+                    device_id=device_id,
+                    binding_id=binding_id,
+                    family_id=member["family_id"],
+                    credential_id=credential_id,
+                    device_token=device_token,
+                    expires_at=credential_expires_at,
+                    replayed=False,
+                )
+
+    if result is None:
+        raise PairingError("pairing confirmation produced no outcome")
+    return result
+
+
 # Internal aliases for readability at call sites.
 create_pairing_challenge = issue_pairing_challenge
 request_pairing_challenge = issue_pairing_challenge
 claim_pairing = claim_pairing_code
 claim_pairing_challenge = claim_pairing_code
+confirm_pairing = confirm_pairing_challenge
+confirm_pairing_code = confirm_pairing_challenge
+confirm_pairing_device = confirm_pairing_challenge
+complete_pairing_challenge = confirm_pairing_challenge
+derive_device_credential_token = derive_device_token
+pairing_device_token = derive_device_token
+invalid_private_token = InvalidConfirmationToken
+pairing_not_claimed = PairingChallengeNotClaimed
 pairing_code_digest = compute_pairing_code_digest
 pairing_code_hmac_digest = compute_pairing_code_digest
