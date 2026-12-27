@@ -48,6 +48,7 @@ except ImportError:  # pragma: no cover - depends on test environment
 if PSYCOPG_AVAILABLE and FASTAPI_AVAILABLE:
     try:
         from app import main as wipe_main  # noqa: E402
+        from app.catalog import device_grants  # noqa: E402
         from app.devices import profiles as device_profiles  # noqa: E402
         from app.devices import unbinding  # noqa: E402
         from app.devices import wipe_confirmation  # noqa: E402
@@ -58,6 +59,7 @@ if PSYCOPG_AVAILABLE and FASTAPI_AVAILABLE:
         SERVER_AVAILABLE = True
     except ImportError:  # pragma: no cover - depends on test environment
         wipe_main = None
+        device_grants = None
         device_profiles = None
         unbinding = None
         wipe_confirmation = None
@@ -67,6 +69,7 @@ if PSYCOPG_AVAILABLE and FASTAPI_AVAILABLE:
         SERVER_AVAILABLE = False
 else:  # pragma: no cover - depends on test environment
     wipe_main = None
+    device_grants = None
     device_profiles = None
     unbinding = None
     wipe_confirmation = None
@@ -690,6 +693,124 @@ class DeviceWipeConfirmationIntegrationTests(unittest.TestCase):
             "SELECT count(*) FROM device_wipe_requests"
         ).fetchone()[0]
 
+    def _create_child(self, family_id, nickname):
+        child_id = str(uuid.uuid4())
+        self.conn.execute(
+            "INSERT INTO children (id, family_id, nickname) "
+            "VALUES (%s, %s, %s)",
+            (child_id, family_id, nickname),
+        )
+        return child_id
+
+    def _add_guardian(self, member_id, child_id, family_id):
+        self.conn.execute(
+            "INSERT INTO child_access "
+            "(member_id, child_id, family_id, role) "
+            "VALUES (%s, %s, %s, 'guardian')",
+            (member_id, child_id, family_id),
+        )
+
+    def _create_story_pack(self):
+        pack_id = str(uuid.uuid4())
+        suffix = uuid.uuid4().hex
+        self.conn.execute(
+            "INSERT INTO story_packs "
+            "(id, book_id, edition_id, revision, manifest_key) "
+            "VALUES (%s, %s, %s, 1, %s)",
+            (
+                pack_id,
+                f"book-{suffix}",
+                f"edition-{suffix}",
+                f"manifest-{suffix}",
+            ),
+        )
+        return pack_id
+
+    def _post_events(self, token, events, *, client=None):
+        client = client or self.client
+        return client.post(
+            "/v1/events/batches",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"events": events},
+        )
+
+    def _create_queued_delivery(
+        self, account_id, child_id, profile_id, pack_id
+    ):
+        suffix = uuid.uuid4().hex
+        school_id = f"school-{suffix}"
+        classroom_id = f"classroom-{suffix}"
+        teaching_id = f"teaching-{suffix}"
+        task_id = f"task-{suffix}"
+        enrollment_id = f"enrollment-{suffix}"
+        class_grant_id = f"class-grant-{suffix}"
+        assignment_id = f"assignment-{suffix}"
+        delivery_id = f"delivery-{suffix}"
+        self.conn.execute(
+            "INSERT INTO schools (id, name) VALUES (%s, %s)",
+            (school_id, "Move School"),
+        )
+        self.conn.execute(
+            "INSERT INTO classrooms (id, school_id, name) "
+            "VALUES (%s, %s, %s)",
+            (classroom_id, school_id, "Move Classroom"),
+        )
+        self.conn.execute(
+            "INSERT INTO teaching (id, account_id, class_id, role) "
+            "VALUES (%s, %s, %s, 'lead')",
+            (teaching_id, account_id, classroom_id),
+        )
+        self.conn.execute(
+            "INSERT INTO tasks (id, class_id) VALUES (%s, %s)",
+            (task_id, classroom_id),
+        )
+        self.conn.execute(
+            "INSERT INTO task_revisions "
+            "(task_id, revision, class_id, author_teaching_id, "
+            "pack_id, rules) "
+            "VALUES (%s, 1, %s, %s, %s, %s::jsonb)",
+            (task_id, classroom_id, teaching_id, pack_id, "{}"),
+        )
+        self.conn.execute(
+            "INSERT INTO enrollments (id, child_id, class_id, status) "
+            "VALUES (%s, %s, %s, 'active')",
+            (enrollment_id, child_id, classroom_id),
+        )
+        self.conn.execute(
+            "INSERT INTO class_grants "
+            "(id, enrollment_id, child_id, class_id, purpose, given_by) "
+            "VALUES (%s, %s, %s, %s, 'task_feedback', %s)",
+            (
+                class_grant_id,
+                enrollment_id,
+                child_id,
+                classroom_id,
+                account_id,
+            ),
+        )
+        self.conn.execute(
+            "INSERT INTO assignments "
+            "(id, task_id, revision, pack_id, class_id, child_id, "
+            "enrollment_id, feedback_grant_id) "
+            "VALUES (%s, %s, 1, %s, %s, %s, %s, %s)",
+            (
+                assignment_id,
+                task_id,
+                pack_id,
+                classroom_id,
+                child_id,
+                enrollment_id,
+                class_grant_id,
+            ),
+        )
+        self.conn.execute(
+            "INSERT INTO deliveries "
+            "(id, assignment_id, profile_id, child_id, pack_id, status) "
+            "VALUES (%s, %s, %s, %s, %s, 'queued')",
+            (delivery_id, assignment_id, profile_id, child_id, pack_id),
+        )
+        return delivery_id
+
     def test_unbind_creates_durable_request_and_confirmation_flow(self):
         state = self._setup_bound_device()
         device_id = state["device_id"]
@@ -1212,6 +1333,705 @@ class DeviceWipeConfirmationIntegrationTests(unittest.TestCase):
         self.assertEqual(replay.json(), {"detail": "unauthorized"})
         self.assertEqual(self._request_row(binding_id), before_row)
         self.assertEqual(self._device_state(device_id), "ready")
+
+    def test_complete_device_move_between_families_preserves_history_and_isolation(
+        self,
+    ):
+        # Family A: administrator, guardian child, active device binding,
+        # credential, active profile, free pack grant, event and queues.
+        account_a = self._create_account()
+        family_a = self._create_family("Move Family A")
+        admin_a = self._add_member(family_a, account_a, is_admin=True)
+        child_a = self._create_child(family_a, "Child A")
+        self._add_guardian(admin_a, child_a, family_a)
+        session_a = self._create_session(account_a, "parent")
+        device_id = self._create_device()
+        binding_a = self._create_binding(device_id, family_a)
+        old_credential_id, old_token = self._create_device_credential(
+            device_id, binding_a
+        )
+        factory_token = self._issue_factory(device_id)
+
+        profile_a_response = self.client.put(
+            f"/v1/bindings/{binding_a}/profiles/{child_a}",
+            headers={"Authorization": f"Bearer {session_a}"},
+            json={"enabled": True},
+        )
+        self.assertEqual(profile_a_response.status_code, 200)
+        self.assertEqual(
+            profile_a_response.headers.get("cache-control"), "no-store"
+        )
+        self.assertIs(profile_a_response.json()["enabled"], True)
+        old_profile_id = profile_a_response.json()["profile_id"]
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT binding_id, child_id, family_id, ended_at "
+                "FROM device_profiles WHERE id = %s",
+                (old_profile_id,),
+            ).fetchone(),
+            (binding_a, child_a, family_a, None),
+        )
+
+        pack_id = self._create_story_pack()
+        old_pack_grant_id = str(uuid.uuid4())
+        device_grants.grant_device_pack(
+            self.conn, old_pack_grant_id, old_profile_id, pack_id
+        )
+        old_session_id = str(uuid.uuid4())
+        old_event_id = str(uuid.uuid4())
+        started_event = {
+            "event_id": old_event_id,
+            "session_id": old_session_id,
+            "profile_id": old_profile_id,
+            "seq": 1,
+            "kind": "started",
+            "occurred_at": datetime.now(timezone.utc).isoformat(),
+            "payload": {"pack_id": pack_id},
+        }
+        event_response = self._post_events(old_token, [started_event])
+        self.assertEqual(event_response.status_code, 200)
+        self.assertEqual(
+            event_response.json(),
+            {"results": [{"event_id": old_event_id, "status": "accepted"}]},
+        )
+
+        delivery_id = self._create_queued_delivery(
+            account_a, child_a, old_profile_id, pack_id
+        )
+        queue_scope_a = family_a
+        notification_id = f"notification-{uuid.uuid4().hex}"
+        self.conn.execute(
+            "INSERT INTO sync_heads (scope_id, last_cursor) VALUES (%s, 1)",
+            (queue_scope_a,),
+        )
+        self.conn.execute(
+            "INSERT INTO changes "
+            "(scope_id, cursor_value, kind, resource_id, operation) "
+            "VALUES (%s, 1, 'device_profile', %s, 'upsert')",
+            (queue_scope_a, old_profile_id),
+        )
+        self.conn.execute(
+            "INSERT INTO notification_outbox "
+            "(id, scope_id, cursor_value) VALUES (%s, %s, 1)",
+            (notification_id, queue_scope_a),
+        )
+        historical_before_unbind = {
+            "session": self.conn.execute(
+                "SELECT id, profile_id, child_id, pack_id, assignment_id, "
+                "started_at, ended_at FROM reading_sessions WHERE id = %s",
+                (old_session_id,),
+            ).fetchone(),
+            "events": self.conn.execute(
+                "SELECT device_id, event_id, session_id, profile_id, seq, "
+                "kind, occurred_at, payload FROM reading_events "
+                "WHERE device_id = %s ORDER BY event_id",
+                (device_id,),
+            ).fetchall(),
+            "delivery": self.conn.execute(
+                "SELECT id, assignment_id, profile_id, child_id, pack_id, "
+                "status FROM deliveries WHERE id = %s",
+                (delivery_id,),
+            ).fetchone(),
+            "sync_head": self.conn.execute(
+                "SELECT scope_id, last_cursor FROM sync_heads "
+                "WHERE scope_id = %s",
+                (queue_scope_a,),
+            ).fetchone(),
+            "change": self.conn.execute(
+                "SELECT scope_id, cursor_value, kind, resource_id, operation "
+                "FROM changes WHERE scope_id = %s",
+                (queue_scope_a,),
+            ).fetchall(),
+            "outbox": self.conn.execute(
+                "SELECT id, scope_id, cursor_value, sent_at "
+                "FROM notification_outbox WHERE id = %s",
+                (notification_id,),
+            ).fetchone(),
+        }
+        self.assertIsNotNone(historical_before_unbind["session"])
+        self.assertIsNotNone(historical_before_unbind["delivery"])
+        self.assertIsNotNone(historical_before_unbind["sync_head"])
+        self.assertEqual(len(historical_before_unbind["events"]), 1)
+        self.assertEqual(len(historical_before_unbind["change"]), 1)
+
+        # Unbind A using the real HTTP route.
+        unbind_response = self.client.delete(
+            f"/v1/bindings/{binding_a}",
+            headers={"Authorization": f"Bearer {session_a}"},
+        )
+        self.assertEqual(unbind_response.status_code, 200)
+        self.assertEqual(
+            unbind_response.headers.get("cache-control"), "no-store"
+        )
+        self.assertEqual(
+            unbind_response.json(),
+            {"binding_id": binding_a, "state": "wipe_pending"},
+        )
+        self.assertEqual(self._device_state(device_id), "wipe_pending")
+        wipe_request_a = self._request_row(binding_a)
+        self.assertIsNotNone(wipe_request_a)
+        self.assertIsNone(wipe_request_a[3])
+        old_binding_after_unbind = self.conn.execute(
+            "SELECT id, device_id, family_id, bound_at, ended_at "
+            "FROM device_bindings WHERE id = %s",
+            (binding_a,),
+        ).fetchone()
+        self.assertEqual(old_binding_after_unbind[0], binding_a)
+        self.assertEqual(old_binding_after_unbind[1], device_id)
+        self.assertEqual(old_binding_after_unbind[2], family_a)
+        self.assertIsNotNone(old_binding_after_unbind[4])
+        old_profile_after_unbind = self.conn.execute(
+            "SELECT binding_id, child_id, family_id, ended_at "
+            "FROM device_profiles WHERE id = %s",
+            (old_profile_id,),
+        ).fetchone()
+        self.assertEqual(
+            old_profile_after_unbind[:3], (binding_a, child_a, family_a)
+        )
+        self.assertIsNotNone(old_profile_after_unbind[3])
+        old_credential_after_unbind = self.conn.execute(
+            "SELECT id, device_id, binding_id, token_digest, issued_at, "
+            "expires_at, revoked_at FROM device_credentials WHERE id = %s",
+            (old_credential_id,),
+        ).fetchone()
+        self.assertEqual(old_credential_after_unbind[2], binding_a)
+        self.assertIsNotNone(old_credential_after_unbind[6])
+        old_grant_after_unbind = self.conn.execute(
+            "SELECT profile_id, pack_id, granted_at, revoked_at "
+            "FROM device_pack_grants WHERE id = %s",
+            (old_pack_grant_id,),
+        ).fetchone()
+        self.assertEqual(
+            old_grant_after_unbind[:2], (old_profile_id, pack_id)
+        )
+        self.assertIsNotNone(old_grant_after_unbind[3])
+
+        # Old credential, ended profile and old event access are rejected.
+        rejected_old_credential = self._post_events(
+            old_token,
+            [
+                {
+                    "event_id": str(uuid.uuid4()),
+                    "session_id": str(uuid.uuid4()),
+                    "profile_id": old_profile_id,
+                    "seq": 1,
+                    "kind": "started",
+                    "occurred_at": datetime.now(timezone.utc).isoformat(),
+                    "payload": {"pack_id": pack_id},
+                }
+            ],
+        )
+        self.assertEqual(rejected_old_credential.status_code, 401)
+        self.assertEqual(
+            rejected_old_credential.headers.get("www-authenticate"), "Bearer"
+        )
+        self.assertEqual(
+            rejected_old_credential.json(), {"detail": "unauthorized"}
+        )
+        rejected_old_profile = self.client.put(
+            f"/v1/bindings/{binding_a}/profiles/{child_a}",
+            headers={"Authorization": f"Bearer {session_a}"},
+            json={"enabled": True},
+        )
+        self.assertEqual(rejected_old_profile.status_code, 403)
+        self.assertEqual(
+            rejected_old_profile.headers.get("cache-control"), "no-store"
+        )
+        old_progress_event = {
+            "event_id": str(uuid.uuid4()),
+            "session_id": old_session_id,
+            "profile_id": old_profile_id,
+            "seq": 2,
+            "kind": "progress",
+            "occurred_at": datetime.now(timezone.utc).isoformat(),
+            "payload": {
+                "segment_id": "segment-1",
+                "offset_ms": 100,
+                "effective_ms": 100,
+            },
+        }
+        rejected_old_event = self._post_events(
+            old_token, [old_progress_event]
+        )
+        self.assertEqual(rejected_old_event.status_code, 401)
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT count(*) FROM device_profiles "
+                "WHERE binding_id = %s AND child_id = %s AND ended_at IS NULL",
+                (binding_a, child_a),
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT count(*) FROM reading_events WHERE device_id = %s",
+                (device_id,),
+            ).fetchone()[0],
+            1,
+        )
+
+        # Pairing issuance is blocked until the wipe is confirmed.
+        blocked_pairing = self.client.post(
+            "/v1/pairings",
+            headers={"Authorization": f"Bearer {factory_token}"},
+        )
+        self.assertEqual(blocked_pairing.status_code, 409)
+        self.assertEqual(
+            blocked_pairing.headers.get("cache-control"), "no-store"
+        )
+        self.assertEqual(
+            blocked_pairing.json(), {"detail": "device not pairable"}
+        )
+
+        # Confirm the wipe with the factory credential.
+        wipe_confirmed = self._post_confirm(factory_token, binding_a)
+        self.assertEqual(wipe_confirmed.status_code, 200)
+        self.assertEqual(
+            wipe_confirmed.headers.get("cache-control"), "no-store"
+        )
+        self.assertEqual(
+            wipe_confirmed.json(),
+            {"binding_id": binding_a, "confirmed": True},
+        )
+        self.assertEqual(self._device_state(device_id), "ready")
+        confirmed_wipe_request_a = self._request_row(binding_a)
+        self.assertEqual(
+            confirmed_wipe_request_a[:3], wipe_request_a[:3]
+        )
+        self.assertIsNotNone(confirmed_wipe_request_a[3])
+
+        old_binding_snapshot = self.conn.execute(
+            "SELECT id, device_id, family_id, bound_at, ended_at "
+            "FROM device_bindings WHERE id = %s",
+            (binding_a,),
+        ).fetchone()
+        old_profile_snapshot = self.conn.execute(
+            "SELECT id, binding_id, child_id, family_id, ended_at "
+            "FROM device_profiles WHERE id = %s",
+            (old_profile_id,),
+        ).fetchone()
+        old_credential_snapshot = self.conn.execute(
+            "SELECT id, device_id, binding_id, token_digest, issued_at, "
+            "expires_at, revoked_at FROM device_credentials WHERE id = %s",
+            (old_credential_id,),
+        ).fetchone()
+        old_wipe_snapshot = self._request_row(binding_a)
+        old_grant_snapshot = self.conn.execute(
+            "SELECT id, profile_id, pack_id, granted_at, revoked_at "
+            "FROM device_pack_grants WHERE id = %s",
+            (old_pack_grant_id,),
+        ).fetchone()
+
+        # Create a distinct family B administrator and guardian child.
+        account_b = self._create_account()
+        family_b = self._create_family("Move Family B")
+        admin_b = self._add_member(family_b, account_b, is_admin=True)
+        child_b = self._create_child(family_b, "Child B")
+        self._add_guardian(admin_b, child_b, family_b)
+        session_b = self._create_session(account_b, "parent")
+        self.assertNotEqual(account_b, account_a)
+        self.assertNotEqual(family_b, family_a)
+        self.assertNotEqual(admin_b, admin_a)
+        self.assertNotEqual(child_b, child_a)
+
+        # Pair the device to B through the actual issuance, claim and confirm
+        # endpoints.
+        paired = self.client.post(
+            "/v1/pairings",
+            headers={"Authorization": f"Bearer {factory_token}"},
+        )
+        self.assertEqual(paired.status_code, 201)
+        self.assertEqual(paired.headers.get("cache-control"), "no-store")
+        challenge = paired.json()
+        self.assertEqual(
+            set(challenge),
+            {"challenge_id", "code", "expires_at", "confirmation_token"},
+        )
+        claimed = self.client.post(
+            "/v1/pairings/claim",
+            headers={"Authorization": f"Bearer {session_b}"},
+            json={
+                "family_id": family_b,
+                "device_id": device_id,
+                "code": challenge["code"],
+            },
+        )
+        self.assertEqual(claimed.status_code, 200)
+        self.assertEqual(claimed.headers.get("cache-control"), "no-store")
+        self.assertEqual(
+            claimed.json(),
+            {
+                "challenge_id": challenge["challenge_id"],
+                "device_id": device_id,
+                "family_id": family_b,
+                "admin_member_id": admin_b,
+                "claimed_by": admin_b,
+            },
+        )
+        paired_confirmation = self.client.post(
+            f"/v1/pairings/{challenge['challenge_id']}/confirm",
+            headers={"Authorization": f"Bearer {factory_token}"},
+            json={"confirmation_token": challenge["confirmation_token"]},
+        )
+        self.assertEqual(paired_confirmation.status_code, 200)
+        self.assertEqual(
+            paired_confirmation.headers.get("cache-control"), "no-store"
+        )
+        pairing_payload = paired_confirmation.json()
+        self.assertEqual(
+            set(pairing_payload),
+            {
+                "challenge_id",
+                "device_id",
+                "family_id",
+                "binding_id",
+                "credential_id",
+                "device_token",
+                "expires_at",
+            },
+        )
+        self.assertEqual(
+            pairing_payload["challenge_id"], challenge["challenge_id"]
+        )
+        self.assertEqual(pairing_payload["device_id"], device_id)
+        self.assertEqual(pairing_payload["family_id"], family_b)
+        new_binding_id = pairing_payload["binding_id"]
+        new_credential_id = pairing_payload["credential_id"]
+        new_device_token = pairing_payload["device_token"]
+        self.assertNotEqual(new_binding_id, binding_a)
+        self.assertNotEqual(new_credential_id, old_credential_id)
+        self.assertNotEqual(new_device_token, old_token)
+        self.assertIsInstance(pairing_payload["expires_at"], str)
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT device_id, family_id, ended_at "
+                "FROM device_bindings WHERE id = %s",
+                (new_binding_id,),
+            ).fetchone(),
+            (device_id, family_b, None),
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT device_id, binding_id, revoked_at "
+                "FROM device_credentials WHERE id = %s",
+                (new_credential_id,),
+            ).fetchone(),
+            (device_id, new_binding_id, None),
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT token_digest FROM device_credentials WHERE id = %s",
+                (new_credential_id,),
+            ).fetchone()[0],
+            _token_digest(new_device_token),
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT id FROM device_bindings "
+                "WHERE device_id = %s AND ended_at IS NULL",
+                (device_id,),
+            ).fetchall(),
+            [(new_binding_id,)],
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT id FROM device_credentials "
+                "WHERE device_id = %s AND revoked_at IS NULL",
+                (device_id,),
+            ).fetchall(),
+            [(new_credential_id,)],
+        )
+
+        # Enable the B child profile on the new B binding.
+        profile_b_response = self.client.put(
+            f"/v1/bindings/{new_binding_id}/profiles/{child_b}",
+            headers={"Authorization": f"Bearer {session_b}"},
+            json={"enabled": True},
+        )
+        self.assertEqual(profile_b_response.status_code, 200)
+        self.assertEqual(
+            profile_b_response.headers.get("cache-control"), "no-store"
+        )
+        self.assertIs(profile_b_response.json()["enabled"], True)
+        new_profile_id = profile_b_response.json()["profile_id"]
+        self.assertNotEqual(new_profile_id, old_profile_id)
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT binding_id, child_id, family_id, ended_at "
+                "FROM device_profiles WHERE id = %s",
+                (new_profile_id,),
+            ).fetchone(),
+            (new_binding_id, child_b, family_b, None),
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT p.id, p.child_id, p.family_id, b.family_id "
+                "FROM device_profiles AS p "
+                "JOIN device_bindings AS b ON b.id = p.binding_id "
+                "WHERE b.device_id = %s AND p.ended_at IS NULL",
+                (device_id,),
+            ).fetchall(),
+            [(new_profile_id, child_b, family_b, family_b)],
+        )
+
+        # A child cannot be enabled on the B binding, and an A administrator
+        # cannot manage the B binding.
+        enable_a_child_on_b = self.client.put(
+            f"/v1/bindings/{new_binding_id}/profiles/{child_a}",
+            headers={"Authorization": f"Bearer {session_b}"},
+            json={"enabled": True},
+        )
+        self.assertIn(enable_a_child_on_b.status_code, (403, 404))
+        self.assertEqual(
+            enable_a_child_on_b.headers.get("cache-control"), "no-store"
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT count(*) FROM device_profiles "
+                "WHERE binding_id = %s AND child_id = %s",
+                (new_binding_id, child_a),
+            ).fetchone()[0],
+            0,
+        )
+        cross_admin = self.client.put(
+            f"/v1/bindings/{new_binding_id}/profiles/{child_b}",
+            headers={"Authorization": f"Bearer {session_a}"},
+            json={"enabled": True},
+        )
+        self.assertIn(cross_admin.status_code, (403, 404))
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT count(*) FROM device_profiles "
+                "WHERE binding_id = %s AND child_id = %s AND ended_at IS NULL",
+                (new_binding_id, child_b),
+            ).fetchone()[0],
+            1,
+        )
+
+        # The old A credential cannot access events even with the new profile.
+        old_cred_new_profile = self._post_events(
+            old_token,
+            [
+                {
+                    "event_id": str(uuid.uuid4()),
+                    "session_id": str(uuid.uuid4()),
+                    "profile_id": new_profile_id,
+                    "seq": 1,
+                    "kind": "started",
+                    "occurred_at": datetime.now(timezone.utc).isoformat(),
+                    "payload": {"pack_id": pack_id},
+                }
+            ],
+        )
+        self.assertEqual(old_cred_new_profile.status_code, 401)
+        self.assertEqual(
+            old_cred_new_profile.json(), {"detail": "unauthorized"}
+        )
+
+        # The new B credential cannot use the old A profile or old A session.
+        forbidden_event_id = str(uuid.uuid4())
+        forbidden_session_id = str(uuid.uuid4())
+        new_cred_old_profile = self._post_events(
+            new_device_token,
+            [
+                {
+                    "event_id": forbidden_event_id,
+                    "session_id": forbidden_session_id,
+                    "profile_id": old_profile_id,
+                    "seq": 1,
+                    "kind": "started",
+                    "occurred_at": datetime.now(timezone.utc).isoformat(),
+                    "payload": {"pack_id": pack_id},
+                }
+            ],
+        )
+        self.assertEqual(new_cred_old_profile.status_code, 200)
+        self.assertEqual(
+            new_cred_old_profile.json(),
+            {
+                "results": [
+                    {"event_id": forbidden_event_id, "status": "forbidden"}
+                ]
+            },
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT count(*) FROM reading_events WHERE event_id = %s",
+                (forbidden_event_id,),
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT count(*) FROM reading_sessions WHERE id = %s",
+                (forbidden_session_id,),
+            ).fetchone()[0],
+            0,
+        )
+        old_session_attempt_event_id = str(uuid.uuid4())
+        new_cred_old_session = self._post_events(
+            new_device_token,
+            [
+                {
+                    "event_id": old_session_attempt_event_id,
+                    "session_id": old_session_id,
+                    "profile_id": new_profile_id,
+                    "seq": 2,
+                    "kind": "progress",
+                    "occurred_at": datetime.now(timezone.utc).isoformat(),
+                    "payload": {
+                        "segment_id": "segment-1",
+                        "offset_ms": 50,
+                        "effective_ms": 50,
+                    },
+                }
+            ],
+        )
+        self.assertEqual(new_cred_old_session.status_code, 200)
+        self.assertEqual(
+            new_cred_old_session.json(),
+            {
+                "results": [
+                    {
+                        "event_id": old_session_attempt_event_id,
+                        "status": "forbidden",
+                    }
+                ]
+            },
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT count(*) FROM reading_events WHERE event_id = %s",
+                (old_session_attempt_event_id,),
+            ).fetchone()[0],
+            0,
+        )
+
+        # Historical A rows are preserved exactly.
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT id, device_id, family_id, bound_at, ended_at "
+                "FROM device_bindings WHERE id = %s",
+                (binding_a,),
+            ).fetchone(),
+            old_binding_snapshot,
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT id, binding_id, child_id, family_id, ended_at "
+                "FROM device_profiles WHERE id = %s",
+                (old_profile_id,),
+            ).fetchone(),
+            old_profile_snapshot,
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT id, device_id, binding_id, token_digest, issued_at, "
+                "expires_at, revoked_at FROM device_credentials "
+                "WHERE id = %s",
+                (old_credential_id,),
+            ).fetchone(),
+            old_credential_snapshot,
+        )
+        self.assertEqual(self._request_row(binding_a), old_wipe_snapshot)
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT id, profile_id, pack_id, granted_at, revoked_at "
+                "FROM device_pack_grants WHERE id = %s",
+                (old_pack_grant_id,),
+            ).fetchone(),
+            old_grant_snapshot,
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT id, profile_id, child_id, pack_id, assignment_id, "
+                "started_at, ended_at FROM reading_sessions WHERE id = %s",
+                (old_session_id,),
+            ).fetchone(),
+            historical_before_unbind["session"],
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT device_id, event_id, session_id, profile_id, seq, "
+                "kind, occurred_at, payload FROM reading_events "
+                "WHERE device_id = %s ORDER BY event_id",
+                (device_id,),
+            ).fetchall(),
+            historical_before_unbind["events"],
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT child_id, family_id, role FROM child_access "
+                "WHERE member_id = %s AND child_id = %s",
+                (admin_a, child_a),
+            ).fetchone(),
+            (child_a, family_a, "guardian"),
+        )
+
+        # Old A queues are preserved and were not transferred to B.
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT id, assignment_id, profile_id, child_id, pack_id, "
+                "status FROM deliveries WHERE id = %s",
+                (delivery_id,),
+            ).fetchone(),
+            historical_before_unbind["delivery"],
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT count(*) FROM deliveries "
+                "WHERE profile_id = %s OR child_id = %s",
+                (new_profile_id, child_b),
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT scope_id, last_cursor FROM sync_heads "
+                "WHERE scope_id = %s",
+                (queue_scope_a,),
+            ).fetchone(),
+            historical_before_unbind["sync_head"],
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT scope_id, cursor_value, kind, resource_id, operation "
+                "FROM changes WHERE scope_id = %s",
+                (queue_scope_a,),
+            ).fetchall(),
+            historical_before_unbind["change"],
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT id, scope_id, cursor_value, sent_at "
+                "FROM notification_outbox WHERE id = %s",
+                (notification_id,),
+            ).fetchone(),
+            historical_before_unbind["outbox"],
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT count(*) FROM sync_heads WHERE scope_id = %s",
+                (family_b,),
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT count(*) FROM changes "
+                "WHERE scope_id = %s OR resource_id IN (%s, %s)",
+                (family_b, new_binding_id, new_profile_id),
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT count(*) FROM notification_outbox "
+                "WHERE scope_id = %s",
+                (family_b,),
+            ).fetchone()[0],
+            0,
+        )
 
 
 @unittest.skipUnless(
