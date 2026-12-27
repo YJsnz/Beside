@@ -1,5 +1,15 @@
 # 《池塘纸船》童声录音准备
 
+## 六页完整故事
+
+在根目录运行以下命令生成正文、问答计划及逐条录音清单。路径须尚不存在，许可范围和到期时间填写实际获得的授权信息。
+
+```powershell
+python -B lab/voice/prepare_full_story.py private/pond-full-plan --rights-scope "实际授权范围" --expires-at "实际到期时间"
+```
+
+按 `recording-list.json` 将同一音色的 WAV 放入独立资源目录。使用下文所述的 `build_prepared_pack` 命令，将脚本和答案路径替换为生成的 `story.json` 和 `answers.json`，填写真实审核编号。六页正文和十二条答案均来自内部原创文本样例。模拟音频可验证打包流程，现场音色与逐字内容仍需人工核对。
+
 正文见 [pond-child-story.json](pond-child-story.json)，答案、问法和对应原文见 [pond-child-answers.json](pond-child-answers.json)。本次需要六个 WAV，分别对应三页正文和三个答案。
 
 | 相对资源目录的路径 | 内容 |
