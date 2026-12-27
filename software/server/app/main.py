@@ -22,6 +22,7 @@ from .plans.delivery_routes import router as delivery_router
 from .plans.routes import router as plans_router
 from .questions.routes import router as questions_router
 from .reading.routes import router as reading_router
+from .sync.routes import router as sync_router
 
 app = FastAPI(title="SYS-01")
 app.include_router(reader_answer_router)
@@ -37,6 +38,7 @@ app.include_router(plans_router)
 app.include_router(delivery_router)
 app.include_router(questions_router)
 app.include_router(reading_router)
+app.include_router(sync_router)
 
 DB_CONNECT_TIMEOUT_SECONDS = 2
 
