@@ -23,3 +23,6 @@
 `AlsaPcmInput.capture(seconds, cancel=event)` 使用 arecord 从默认 USB 声卡采集 S16_LE PCM，默认 16 kHz 单声道。返回指定时长的完整帧，单次最长 30 秒，PCM 上限 32 MiB。可传入 threading.Event 取消。取消、超时或设备失败时丢弃部分音频并释放进程。采集结果仅返回内存字节，调用方负责及时丢弃，未经授权不得保存或上传。
 
 这是有限时长采集接口。语音识别、实时流式处理、播放与收音互斥和回声验证仍需后续接入。
+# ALSA 分块收音
+
+`AlsaStreamingInput.chunks()` 从 ALSA 设备读取 16 kHz 单声道 S16_LE 的 100ms 分块。调用方提前结束时须关闭迭代器，可用 `contextlib.closing`。设备故障、停流超时和取消均抛出异常，录音仅驻内存。

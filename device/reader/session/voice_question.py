@@ -7,7 +7,7 @@ and completion so late callbacks cannot affect a newer session.
 
 from __future__ import annotations
 
-from typing import Protocol
+from typing import Callable, Protocol
 
 from .question_interrupt import (
     QuestionInterruptStateMachine,
@@ -45,13 +45,20 @@ class VoiceQuestionSession:
         return (type(attempt_id) is int and self._interrupt.attempt_id is not None
                 and self._interrupt.attempt_id == attempt_id)
 
-    def feed(self, attempt_id: int, pcm: bytes) -> str | None:
+    def feed(self, attempt_id: int, pcm: bytes, *,
+             before_restore: Callable[[], None] | None = None) -> str | None:
         """Return a cumulative candidate, or None for a stale chunk."""
         if not self._matches(attempt_id):
             return None
         try:
             return self._recognizer.feed(pcm)
         except Exception as error:
+            if before_restore is not None:
+                try:
+                    before_restore()
+                except Exception as cleanup_error:
+                    if hasattr(error, "add_note"):
+                        error.add_note(f"capture cleanup failed: {cleanup_error!r}")
             self._interrupt.fail_listening(error, attempt_id=attempt_id)
 
     def finish(self, attempt_id: int) -> QuestionResult:
@@ -67,6 +74,12 @@ class VoiceQuestionSession:
         if not self._matches(attempt_id):
             return QuestionResult(QuestionStatus.IGNORED, attempt_id=attempt_id)
         return self._interrupt.cancel()
+
+    def finish_empty(self, attempt_id: int) -> QuestionResult:
+        """End a no-speech turn without asking the recognizer for text."""
+        if not self._matches(attempt_id):
+            return QuestionResult(QuestionStatus.IGNORED, attempt_id=attempt_id)
+        return self._interrupt.finish_listening(None, attempt_id=attempt_id)
 
     def switch_book(self, session: ReadingSession) -> QuestionResult:
         """Discard the old turn without resuming the old book."""
