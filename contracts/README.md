@@ -68,7 +68,7 @@ sequenceDiagram
 | POST /families，POST /families/{id}/children | 家长 | 建立家庭和孩子，同时创建管理员、监护关系。 |
 | POST /families/{id}/invitations，POST /invitations/accept | 管理员、受邀成人 | 确定孩子范围、权限和接收人，接受时重查发起人资格。 |
 | POST /v1/pairings，POST /v1/pairings/claim，POST /v1/pairings/{id}/confirm | 设备、家长、设备 | 发起、认领、本机按键确认。失败限次，过期须重来，只有本机完成最后一步才发绑定凭据。 |
-| PUT /bindings/{id}/profiles，DELETE /bindings/{id} | 有权限家长 | 启用或撤销指定儿童档案，解除绑定后设备待清理。 |
+| PUT /v1/bindings/{binding_id}/profiles/{child_id} | 家庭管理员且为该儿童监护人 | 请求仅含布尔值 enabled，返回 enabled 和 profile_id。重复启用返回原 ID，禁用返回空 ID；再次启用生成新 ID，旧档案不可补传。要求绑定有效且设备就绪。 |
 | POST /classes，POST /classes/{id}/invites | 已核实教师、班主任 | 建班，生成可轮换的限时班码。 |
 | POST /enrollments，POST /enrollments/{id}/approve，DELETE /enrollments/{id} | 监护人、班主任 | 申请、确认、退班。退班后关闭该次入班的可见范围。 |
 | POST /tasks，PATCH /tasks/{id}，DELETE /tasks/{id} | 教师 | 按班级授权，更新带预期修订号，冲突时返回 409 和现版供确认。 |
