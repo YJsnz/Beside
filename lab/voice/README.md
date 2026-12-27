@@ -1,0 +1,18 @@
+# 本地语音问答探针
+
+探针用于 K1 Mini 的离线基线验证，使用虚构书段和内存中的待答队列。正式阅读程序尚未接入此探针。
+
+在项目根目录运行以下命令可先检查文本问答。
+
+```sh
+python3 -B lab/voice/probe.py --text '小船为什么停下来'
+python3 -B lab/voice/probe.py --text '月亮上有几只大象'
+```
+
+现场测试需要本机安装 Vosk、准备中文模型、安装 ALSA 的 arecord 和 aplay，并连接 USB 声卡。模型可参考 [Vosk 官方模型表](https://alphacephei.com/vosk/models) 中的 `vosk-model-small-cn-0.22`。将依赖安装在隔离环境中，通过该环境的 Python 运行。
+
+```sh
+python3 -B lab/voice/probe.py --record --model /path/to/vosk-model-small-cn-0.22
+```
+
+模型加载后播放短提示音，随后采集 5 秒。听到提示音再说“小船为什么停下来”。录音仅在内存中处理，不上传。终端会显示转写文本和问答状态，请勿用真实儿童信息进行测试。可用 `--device` 指定 ALSA 设备。该测试在录完后转写，未测流式端点或语音播报。未匹配问题只进入本次运行的内存队列。
