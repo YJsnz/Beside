@@ -77,7 +77,7 @@ sequenceDiagram
 | POST /children/{id}/family-plans，GET /children/{id}/family-plans | 监护人创建、获准家人查看 | 无需班级，核验孩子、书包许可、页段和日期。带幂等标识，返回计划 ID 及修订。 |
 | PATCH /family-plans/{id}，DELETE /family-plans/{id} | 监护人 | 按当前修订更新或取消，历史会话保留原修订，变更经游标同步。 |
 | GET /changes?cursor=… | 设备、应用 | 分页获取权限变更、任务、书目版本、答复及撤销标记。本地事务完成才推进游标。游标过期重新拉快照，保留未确认事件。 |
-| GET /packs/{id}/manifest | 设备 | 取得授权清单、版本、文件大小、校验值和限时资源访问方式。 |
+| GET /v1/packs/{pack_id}/manifest?profile_id=… | 设备 | 返回已审核且未过期的清单。自由阅读须有该档案的精确书包授权；带 assignment_id 时核对该个人任务，失败不回退自由阅读。家庭私有书包须匹配绑定家庭。 |
 | POST /events/batches | 设备 | 逐条返回已接收、已重复、可重试、禁止或格式错误。前两种才视为同步成功。 |
 | WSS /realtime，POST /deliveries/{id}/ack | 设备、应用 | 心跳、变更提示和临时会话；资源准备回执走 HTTPS，重复回执不回退状态。 |
 | GET /questions，POST /questions/{id}/drafts，POST /drafts/{id}/review | 家长、教师、审核员 | 按范围列待办、提交补答、审核发布或退回。相同问题只建一个工单。 |
