@@ -124,6 +124,20 @@ class QuestionSyncTestBase(unittest.TestCase):
 
 
 class SuccessTests(QuestionSyncTestBase):
+    def test_family_delivery_is_preserved_on_upload(self):
+        self.store.enqueue("evt", "child-1", "book-1", "edition-1", "segment-1", "question",
+            upload_context={"profile_id": "profile-1", "pack_id": "pack-1", "family_delivery_id": "delivery"})
+        sent = []
+        def transport(method, url, headers, body, timeout):
+            sent.append(json.loads(body))
+            return FakeResponse(body=json.dumps({"question_id": "q", "created": True}))
+        result = self.client(transport).sync_once("child-1", "book-1", "edition-1", "segment-1",
+                                                  context_resolver=self.store.get_upload_context)
+        self.assertEqual(result.confirmed, ["evt"])
+        self.assertEqual(sent[0]["delivery_id"], "delivery")
+        self.assertNotIn("assignment_id", sent[0])
+
+
     def test_success_confirms_and_sends_exact_wire_contract(self):
         event_id = "event-original-42"
         self.enqueue(event_id=event_id)

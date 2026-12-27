@@ -60,25 +60,26 @@ CREATE TABLE IF NOT EXISTS pending_question_upload_contexts (
     profile_id TEXT NOT NULL,
     pack_id TEXT NOT NULL,
     assignment_id TEXT,
+    family_delivery_id TEXT,
     FOREIGN KEY (event_id) REFERENCES pending_questions (event_id)
 )
 """
 
 _SELECT_CONTEXT_SQL = (
-    "SELECT profile_id, pack_id, assignment_id "
+    "SELECT profile_id, pack_id, assignment_id, family_delivery_id "
     "FROM pending_question_upload_contexts WHERE event_id = ?"
 )
 
 _SELECT_UPLOAD_CONTEXT_SQL = (
     "SELECT q.child_id, q.book_id, q.edition_id, q.segment_id, "
-    "c.profile_id, c.pack_id, c.assignment_id "
+    "c.profile_id, c.pack_id, c.assignment_id, c.family_delivery_id "
     "FROM pending_questions AS q "
     "JOIN pending_question_upload_contexts AS c ON c.event_id = q.event_id "
     "WHERE q.event_id = ?"
 )
 
 _UPLOAD_CONTEXT_FIELDS = frozenset(
-    ("profile_id", "pack_id", "assignment_id")
+    ("profile_id", "pack_id", "assignment_id", "family_delivery_id")
 )
 
 
@@ -149,7 +150,7 @@ def _validate_required_text(field_name: str, value: object) -> str:
 
 def _validate_upload_context(
     upload_context: object,
-) -> Optional[tuple[str, str, Optional[str]]]:
+) -> Optional[tuple[str, str, Optional[str], Optional[str]]]:
     """Validate and normalize an upload context, preserving ``None``."""
 
     if upload_context is None:
@@ -182,13 +183,20 @@ def _validate_upload_context(
         assignment_id = _validate_required_text(
             "upload_context.assignment_id", assignment_id
         )
-    return profile_id, pack_id, assignment_id
+    family_delivery_id = upload_context.get("family_delivery_id")
+    if family_delivery_id is not None:
+        family_delivery_id = _validate_required_text(
+            "upload_context.family_delivery_id", family_delivery_id
+        )
+    if assignment_id is not None and family_delivery_id is not None:
+        raise InvalidPendingQuestionError("reading sources are mutually exclusive")
+    return profile_id, pack_id, assignment_id, family_delivery_id
 
 
-def _context_tuple(row: Optional[sqlite3.Row]) -> Optional[tuple[str, str, Optional[str]]]:
+def _context_tuple(row: Optional[sqlite3.Row]) -> Optional[tuple[str, str, Optional[str], Optional[str]]]:
     if row is None:
         return None
-    return row["profile_id"], row["pack_id"], row["assignment_id"]
+    return row["profile_id"], row["pack_id"], row["assignment_id"], row["family_delivery_id"]
 
 
 def _utc_now() -> str:
@@ -276,6 +284,10 @@ class PendingQuestionStore:
             connection.execute(_CREATE_TABLE_SQL)
             connection.execute(_CREATE_INDEX_SQL)
             connection.execute(_CREATE_CONTEXT_TABLE_SQL)
+            columns = {row["name"] for row in connection.execute(
+                "PRAGMA table_info(pending_question_upload_contexts)")}
+            if "family_delivery_id" not in columns:
+                connection.execute("ALTER TABLE pending_question_upload_contexts ADD COLUMN family_delivery_id TEXT")
             connection.commit()
         except BaseException:
             if connection.in_transaction:
@@ -378,12 +390,12 @@ class PendingQuestionStore:
                     ),
                 )
                 if validated_context is not None:
-                    profile_id, pack_id, assignment_id = validated_context
+                    profile_id, pack_id, assignment_id, family_delivery_id = validated_context
                     connection.execute(
                         "INSERT INTO pending_question_upload_contexts ("
-                        "event_id, profile_id, pack_id, assignment_id"
-                        ") VALUES (?, ?, ?, ?)",
-                        (event_id, profile_id, pack_id, assignment_id),
+                        "event_id, profile_id, pack_id, assignment_id, family_delivery_id"
+                        ") VALUES (?, ?, ?, ?, ?)",
+                        (event_id, profile_id, pack_id, assignment_id, family_delivery_id),
                     )
                 inserted_row = connection.execute(
                     _SELECT_COLUMNS + " WHERE event_id = ?", (event_id,)
@@ -515,7 +527,7 @@ class PendingQuestionStore:
                 ).fetchone()
                 if row is None:
                     return None
-                return {
+                context = {
                     "child_id": row["child_id"],
                     "book_id": row["book_id"],
                     "edition_id": row["edition_id"],
@@ -524,6 +536,9 @@ class PendingQuestionStore:
                     "pack_id": row["pack_id"],
                     "assignment_id": row["assignment_id"],
                 }
+                if row["family_delivery_id"] is not None:
+                    context["family_delivery_id"] = row["family_delivery_id"]
+                return context
             finally:
                 if owns_connection:
                     connection.close()

@@ -19,6 +19,7 @@ from device.reader.dialogue.pending_questions import (  # noqa: E402
     STATUS_CONFIRMED,
     STATUS_PENDING,
 )
+from device.reader.dialogue import pending_questions
 
 
 class PendingQuestionStoreTests(unittest.TestCase):
@@ -64,6 +65,32 @@ class PendingQuestionStoreTests(unittest.TestCase):
             connection.commit()
         finally:
             connection.close()
+
+    def test_family_context_survives_legacy_schema_upgrade_and_conflicts(self):
+        legacy = str(Path(self._tmp.name) / "legacy.sqlite3")
+        with sqlite3.connect(legacy) as db:
+            db.execute(pending_questions._CREATE_TABLE_SQL)
+            db.execute("CREATE TABLE pending_question_upload_contexts "
+                       "(event_id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, pack_id TEXT NOT NULL, assignment_id TEXT)")
+            db.execute("INSERT INTO pending_questions VALUES (?,?,?,?,?,?,?,?,?)",
+                       ("old", "child", "book", "edition", "segment", "question", "pending", "time", None))
+            db.execute("INSERT INTO pending_question_upload_contexts VALUES (?,?,?,?)",
+                       ("old", "profile", "pack", "assignment"))
+        db.close()
+        store = PendingQuestionStore(legacy)
+        self.addCleanup(store.close)
+        self.assertEqual(store.get_upload_context("old")["assignment_id"], "assignment")
+        context = {"profile_id": "profile", "pack_id": "pack", "family_delivery_id": "delivery"}
+        self._enqueue(store=store, upload_context=context)
+        self.assertEqual(store.get_upload_context("evt-1")["family_delivery_id"], "delivery")
+        with self.assertRaises(PendingQuestionConflictError):
+            self._enqueue(store=store, upload_context={"profile_id": "profile", "pack_id": "pack"})
+        with self.assertRaises(InvalidPendingQuestionError):
+            self._enqueue(store=store, event_id="bad", upload_context=dict(context, assignment_id="class"))
+        store.close()
+        reopened = PendingQuestionStore(legacy)
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.get_upload_context("evt-1")["family_delivery_id"], "delivery")
 
     # ------------------------------------------------------------ basic flows
     def test_enqueue_and_list_pending_round_trip(self):

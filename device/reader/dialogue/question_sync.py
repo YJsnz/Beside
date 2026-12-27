@@ -77,6 +77,7 @@ class QuestionContext:
     profile_id: str
     pack_id: str
     assignment_id: Optional[str] = None
+    family_delivery_id: Optional[str] = None
 
 
 # Descriptive aliases for the immutable context type.
@@ -176,6 +177,7 @@ def _coerce_context(value: Any) -> Optional[QuestionContext]:
     if isinstance(value, QuestionContext):
         raw = {name: getattr(value, name) for name in _CONTEXT_FIELDS}
         assignment_id = value.assignment_id
+        family_delivery_id = value.family_delivery_id
     elif isinstance(value, Mapping):
         raw = {}
         for name in _CONTEXT_FIELDS:
@@ -183,6 +185,7 @@ def _coerce_context(value: Any) -> Optional[QuestionContext]:
                 return None
             raw[name] = value[name]
         assignment_id = value.get("assignment_id")
+        family_delivery_id = value.get("family_delivery_id")
     else:
         return None
 
@@ -190,6 +193,8 @@ def _coerce_context(value: Any) -> Optional[QuestionContext]:
         if not _is_nonempty_text(raw[name]):
             return None
     if assignment_id is not None and not _is_nonempty_text(assignment_id):
+        return None
+    if family_delivery_id is not None and (not _is_nonempty_text(family_delivery_id) or assignment_id is not None):
         return None
     return QuestionContext(
         child_id=raw["child_id"],
@@ -199,6 +204,7 @@ def _coerce_context(value: Any) -> Optional[QuestionContext]:
         profile_id=raw["profile_id"],
         pack_id=raw["pack_id"],
         assignment_id=assignment_id,
+        family_delivery_id=family_delivery_id,
     )
 
 
@@ -279,6 +285,8 @@ def _serialize_question(
     }
     if context.assignment_id is not None:
         payload["assignment_id"] = context.assignment_id
+    if context.family_delivery_id is not None:
+        payload["delivery_id"] = context.family_delivery_id
     try:
         return json.dumps(
             payload,
