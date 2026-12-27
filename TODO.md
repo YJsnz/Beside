@@ -480,7 +480,7 @@
 
 ### R30 主题素材
 
-- [ ] R30-03 设备 · 单独征求分享想法的意愿 → 未确认不上传，模拟样本排除在外。
+- [x] R30-03 设备 · 单独征求分享想法的意愿 → 未确认不上传，模拟样本排除在外。
 - [ ] R30-04 服务 · 根据主题和页段聚合 → 仅选用当前获准的内容。
 
 ### R31 撤回联动
@@ -737,6 +737,7 @@
 | 2026-12-28 | SYNC-05 | Windows、K1 Mini Ubuntu 24.04.5、本地 TLS WSS | 两端 test_realtime_sync.py 3 项通过，覆盖心跳、重连、补拉失败和退避。K1 使用 websocket-client 1.9.2 与临时证书通过 test_wss_transport.py 本地 TLS 握手及通知测试。未连接生产 WSS。 |
 | 2026-12-28 | SYNC-06 | Windows、K1 Mini Ubuntu 24.04.5、模拟 HTTPS | 两端 test_sync_coordinator.py 3 项通过，模拟 WSS 断开后通过 HTTPS 应用计划和撤销，验证关键刷新及失败时间不更新。实际服务接口待联调。 |
 | 2026-12-28 | R31-02 | Windows、K1 Mini Ubuntu 24.04.5、模拟授权 | 两端 test_sharing_consent.py 3 项通过，验证儿童拒绝优先、撤权换人失效、模拟排除及单次发送。服务端仍须独立鉴权。 |
+| 2026-12-28 | R30-03 | Windows、K1 Mini Ubuntu 24.04.5、模拟确认 | 两端 test_idea_sharing.py 2 项通过，独立征求分享意愿，拒绝、模拟样本和确认期间撤权均不发送。现场确认界面和服务发送需联调。 |
 
 ## 首次推送的提交编号对照
 

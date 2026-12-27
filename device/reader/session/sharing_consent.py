@@ -41,6 +41,10 @@ class SharingConsent:
             if request not in self._decisions:
                 self._decisions[request] = accepted and not simulated
 
+    def has_decision(self, request):
+        with self._lock:
+            return request in self._decisions
+
     def allowed(self, request):
         if not isinstance(request, ShareRequest):
             return False
