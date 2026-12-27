@@ -1,0 +1,13 @@
+{
+  "id": "approved-storyteller-reference-v1",
+  "audio": "approved-storyteller.wav",
+  "text": "你好呀，今天我们一起读故事吧。你看，小船在河面上轻轻摇。",
+  "sha256": "3d899b8ffde8386c7673455fa6570c786be5b63cfe4a0af17fdc26c1fb4608e3",
+  "sampleRate": 48000,
+  "channels": 2,
+  "sampleWidth": 2,
+  "frames": 347040,
+  "source": "Sound 生成的原创童声风格试听，用户选中的第一段",
+  "edit": "保留原声前 6.98 秒，末尾 0.10 秒淡出，再补 0.25 秒静音",
+  "scope": "仅供项目本地试听与音色比较，不代表可在设备上合成任意文本"
+}
