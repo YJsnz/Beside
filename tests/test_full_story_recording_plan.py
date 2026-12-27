@@ -5,14 +5,20 @@ import unittest
 import wave
 
 from content.storypack.compiler.build_prepared_pack import build_prepared_pack, BuildError
-from device.reader.dialogue.prepared_answer_player import PreparedAnswerPlayer
+from device.reader.dialogue.prepared_answer_player import PreparedAnswerError, PreparedAnswerPlayer
 from device.reader.dialogue.prepared_pack import load_prepared_answers
+from device.reader.dialogue.prepared_voice import make_prepared_answer_player
+from device.reader.dialogue.dynamic_client import DynamicAnswerClient
 from device.reader.dialogue.pending_questions import PendingQuestionStore
 from device.reader.dialogue.question_flow import UploadBinding, handle_reading_question
 from content.knowledge.reader_sample import load_internal_sample
 from device.reader.library.installer import PackInstaller
 from device.reader.session.offline_reader import OfflineReader
+from device.reader.runtime import BookAccess, ReaderRuntime
+from device.reader.session.card_registry import CardRegistry
 from lab.voice.prepare_full_story import prepare
+from test_spoken_question import Recognizer, Microphone, endpoint
+from test_question_sync import FakeResponse
 
 
 class FullStoryPlanTests(unittest.TestCase):
@@ -62,6 +68,34 @@ class FullStoryPlanTests(unittest.TestCase):
                         pending_store=store, upload_binding=binding, knowledge_entries=story["entries"])
                     self.assertTrue(flow.is_answered)
                     player(flow)
+                    registry = CardRegistry()
+                    registry.register(b"book", "book", installed.book_id)
+                    runtime = ReaderRuntime(registry, authorize_child=lambda child: child == "test-child",
+                        resolve_access=lambda child, book: BookAccess(binding, tuple(story["entries"])),
+                        reader_factory=lambda b: reader, pending_store=store,
+                        answer_player_factory=lambda modes: make_prepared_answer_player(modes, output_factory=Output))
+                    runtime.select_child("test-child")
+                    runtime.scan(b"book")
+                    before = len(chunks)
+                    runtime.ask(Recognizer(story["entries"][0]["questions"][0]), Microphone(),
+                        event_id="local", endpoint_factory=endpoint)
+                    self.assertGreater(len(chunks), before)
+
+                    def transport(method, url, headers, body, timeout):
+                        return FakeResponse(body=json.dumps({"status": "answered", "text": records[6]["text"],
+                            "citations": ["pond-1"], "elapsed_ms": 20}, ensure_ascii=False))
+
+                    client = DynamicAnswerClient("https://example.invalid", lambda: "test-token", transport=transport)
+                    before = len(chunks)
+                    result = runtime.ask(Recognizer("请给我讲讲刚才的故事"), Microphone(), event_id="dynamic",
+                        endpoint_factory=endpoint, dynamic_client=client)
+                    self.assertTrue(result.flow.is_answered)
+                    self.assertGreater(len(chunks), before)
+                    runtime.answer_player_factory = lambda modes: make_prepared_answer_player(modes, voice_id="wrong",
+                                                                                              output_factory=Output)
+                    with self.assertRaises(PreparedAnswerError):
+                        runtime.ask(Recognizer("问题"), Microphone(), event_id="wrong", endpoint_factory=endpoint)
+                    runtime.close()
                 finally:
                     store.close()
                 self.assertTrue(chunks)

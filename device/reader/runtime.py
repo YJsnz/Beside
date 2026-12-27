@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from .dialogue.question_flow import UploadBinding
+from .dialogue.prepared_voice import make_prepared_answer_player
 from .dialogue.spoken_question import handle_spoken_question
 from .session.reading_modes import ReadingModes
 from .session.reading_game import GameContext
@@ -23,8 +24,10 @@ class ReaderRuntime:
     """
 
     def __init__(self, registry, *, authorize_child, resolve_access, reader_factory,
-                 pending_store, cancel_capture=lambda: None, game=None):
-        if not all(callable(f) for f in (authorize_child, resolve_access, reader_factory, cancel_capture)):
+                 pending_store, cancel_capture=lambda: None, game=None,
+                 answer_player_factory=make_prepared_answer_player):
+        if not all(callable(f) for f in (authorize_child, resolve_access, reader_factory,
+                                        cancel_capture, answer_player_factory)):
             raise TypeError("device callbacks required")
         self.registry = registry
         self.authorize_child = authorize_child
@@ -33,6 +36,7 @@ class ReaderRuntime:
         self.pending_store = pending_store
         self.cancel_capture = cancel_capture
         self.game = game
+        self.answer_player_factory = answer_player_factory
         self.child_id = None
         self.access = None
         self.modes = None
@@ -114,8 +118,10 @@ class ReaderRuntime:
     def set_mode(self, mode):
         return self._current().set_mode(mode)
 
-    def ask(self, recognizer, microphone, *, event_id, play_answer, dynamic_client=None, **capture_options):
+    def ask(self, recognizer, microphone, *, event_id, play_answer=None, dynamic_client=None, **capture_options):
         modes = self._current()
+        if play_answer is None:
+            play_answer = self.answer_player_factory(modes)
 
         def check_session():
             if self._current() is not modes:
