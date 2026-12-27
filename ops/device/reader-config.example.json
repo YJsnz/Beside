@@ -1,0 +1,20 @@
+{
+  "library_root": "../../data/library",
+  "state_dir": "../../data/reader-state",
+  "replica_path": "../../data/device-replica.sqlite",
+  "model_root": "../../models/zipformer-rk3568-v1",
+  "scope": "example-device-scope",
+  "child_id": null,
+  "voice_id": "approved-storyteller-reference-v1",
+  "cards": [
+    {"uid": "01020304", "kind": "child", "object_id": "example-child"},
+    {"uid": "05060708", "kind": "book", "object_id": "example-book"}
+  ],
+  "audio_input": "plughw:CARD=Device,DEV=0",
+  "audio_output": "plughw:CARD=Device,DEV=0",
+  "i2c_device": "/dev/i2c-3",
+  "i2c_address": 36,
+  "api_url": null,
+  "echo": null,
+  "tts": null
+}

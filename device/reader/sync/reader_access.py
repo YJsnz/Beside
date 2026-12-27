@@ -49,3 +49,6 @@ class ReplicaReaderAccess:
 
     def resolve_access(self, child_id, book_id):
         return self._current().get((child_id, book_id))
+
+    def grants(self):
+        return tuple(self._current().values())

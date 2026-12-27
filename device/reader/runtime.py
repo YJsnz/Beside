@@ -132,6 +132,12 @@ class ReaderRuntime:
     def set_mode(self, mode):
         return self._current().set_mode(mode)
 
+    def pause(self):
+        return self._current().pause()
+
+    def resume(self):
+        return self._current().resume()
+
     def refresh_knowledge(self):
         modes = self._current()
         if self.knowledge_cache is None:

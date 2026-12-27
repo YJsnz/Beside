@@ -43,3 +43,13 @@
 `audio_pipeline.EchoAudioPipeline` 将带时间戳的 ALSA 播放、采集、SpeexDSP 和 `SpeechMonitor` 装配在一起。宿主测得偏移后，创建 `EchoAudioPipeline(capture_device=..., capture_offset=..., output_offset=...)`。将其 `output_factory` 传给 `make_alsa_reader_factory` 和 `make_hybrid_answer_player`，将 `monitor_factory` 传给 `ReaderLoop`。答案播放也须使用同一输出工厂。默认运行路径保持原有音频设备配置。
 
 偏移单位为秒，使用单调时钟。K1 Mini 已验证合成回声的时间轴到 SpeexDSP 的衰减。实际 USB 设备的漂移、回声路径、双讲、漏检和误触发需现场测量后启用。缺少参考时采集直通，不能据此认定现场回声验收通过。
+
+## 伴读宿主启动
+
+[配置示例](../../ops/device/reader-config.example.json)仅含虚构标识。复制到本机 `*.local.json` 后填写实际路径、已登记卡片及声卡名称。相对路径以配置文件目录为准。卡片登记只识别身份，阅读许可仍由同步副本决定。
+
+先运行 `python3 -m device.reader.serve --config /path/device.local.json --check` 检查已授权书包、音色标识和识别模型文件。随后用 `--run` 开启设备。可加 `--control-stdin`，在本地终端输入 `listen`、`follow`、`pause`、`resume` 或 `stop`。跟读需要每段对应一句的书包。有历史进度时自动续读。NFC 断线会退避重试。
+
+同步副本须由可信认证流程按[阅读授权约定](sync/README.md)提供。现有服务端同步协议仍需联调。默认离线使用已审核录音及可复用正文。配置 `api_url` 并通过环境变量 `BESIDE_DEVICE_TOKEN` 提供设备凭据后，可请求在线答案。只有已核验授权与音色一致的本地模型才配置 `tts`，字段为 `python`、`model_dir`、`speaker`、`voice_id`。现有 Sherpa 适配器使用 AISHELL-3 格式，所选童声尚无可用的动态模型。
+
+`echo` 默认为空。现场测得时钟偏移后可设置 `capture_offset` 和 `output_offset`，单位秒。回声消除的双讲效果仍须用真实声卡验收。日志仅输出状态，不包含问题文本和卡片 UID。

@@ -1,0 +1,318 @@
+"""Run the companion reader on Linux using an authenticated local replica."""
+
+import argparse
+from contextlib import ExitStack
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import queue
+import signal
+import sys
+import threading
+import time
+
+from .adapters.alsa_output import AlsaPcmOutput
+from .adapters.alsa_stream import AlsaStreamingInput
+from .adapters.pn532 import Reader as Pn532Reader
+from .audio_pipeline import EchoAudioPipeline
+from .dialogue.dynamic_client import DynamicAnswerClient
+from .dialogue.evidence import EvidenceIndex
+from .dialogue.pending_questions import PendingQuestionStore
+from .dialogue.prepared_voice import DEFAULT_PREPARED_VOICE_ID, make_hybrid_answer_player
+from .host import make_alsa_reader_factory
+from .library.installer import PackInstaller
+from .loop import ReaderLoop
+from .runtime import ReaderRuntime
+from .session.card_registry import CardRegistry
+from .speech.monitor import SpeechMonitor
+from .speech.sherpa_tts import SherpaTts
+from .speech.zipformer_stream import ZipformerStream
+from .sync.reader_access import ReplicaReaderAccess
+from .sync.replica import SyncReplica
+
+
+@dataclass(frozen=True)
+class Settings:
+    library_root: Path
+    state_dir: Path
+    replica_path: Path
+    model_root: Path
+    scope: str
+    registry: CardRegistry
+    child_id: str | None
+    audio_input: str
+    audio_output: str
+    i2c_device: str
+    i2c_address: int
+    voice_id: str
+    api_url: str | None
+    echo: dict | None
+    tts: dict | None
+
+    @classmethod
+    def load(cls, path):
+        path = Path(path).resolve()
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("configuration must be an object")
+
+        def string(key, default=None):
+            value = data.get(key, default)
+            if not isinstance(value, str) or not value.strip() or "\0" in value:
+                raise ValueError(f"invalid configuration field: {key}")
+            return value
+
+        def location(key):
+            return (path.parent / string(key)).resolve()
+
+        registry = CardRegistry()
+        cards = data.get("cards")
+        if not isinstance(cards, list):
+            raise ValueError("cards must be a list")
+        for card in cards:
+            if not isinstance(card, dict) or set(card) != {"uid", "kind", "object_id"}:
+                raise ValueError("invalid card configuration")
+            registry.register(bytes.fromhex(card["uid"]), card["kind"], card["object_id"])
+        child = string("child_id") if data.get("child_id") is not None else None
+        url = string("api_url") if data.get("api_url") is not None else None
+        echo = data.get("echo")
+        if echo is not None:
+            if not isinstance(echo, dict) or set(echo) != {"capture_offset", "output_offset"}:
+                raise ValueError("echo requires measured capture and output offsets")
+            for value in echo.values():
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not -2 <= value <= 2:
+                    raise ValueError("invalid echo offset")
+        address = data.get("i2c_address", 0x24)
+        if type(address) is not int or not 0x03 <= address <= 0x77:
+            raise ValueError("invalid I2C address")
+        voice_id = string("voice_id", DEFAULT_PREPARED_VOICE_ID)
+        tts = data.get("tts")
+        if tts is not None:
+            if (not isinstance(tts, dict) or set(tts) != {"python", "model_dir", "speaker", "voice_id"}
+                    or tts["voice_id"] != voice_id or type(tts["speaker"]) is not int
+                    or not 0 <= tts["speaker"] < 174
+                    or not all(isinstance(tts[k], str) and tts[k].strip() for k in ("python", "model_dir"))):
+                raise ValueError("invalid or mismatched TTS configuration")
+            tts = {**tts, "python": (path.parent / tts["python"]).resolve(),
+                   "model_dir": (path.parent / tts["model_dir"]).resolve()}
+        return cls(location("library_root"), location("state_dir"), location("replica_path"), location("model_root"),
+                   string("scope"), registry, child, string("audio_input", "plughw:CARD=Device,DEV=0"),
+                   string("audio_output", "plughw:CARD=Device,DEV=0"), string("i2c_device", "/dev/i2c-3"),
+                   address, voice_id, url, echo, tts)
+
+
+class RetryingNfc:
+    """Keep reading during an I2C outage and retry the PN532 with backoff."""
+
+    def __init__(self, reader, *, clock=time.monotonic, on_status=lambda *_: None):
+        self.reader, self.clock, self.on_status = reader, clock, on_status
+        self.next_try, self.backoff, self.offline = 0.0, .5, False
+
+    def poll(self):
+        now = self.clock()
+        if now < self.next_try:
+            return None
+        try:
+            uid = self.reader.poll()
+        except OSError:
+            self.reader.close()
+            if not self.offline:
+                self.on_status("nfc", "offline")
+            self.offline = True
+            self.next_try = now + self.backoff
+            self.backoff = min(5, self.backoff * 2)
+            return None
+        if self.offline:
+            self.on_status("nfc", "recovered")
+        self.offline, self.backoff, self.next_try = False, .5, 0.0
+        return uid
+
+    def close(self):
+        self.reader.close()
+
+
+def check_local(settings, access):
+    """Validate installed authorized packs without opening audio or NFC devices."""
+    grants = access.grants()
+    if not grants:
+        raise ValueError("no current reading grants")
+    if settings.child_id and not access.authorize_child(settings.child_id):
+        raise PermissionError("configured child is not authorized")
+    installer = PackInstaller(settings.library_root)
+    for grant in grants:
+        b = grant.binding
+        pack = installer.get_installed(b.book_id, b.edition_id, b.pack_revision, verify=True)
+        if pack is None or pack.manifest.get("narrationId") != settings.voice_id:
+            raise ValueError("authorized pack missing, invalid or using another voice")
+        EvidenceIndex(pack.manifest["segments"], grant.knowledge_entries,
+                      default_book_id=b.book_id, default_edition_id=b.edition_id)
+    models = [settings.model_root / "model" / f"{name}-epoch-99-avg-1.rknn"
+              for name in ("encoder", "decoder", "joiner")]
+    if not all(p.is_file() for p in (*models, settings.model_root / "model/vocab.txt",
+                                     settings.model_root / "rknn_zipformer_stream")):
+        raise ValueError("Zipformer model files are missing")
+    if settings.tts and (not settings.tts["python"].is_file() or not all(
+            (settings.tts["model_dir"] / name).is_file() for name in
+            ("model.onnx", "lexicon.txt", "tokens.txt", "phone.fst", "date.fst", "number.fst"))):
+        raise ValueError("TTS model files are missing")
+    return len(grants)
+
+
+def run_session(runtime, nfc, recognizer, monitor_factory, stop, *, child_id=None,
+                dynamic_client=None, follow_microphone=None, commands=None, on_status=lambda *_: None):
+    """Own the reader loop. Only status codes, never questions or UIDs, leave it."""
+    def event(item):
+        kind, value = item
+        if kind == "scan":
+            if value == "choice_required":
+                runtime.choose("continue")
+            on_status("scan", value if isinstance(value, str) else "handled")
+        elif kind == "question":
+            flow = value.flow
+            on_status("question", flow.status.value if flow is not None else "no_speech")
+        elif kind == "follow":
+            on_status("follow", value)
+
+    loop = ReaderLoop(runtime, nfc, recognizer, monitor_factory, dynamic_client=dynamic_client,
+                      ask_options={"cancel": stop}, follow_microphone=follow_microphone, on_event=event)
+    try:
+        if child_id is not None:
+            runtime.select_child(child_id)
+        while not stop.is_set():
+            if commands is not None:
+                while True:
+                    try:
+                        command = commands.get_nowait()
+                    except queue.Empty:
+                        break
+                    if command == "stop":
+                        stop.set()
+                        break
+                    if runtime.modes is None:
+                        on_status("control", "no_book")
+                    elif command in ("listen", "follow"):
+                        try:
+                            runtime.set_mode(command)
+                        except ValueError:
+                            on_status("control", "mode_unavailable")
+                        else:
+                            on_status("control", command)
+                    elif command in ("pause", "resume"):
+                        getattr(runtime, command)()
+                        on_status("control", command)
+                    else:
+                        on_status("control", "unknown")
+            if stop.is_set():
+                break
+            try:
+                count = loop.tick()
+            except PermissionError:
+                if runtime.modes is not None:
+                    raise
+                on_status("access", "revoked")
+                continue
+            if not count:
+                stop.wait(.01)
+    finally:
+        loop.close()
+
+
+def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
+    access = ReplicaReaderAccess(replica)
+    check_local(settings, access)
+    settings.state_dir.mkdir(parents=True, exist_ok=True)
+    pipeline = (EchoAudioPipeline(capture_device=settings.audio_input, **settings.echo)
+                if settings.echo is not None else None)
+    output_factory = pipeline.output_factory if pipeline else AlsaPcmOutput
+    monitor_factory = (pipeline.monitor_factory if pipeline else
+                       lambda: SpeechMonitor(AlsaStreamingInput(settings.audio_input)))
+    reader_factory = make_alsa_reader_factory(library_root=settings.library_root,
+        sqlite_path=settings.state_dir / "progress.sqlite3", device=settings.audio_output,
+        output_factory=output_factory)
+
+    def open_reader(binding):
+        reader = reader_factory(binding)
+        if reader.manifest.get("narrationId") != settings.voice_id:
+            reader.close()
+            raise ValueError("narration voice mismatch")
+        return reader
+
+    tts = None
+
+    def answer_player(reader):
+        return make_hybrid_answer_player(reader, voice_id=settings.voice_id,
+            tts=tts, tts_voice_id=settings.voice_id if tts is not None else None,
+            device=settings.audio_output, output_factory=output_factory)
+
+    dynamic = None
+    if settings.api_url:
+        def token():
+            return os.environ.get("BESIDE_DEVICE_TOKEN", "")
+        if not token():
+            raise ValueError("BESIDE_DEVICE_TOKEN is required for online answers")
+        dynamic = DynamicAnswerClient(settings.api_url, token)
+
+    with ExitStack() as stack:
+        pending = PendingQuestionStore(settings.state_dir / "pending.sqlite3")
+        stack.callback(pending.close)
+        if settings.tts:
+            tts = stack.enter_context(SherpaTts(settings.tts["python"], settings.tts["model_dir"],
+                                               speaker=settings.tts["speaker"]))
+        recognizer = stack.enter_context(ZipformerStream(settings.model_root))
+        runtime = ReaderRuntime(settings.registry, authorize_child=access.authorize_child,
+            resolve_access=access.resolve_access, reader_factory=open_reader, pending_store=pending,
+            answer_player_factory=answer_player)
+        nfc = RetryingNfc(Pn532Reader(device=settings.i2c_device, addr=settings.i2c_address), on_status=on_status)
+        run_session(runtime, nfc, recognizer, monitor_factory, stop, child_id=settings.child_id,
+            dynamic_client=dynamic, follow_microphone=AlsaStreamingInput(settings.audio_input),
+            commands=commands, on_status=on_status)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", required=True, type=Path, help="local device configuration")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--check", action="store_true", help="validate local files without opening devices")
+    mode.add_argument("--run", action="store_true", help="open NFC and audio devices")
+    parser.add_argument("--control-stdin", action="store_true", help="enable local reading controls on stdin")
+    args = parser.parse_args(argv)
+    try:
+        settings = Settings.load(args.config)
+        if not settings.replica_path.is_file():
+            raise ValueError("synchronized replica is missing")
+        with ExitStack() as stack:
+            replica = SyncReplica(settings.replica_path, scope=settings.scope)
+            stack.callback(replica.close)
+            if args.check:
+                print(f"local check passed: {check_local(settings, ReplicaReaderAccess(replica))} grants")
+                return 0
+            stop = threading.Event()
+            commands = None
+            if args.control_stdin:
+                commands = queue.Queue(maxsize=32)
+
+                def read_commands():
+                    for line in sys.stdin:
+                        command = line.strip()
+                        if command in ("listen", "follow", "pause", "resume", "stop"):
+                            try:
+                                commands.put_nowait(command)
+                            except queue.Full:
+                                pass
+
+                threading.Thread(target=read_commands, daemon=True).start()
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                previous = signal.signal(sig, lambda *_: stop.set())
+                stack.callback(signal.signal, sig, previous)
+            run(settings, replica, stop, commands=commands,
+                on_status=lambda kind, status: print(f"{kind}: {status}", flush=True))
+            return 0
+    except (OSError, ValueError, RuntimeError) as error:
+        # Avoid printing configuration, credentials, transcripts or card IDs.
+        print(f"reader stopped: {type(error).__name__}", flush=True)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
