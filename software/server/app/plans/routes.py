@@ -1,14 +1,16 @@
-"""PLAN-02 parent family plan creation HTTP endpoint.
+"""PLAN-02/PLAN-05 parent family plan HTTP endpoints.
 
-The endpoint authenticates a parent application bearer session, reads a
-bounded strict JSON request body, and delegates plan creation to
-:mod:`app.plans.service`.  Authentication revalidation and the plan write run
-inside one PostgreSQL transaction: the account row and then the session row
-are locked FOR SHARE before the parent session is revalidated, and those locks
-remain held until ``create_family_plan`` finishes.  Session validity and
-family/pack permissions are therefore re-queried from PostgreSQL on every
-request, including idempotent replays.  Every failure is mapped to a sanitized
-response and every response is marked ``Cache-Control: no-store``.
+The creation endpoint authenticates a parent application bearer session, reads
+a bounded strict JSON request body, and delegates plan creation to
+:mod:`app.plans.service`.  The revision endpoint follows the same request
+contract and delegates to :mod:`app.plans.lifecycle`.  Authentication
+revalidation and the plan write run inside one PostgreSQL transaction: the
+account row and then the session row are locked FOR SHARE before the parent
+session is revalidated, and those locks remain held until the plan write
+finishes.  Session validity and family/pack permissions are therefore
+re-queried from PostgreSQL on every request, including idempotent replays.
+Every failure is mapped to a sanitized response and every response is marked
+``Cache-Control: no-store``.
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from ..auth import sessions
-from . import service
+from . import lifecycle, service
 
 MAX_BODY_BYTES = 4096
 DB_CONNECT_TIMEOUT_SECONDS = 2
@@ -34,6 +36,7 @@ DB_CONNECT_TIMEOUT_SECONDS = 2
 _SAFE_ID = re.compile(r"[\x21-\x7e]{1,128}\Z", re.ASCII)
 _DATE_PATTERN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\Z", re.ASCII)
 _REQUIRED_FIELDS = {"pack_id", "segment_ids", "start_date", "end_date"}
+_UPDATE_REQUIRED_FIELDS = _REQUIRED_FIELDS | {"expected_revision"}
 
 router = APIRouter()
 
@@ -71,6 +74,29 @@ def create_family_plan(
         account_id,
         idempotency_key,
         child_id,
+        pack_id,
+        segment_ids,
+        start_date,
+        end_date,
+    )
+
+
+def update_family_plan(
+    conn,
+    account_id,
+    plan_id,
+    expected_revision,
+    pack_id,
+    segment_ids,
+    start_date,
+    end_date,
+):
+    """Indirection around lifecycle.update_family_plan for testability."""
+    return lifecycle.update_family_plan(
+        conn,
+        account_id,
+        plan_id,
+        expected_revision,
         pack_id,
         segment_ids,
         start_date,
@@ -156,6 +182,40 @@ def _parse_create_family_plan(body: bytes):
     if end_date < start_date:
         raise _InvalidRequest()
     return pack_id, segment_ids, start_date, end_date
+
+
+def _parse_update_family_plan(body: bytes):
+    try:
+        text = body.decode("utf-8")
+        payload = json.loads(
+            text,
+            object_pairs_hook=_unique_object,
+            parse_constant=_reject_constant,
+        )
+    except (UnicodeError, ValueError, TypeError, RecursionError):
+        raise _InvalidRequest()
+
+    if type(payload) is not dict:
+        raise _InvalidRequest()
+    if set(payload.keys()) != _UPDATE_REQUIRED_FIELDS:
+        raise _InvalidRequest()
+
+    expected_revision = payload["expected_revision"]
+    if type(expected_revision) is not int or expected_revision <= 0:
+        raise _InvalidRequest()
+    pack_id = _validate_safe_id(payload["pack_id"])
+    segment_ids = _parse_segment_ids(payload["segment_ids"])
+    start_date = _parse_date(payload["start_date"])
+    end_date = _parse_date(payload["end_date"])
+    if end_date < start_date:
+        raise _InvalidRequest()
+    return (
+        expected_revision,
+        pack_id,
+        segment_ids,
+        start_date,
+        end_date,
+    )
 
 
 async def _read_limited_body(request: Request) -> bytes:
@@ -522,6 +582,155 @@ async def post_family_plan(child_id: str, request: Request) -> JSONResponse:
         token,
         idempotency_key,
         child_id,
+        pack_id,
+        segment_ids,
+        start_date,
+        end_date,
+    )
+    return JSONResponse(
+        status_code=status_code,
+        content=content,
+        headers=headers,
+    )
+
+
+def _update_result_response(result):
+    content = {
+        "family_plan_id": result.family_plan_id,
+        "revision": result.revision,
+        "child_id": result.child_id,
+        "pack_id": result.pack_id,
+        "start_date": result.start_date.isoformat(),
+        "end_date": result.end_date.isoformat(),
+    }
+    return 200, content, _response_headers()
+
+
+def _update_sync(
+    token: str,
+    plan_id: str,
+    expected_revision: int,
+    pack_id: str,
+    segment_ids: tuple[str, ...],
+    start_date: date,
+    end_date: date,
+):
+    connection = None
+    try:
+        try:
+            connection = _open_connection()
+        except Exception:
+            return _service_unavailable()
+        if connection is None:
+            return _service_unavailable()
+        try:
+            try:
+                with connection.transaction():
+                    principal, failure = _authenticated_principal(
+                        connection, token
+                    )
+                    if failure is not None:
+                        return failure
+                    try:
+                        result = update_family_plan(
+                            connection,
+                            principal.account_id,
+                            plan_id,
+                            expected_revision,
+                            pack_id,
+                            segment_ids,
+                            start_date,
+                            end_date,
+                        )
+                    except service.InvalidFamilyPlanInput:
+                        return (
+                            400,
+                            {"detail": "invalid request"},
+                            _response_headers(),
+                        )
+                    except lifecycle.FamilyPlanRevisionConflict:
+                        return (
+                            409,
+                            {"detail": "revision conflict"},
+                            _response_headers(),
+                        )
+                    except service.FamilyPlanAccessDenied:
+                        return (
+                            404,
+                            {"detail": "not found"},
+                            _response_headers(),
+                        )
+                    except Exception:
+                        return _service_unavailable()
+                    if not _revalidate_parent_session(
+                        connection, token, principal
+                    ):
+                        raise _SessionExpired()
+                    return _update_result_response(result)
+            except _SessionExpired:
+                return _unauthorized()
+        except Exception:
+            return _service_unavailable()
+    finally:
+        _close_quietly(connection)
+
+
+@router.patch("/v1/family-plans/{plan_id}")
+async def patch_family_plan(plan_id: str, request: Request) -> JSONResponse:
+    """Revise an active family plan as an authenticated parent."""
+    token = _extract_bearer_token(request.headers.get("authorization"))
+    if token is None:
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "unauthorized"},
+            headers=_response_headers({"WWW-Authenticate": "Bearer"}),
+        )
+
+    if _has_query_parameters(request):
+        return JSONResponse(
+            status_code=400,
+            content={"detail": "invalid request"},
+            headers=_response_headers(),
+        )
+
+    try:
+        plan_id = _validate_safe_id(plan_id)
+    except _InvalidRequest:
+        return JSONResponse(
+            status_code=400,
+            content={"detail": "invalid request"},
+            headers=_response_headers(),
+        )
+
+    try:
+        body = await _read_limited_body(request)
+    except _BodyTooLarge:
+        return JSONResponse(
+            status_code=413,
+            content={"detail": "payload too large"},
+            headers=_response_headers(),
+        )
+
+    try:
+        (
+            expected_revision,
+            pack_id,
+            segment_ids,
+            start_date,
+            end_date,
+        ) = _parse_update_family_plan(body)
+    except _InvalidRequest:
+        return JSONResponse(
+            status_code=400,
+            content={"detail": "invalid request"},
+            headers=_response_headers(),
+        )
+
+    status_code, content, headers = await run_in_threadpool(
+        _update_sync,
+        token,
+        plan_id,
+        expected_revision,
         pack_id,
         segment_ids,
         start_date,

@@ -75,7 +75,7 @@ sequenceDiagram
 | POST /enrollments，POST /enrollments/{id}/approve，DELETE /enrollments/{id} | 监护人、班主任 | 申请、确认、退班。退班后关闭该次入班的可见范围。 |
 | POST /tasks，PATCH /tasks/{id}，DELETE /tasks/{id} | 教师 | 按班级授权，更新带预期修订号，冲突时返回 409 和现版供确认。 |
 | POST /v1/children/{id}/family-plans，GET /children/{id}/family-plans | 监护人创建、获准家人查看 | 无需班级，核验孩子、书包许可、页段和日期。带幂等标识，返回计划 ID 及修订。 |
-| PATCH /family-plans/{id}，DELETE /family-plans/{id} | 监护人 | 按当前修订更新或取消，历史会话保留原修订，变更经游标同步。 |
+| PATCH /v1/family-plans/{id}，DELETE /family-plans/{id} | 监护人 | 按当前修订更新或取消，历史会话保留原修订，变更经游标同步。 |
 | GET /changes?cursor=… | 设备、应用 | 分页获取权限变更、任务、书目版本、答复及撤销标记。本地事务完成才推进游标。游标过期重新拉快照，保留未确认事件。 |
 | GET /v1/packs/{pack_id}/assets/{sha256}?profile_id=… | 设备 | 仅下载授权清单内的摘要资源，支持单段 Range 续传，校验文件后返回。可带 assignment_id 限定任务。 |
 | GET /v1/packs/{pack_id}/manifest?profile_id=… | 设备 | 返回已审核且未过期的清单。自由阅读须有该档案的精确书包授权；带 assignment_id 时核对该个人任务，失败不回退自由阅读。家庭私有书包须匹配绑定家庭。 |

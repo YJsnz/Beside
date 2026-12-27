@@ -137,6 +137,8 @@
 - [ ] P01-03 家长 · 手动选书并安排日期 → 未入班即可保存并重新打开计划。
 - [x] PLAN-03 服务 · 修订家庭计划 → 乐观版本校验，保留旧修订和阅读引用，重新投递有效档案。
 - [x] PLAN-04 服务 · 取消家庭计划 → 取消后停止投递，重复取消幂等，历史阅读保留。
+- [x] PLAN-05 服务 · 提供计划修订接口 → 过期版本返回冲突，提交前重新核验会话。
+- [ ] PLAN-06 服务 · 提供计划取消接口 → 重复取消幂等，撤权与旧版本拒绝。
 - [ ] P01-04 家长 · 修改计划 → 保存新修订，过期编辑提示冲突，原阅读记录仍指向旧版本。
 - [ ] P01-05 家长 · 取消计划 → 停止新投递，离线补传不恢复已取消任务。
 - [ ] P01-06 设备 · 选择阅读来源 → 同书同时有家庭与班级任务时可明确选一项或自由读。
@@ -585,6 +587,7 @@
 | 2026-12-27 | PLAN-02 | Windows、FastAPI、临时 PostgreSQL | python -B -m unittest test_family_plan_routes -q 共 17 项通过。覆盖真实会话、创建重放、撤销、到期回滚、输入限制和异常脱敏。 |
 | 2026-12-27 | PLAN-03 | Windows、临时 PostgreSQL | python -B -m unittest test_family_plan_revision -v 共 6 项通过。验证版本冲突、并发、跨家庭拒绝、旧阅读引用、投递替换与事务回滚。 |
 | 2026-12-27 | PLAN-04 | Windows、临时 PostgreSQL | python -B -m unittest test_family_plan_cancel test_family_plan_revision -v 共 13 项通过。验证取消幂等、权限与版本、并发修订、旧记录保留及回滚。 |
+| 2026-12-27 | PLAN-05 | Windows、FastAPI、临时 PostgreSQL | python -B -m unittest test_family_plan_update_route test_family_plan_routes -q 共 34 项通过。覆盖修订接口、版本冲突、撤权、会话到期回滚及创建回归。 |
 | 2026-12-27 | P01-02 | Windows、FastAPI、临时 PostgreSQL | PLAN-01 与 PLAN-02 的 26 项测试通过，核对监护、书包、页段、日期及幂等创建接口。 |
 
 ## 首次推送的提交编号对照
