@@ -101,10 +101,13 @@ class ReadingModes:
                 return 0
         return self.reader.step()
 
-    def submit_follow(self, prompt, transcript):
+    def submit_follow(self, prompt, transcript, **quality):
         if not self._follow or self._holding:
             return "stale"
-        return self._follow.submit(prompt, transcript)
+        return self._follow.submit(prompt, transcript, **quality)
 
     def skip_follow(self, prompt):
         return bool(self._follow and not self._holding and self._follow.skip(prompt))
+
+    def replay_follow(self, prompt):
+        return bool(self._follow and not self._holding and self._follow.replay(prompt))

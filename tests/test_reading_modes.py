@@ -76,7 +76,7 @@ class ModeTests(unittest.TestCase):
         self.assertIsNot(old, self.modes.prompt)
         self.assertGreater(self.modes.prompt.deadline, self.now)
         self.assertEqual(self.modes.submit_follow(old, "Apple is red"), "stale")
-        self.assertEqual(self.modes.submit_follow(self.modes.prompt, "Apple is red"), "matched")
+        self.assertEqual(self.modes.submit_follow(self.modes.prompt, "Apple is red", confidence=0.9), "matched")
 
     def test_switch_during_answer_does_not_resume_old_turn(self):
         store = PendingQuestionStore(":memory:")

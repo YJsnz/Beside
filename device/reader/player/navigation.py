@@ -861,6 +861,22 @@ class NavigationController:
         self._switch_to(self._index + 1)
         return True
 
+    def replay_current(self) -> bool:
+        """Restart the current segment while preserving cumulative output counters."""
+        if self._exited:
+            return False
+        active = self._active
+        was_paused = active.is_paused
+        if not was_paused and self._pause_output is not None:
+            self._pause_output()
+            self._resume_output()
+        self._elapsed_before += active.elapsed_seconds
+        self._frames_before += active.played_frames
+        active.start(0)
+        if was_paused:
+            active.pause()
+        return True
+
     def _next_event_identity(self) -> tuple[str, int]:
         if self._combined_getter is not None:
             result = self._combined_getter()

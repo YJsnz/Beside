@@ -20,4 +20,6 @@ ReadingResumeSession 按孩子、书目和版次查询 ProgressStore。存在断
 
 `ReadingModes` 统一驱动 `listen` 听读和 `follow` 跟读。通过 `set_mode()` 切换，保留正文位置并取消旧采集，使用 `cancel_capture` 接入采集取消操作。将此对象传给 `handle_spoken_question` 可在跟读等待时提问，回答后重新发放跟读轮次并延长等待。调用方应串行执行这些操作，暂停中的正文需显式恢复。
 
+`replay_follow(prompt)` 重播当前句后重新等待跟读。示范重播不增加有效阅读时长。`submit_follow()` 需要传入识别置信度，采集故障、定位不稳或置信度不足时返回 `retry`，不判错。
+
 `listen_for_question()` 串联 ALSA 分块输入、端点和识别轮次。它先暂停阅读，结束时先关闭麦克风，再恢复播放。无语音要求重试，超出时限的结果带有 `LIMIT` 标记，调用方应检查后再提交。取消或设备故障会释放采集资源并恢复原状态。

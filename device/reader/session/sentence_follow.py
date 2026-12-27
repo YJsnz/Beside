@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from difflib import SequenceMatcher
+import math
 import re
 import time
 
@@ -40,6 +41,7 @@ class SentenceFollow:
         self.generation = 0
         self.advance_pending = False
         self.finished = False
+        self.demonstrating = False
         self._snapshot = _capture_reader_state(reader)
 
     def _current(self):
@@ -62,8 +64,9 @@ class SentenceFollow:
                 self.finished = True
                 return 0
             self._snapshot = _capture_reader_state(self.reader)
-        emitted = self.reader.step()
+        emitted = self.reader.step(fact_mode="demo") if self.demonstrating else self.reader.step()
         if self.reader.is_finished:
+            self.demonstrating = False
             sid = self.reader.current_segment_id
             self.generation += 1
             self.prompt = FollowPrompt(self.generation, sid, self.text[sid], self.clock() + self.timeout)
@@ -73,18 +76,33 @@ class SentenceFollow:
         self.prompt = None
         self.advance_pending = True
 
-    def submit(self, prompt, transcript):
+    def submit(self, prompt, transcript, *, confidence=None, capture_ok=True, location_stable=True):
         """Return matched, retry, or stale. A weak match leaves the prompt open."""
         if not self._current() or prompt is not self.prompt or prompt is None:
             return "stale"
         if self.clock() >= prompt.deadline:
             self._complete()
             return "timeout"
+        if (not capture_ok or not location_stable or isinstance(confidence, bool)
+                or not isinstance(confidence, (int, float)) or not math.isfinite(confidence)
+                or not 0.65 <= confidence <= 1):
+            return "retry"
         expected, actual = _spoken_text(prompt.text), _spoken_text(transcript) if isinstance(transcript, str) else ""
         if not actual or SequenceMatcher(None, expected, actual, autojunk=False).ratio() < 0.8:
             return "retry"
         self._complete()
         return "matched"
+
+    def replay(self, prompt):
+        """Replay a sentence as a demonstration, keeping the follow turn open."""
+        if not self._current() or prompt is not self.prompt or prompt is None:
+            return False
+        if not self.reader.replay_current_segment():
+            return False
+        self.generation += 1
+        self.prompt = None
+        self.demonstrating = True
+        return True
 
     def skip(self, prompt):
         if not self._current() or prompt is not self.prompt or prompt is None:

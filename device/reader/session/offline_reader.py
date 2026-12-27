@@ -1679,8 +1679,10 @@ class OfflineReader:
     skip_scheduled_question = skip_question
     skip_active_question = skip_question
 
-    def step(self) -> int:
+    def step(self, *, fact_mode="reading") -> int:
         self._require_reader_open()
+        if fact_mode not in ("reading", "demo"):
+            raise ValueError("fact_mode must be reading or demo")
         if self._question_active():
             return 0
         session = self._session
@@ -1725,6 +1727,7 @@ class OfflineReader:
                     after_q4,
                     emitted,
                     frame_rate,
+                    mode=fact_mode,
                 )
         self._dispatch_finished_segment_boundary()
         return emitted
@@ -1764,6 +1767,13 @@ class OfflineReader:
         if self._question_active():
             return False
         return self._session.go_next()
+
+    def replay_current_segment(self) -> bool:
+        """Replay the current audio segment for a demonstration."""
+        self._require_reader_open()
+        if self._question_active() or self._session.navigation is None:
+            return False
+        return self._session.navigation.replay_current()
 
     def finish(self) -> bool:
         self._require_reader_open()

@@ -42,7 +42,7 @@ class FollowTests(unittest.TestCase):
         first = self.follow.prompt
         self.assertEqual(self.follow.step(), 0)
         self.assertEqual(self.follow.submit(first, "不记得"), "retry")
-        self.assertEqual(self.follow.submit(first, "纸船漂向荷叶"), "matched")
+        self.assertEqual(self.follow.submit(first, "纸船漂向荷叶", confidence=0.9), "matched")
         self.assertEqual(self.follow.submit(first, "纸船漂向荷叶"), "stale")
         self.assertEqual(self.follow.step(), 20)
         self.assertTrue(self.follow.skip(self.follow.prompt))
@@ -87,7 +87,7 @@ class FollowTests(unittest.TestCase):
                 before = reader.coverage
                 self.assertEqual(follow.step(), 0)
                 self.assertEqual(reader.coverage, before)
-                self.assertEqual(follow.submit(follow.prompt, "纸船来了"), "matched")
+                self.assertEqual(follow.submit(follow.prompt, "纸船来了", confidence=0.9), "matched")
                 while follow.prompt is None:
                     self.assertGreater(follow.step(), 0)
                 self.assertTrue(follow.skip(follow.prompt))
