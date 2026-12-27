@@ -5,17 +5,21 @@ reading scene *and* that retrieval found no answer.  This module only persists
 such an explicit question using the standard-library ``sqlite3`` driver.
 
 Only the six explicit identity/content fields are stored (plus local status
-and timestamps).  No network, model, or audio data is involved.
+and timestamps).  A pending question may additionally store an explicit upload
+context (``profile_id``, ``pack_id`` and optional ``assignment_id``) in a
+separate table keyed by the original ``event_id``.  No network, model, or
+audio data is involved.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import os
 import sqlite3
 import threading
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 
 STATUS_PENDING = "pending"
@@ -49,6 +53,33 @@ _CREATE_INDEX_SQL = """
 CREATE INDEX IF NOT EXISTS idx_pending_questions_scope
 ON pending_questions (child_id, book_id, edition_id, segment_id, status)
 """
+
+_CREATE_CONTEXT_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS pending_question_upload_contexts (
+    event_id TEXT PRIMARY KEY NOT NULL,
+    profile_id TEXT NOT NULL,
+    pack_id TEXT NOT NULL,
+    assignment_id TEXT,
+    FOREIGN KEY (event_id) REFERENCES pending_questions (event_id)
+)
+"""
+
+_SELECT_CONTEXT_SQL = (
+    "SELECT profile_id, pack_id, assignment_id "
+    "FROM pending_question_upload_contexts WHERE event_id = ?"
+)
+
+_SELECT_UPLOAD_CONTEXT_SQL = (
+    "SELECT q.child_id, q.book_id, q.edition_id, q.segment_id, "
+    "c.profile_id, c.pack_id, c.assignment_id "
+    "FROM pending_questions AS q "
+    "JOIN pending_question_upload_contexts AS c ON c.event_id = q.event_id "
+    "WHERE q.event_id = ?"
+)
+
+_UPLOAD_CONTEXT_FIELDS = frozenset(
+    ("profile_id", "pack_id", "assignment_id")
+)
 
 
 class PendingQuestionError(Exception):
@@ -114,6 +145,50 @@ def _validate_required_text(field_name: str, value: object) -> str:
     if not value.strip():
         raise InvalidPendingQuestionError(f"{field_name} must not be empty or blank")
     return value
+
+
+def _validate_upload_context(
+    upload_context: object,
+) -> Optional[tuple[str, str, Optional[str]]]:
+    """Validate and normalize an upload context, preserving ``None``."""
+
+    if upload_context is None:
+        return None
+    if not isinstance(upload_context, Mapping):
+        raise InvalidPendingQuestionError(
+            "upload_context must be a mapping containing profile_id and pack_id"
+        )
+
+    unknown_fields = set(upload_context.keys()) - _UPLOAD_CONTEXT_FIELDS
+    if unknown_fields:
+        names = ", ".join(sorted(str(name) for name in unknown_fields))
+        raise InvalidPendingQuestionError(
+            f"upload_context contains unexpected field(s): {names}"
+        )
+    for required in ("profile_id", "pack_id"):
+        if required not in upload_context:
+            raise InvalidPendingQuestionError(
+                f"upload_context.{required} is required"
+            )
+
+    profile_id = _validate_required_text(
+        "upload_context.profile_id", upload_context["profile_id"]
+    )
+    pack_id = _validate_required_text(
+        "upload_context.pack_id", upload_context["pack_id"]
+    )
+    assignment_id = upload_context.get("assignment_id")
+    if assignment_id is not None:
+        assignment_id = _validate_required_text(
+            "upload_context.assignment_id", assignment_id
+        )
+    return profile_id, pack_id, assignment_id
+
+
+def _context_tuple(row: Optional[sqlite3.Row]) -> Optional[tuple[str, str, Optional[str]]]:
+    if row is None:
+        return None
+    return row["profile_id"], row["pack_id"], row["assignment_id"]
 
 
 def _utc_now() -> str:
@@ -184,6 +259,7 @@ class PendingQuestionStore:
         )
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA busy_timeout = 5000")
+        connection.execute("PRAGMA foreign_keys = ON")
         return connection
 
     def _acquire_connection(self) -> tuple[sqlite3.Connection, bool]:
@@ -199,6 +275,7 @@ class PendingQuestionStore:
             connection.execute("BEGIN IMMEDIATE")
             connection.execute(_CREATE_TABLE_SQL)
             connection.execute(_CREATE_INDEX_SQL)
+            connection.execute(_CREATE_CONTEXT_TABLE_SQL)
             connection.commit()
         except BaseException:
             if connection.in_transaction:
@@ -235,12 +312,16 @@ class PendingQuestionStore:
         edition_id: str,
         segment_id: str,
         question: str,
+        upload_context: Optional[Mapping[str, Any]] = None,
     ) -> PendingQuestion:
         """Persist one explicitly confirmed in-scene retrieval miss.
 
-        The same ``event_id`` with identical fields is a no-op and returns the
+        The same ``event_id`` with identical fields and an identical upload
+        context (including both having no context) is a no-op and returns the
         existing record, even if it has already been confirmed.  Reusing the
-        id with any different field raises ``PendingQuestionConflictError``.
+        id with any different field or context raises
+        ``PendingQuestionConflictError``; an old record without context is
+        never backfilled with a guessed identity.
         """
 
         _validate_required_text("event_id", event_id)
@@ -249,6 +330,7 @@ class PendingQuestionStore:
         _validate_required_text("edition_id", edition_id)
         _validate_required_text("segment_id", segment_id)
         _validate_required_text("question", question)
+        validated_context = _validate_upload_context(upload_context)
 
         with self._lock:
             connection, owns_connection = self._acquire_connection()
@@ -260,12 +342,18 @@ class PendingQuestionStore:
 
                 if existing_row is not None:
                     existing = _row_to_question(existing_row)
+                    existing_context = _context_tuple(
+                        connection.execute(
+                            _SELECT_CONTEXT_SQL, (event_id,)
+                        ).fetchone()
+                    )
                     if (
                         existing.child_id == child_id
                         and existing.book_id == book_id
                         and existing.edition_id == edition_id
                         and existing.segment_id == segment_id
                         and existing.question == question
+                        and existing_context == validated_context
                     ):
                         connection.rollback()
                         return existing
@@ -289,6 +377,14 @@ class PendingQuestionStore:
                         created_at,
                     ),
                 )
+                if validated_context is not None:
+                    profile_id, pack_id, assignment_id = validated_context
+                    connection.execute(
+                        "INSERT INTO pending_question_upload_contexts ("
+                        "event_id, profile_id, pack_id, assignment_id"
+                        ") VALUES (?, ?, ?, ?)",
+                        (event_id, profile_id, pack_id, assignment_id),
+                    )
                 inserted_row = connection.execute(
                     _SELECT_COLUMNS + " WHERE event_id = ?", (event_id,)
                 ).fetchone()
@@ -395,6 +491,39 @@ class PendingQuestionStore:
                     _SELECT_COLUMNS + " WHERE event_id = ?", (event_id,)
                 ).fetchone()
                 return None if row is None else _row_to_question(row)
+            finally:
+                if owns_connection:
+                    connection.close()
+
+    def get_upload_context(self, event_id: str) -> Optional[Dict[str, Any]]:
+        """Return the persisted upload context for ``event_id``, or ``None``.
+
+        The returned mapping contains ``child_id``, ``book_id``, ``edition_id``,
+        ``segment_id``, ``profile_id``, ``pack_id`` and ``assignment_id`` and
+        is suitable for use as the upload client's ``context_resolver``.
+        Legacy records without a stored context, and unknown event ids, return
+        ``None``; no identity is inferred.
+        """
+
+        _validate_required_text("event_id", event_id)
+
+        with self._lock:
+            connection, owns_connection = self._acquire_connection()
+            try:
+                row = connection.execute(
+                    _SELECT_UPLOAD_CONTEXT_SQL, (event_id,)
+                ).fetchone()
+                if row is None:
+                    return None
+                return {
+                    "child_id": row["child_id"],
+                    "book_id": row["book_id"],
+                    "edition_id": row["edition_id"],
+                    "segment_id": row["segment_id"],
+                    "profile_id": row["profile_id"],
+                    "pack_id": row["pack_id"],
+                    "assignment_id": row["assignment_id"],
+                }
             finally:
                 if owns_connection:
                     connection.close()
