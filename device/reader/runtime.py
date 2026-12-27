@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from .dialogue.question_flow import UploadBinding
-from .dialogue.prepared_voice import make_prepared_answer_player
+from .dialogue.prepared_voice import make_hybrid_answer_player
 from .dialogue.spoken_question import handle_spoken_question
 from .session.reading_modes import ReadingModes
 from .session.reading_game import GameContext
@@ -25,7 +25,7 @@ class ReaderRuntime:
 
     def __init__(self, registry, *, authorize_child, resolve_access, reader_factory,
                  pending_store, cancel_capture=lambda: None, game=None,
-                 answer_player_factory=make_prepared_answer_player, knowledge_cache=None,
+                 answer_player_factory=make_hybrid_answer_player, knowledge_cache=None,
                  knowledge_delivery_id=None):
         if not all(callable(f) for f in (authorize_child, resolve_access, reader_factory,
                                         cancel_capture, answer_player_factory)):

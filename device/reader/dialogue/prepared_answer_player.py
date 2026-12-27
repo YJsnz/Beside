@@ -15,6 +15,10 @@ class PreparedAnswerError(RuntimeError):
     """A reviewed recording is missing, ambiguous or invalid."""
 
 
+class MissingPreparedAnswer(PreparedAnswerError):
+    """No recording exists for this exact answer and scope."""
+
+
 @dataclass(frozen=True)
 class PreparedAnswer:
     book_id: str
@@ -90,7 +94,7 @@ class PreparedAnswerPlayer:
         key = (flow.book_id, flow.edition_id, flow.pack_revision, flow.segment_id, flow.answer, self.voice_id)
         record = self.records.get(key)
         if record is None:
-            raise PreparedAnswerError("no matching reviewed recording")
+            raise MissingPreparedAnswer("no matching reviewed recording")
 
         def check():
             if not self.is_current(flow):
