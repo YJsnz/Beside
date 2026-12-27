@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "reviewStatus": "internal-editorial",
+  "reviewReference": "pond-game-internal-1",
+  "bookId": "pond-full-story",
+  "editionId": "internal-text-v1",
+  "questions": [
+    {
+      "id": "pond-game-3",
+      "segmentId": "pond-3",
+      "page": 3,
+      "prompt": "纸船为什么停下来了？选项一，荷叶挡住了纸船。选项二，小禾把纸船捞起来了。",
+      "options": [
+        {"card": "one", "text": "荷叶挡住了纸船。"},
+        {"card": "two", "text": "小禾把纸船捞起来了。"}
+      ],
+      "accepted": ["one"],
+      "evidence": "荷叶挡住了纸船，纸船停了下来。",
+      "correctFeedback": "答对了，荷叶挡住了纸船。",
+      "retryFeedback": "再想想，是谁挡住了纸船？"
+    },
+    {
+      "id": "pond-game-4",
+      "segmentId": "pond-4",
+      "page": 4,
+      "prompt": "是谁推了一下纸船？选项一，小禾。选项二，小青蛙。",
+      "options": [
+        {"card": "one", "text": "小禾。"},
+        {"card": "two", "text": "小青蛙。"}
+      ],
+      "accepted": ["two"],
+      "evidence": "小青蛙轻轻推了一下纸船，纸船绕过了荷叶。",
+      "correctFeedback": "答对了，是小青蛙推了纸船。",
+      "retryFeedback": "再听一听，是谁轻轻推了一下纸船？"
+    },
+    {
+      "id": "pond-game-6",
+      "segmentId": "pond-6",
+      "page": 6,
+      "prompt": "小禾把纸船放在哪里晾干？选项一，石头上。选项二，荷叶上。",
+      "options": [
+        {"card": "one", "text": "石头上。"},
+        {"card": "two", "text": "荷叶上。"}
+      ],
+      "accepted": ["one"],
+      "evidence": "小禾把纸船放在石头上晾干。",
+      "correctFeedback": "答对了，小禾把纸船放在石头上。",
+      "retryFeedback": "再想想，小禾把纸船放在了哪里？"
+    }
+  ]
+}
