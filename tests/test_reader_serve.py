@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from device.reader.serve import RetryingNfc, Settings, main, run
 from device.reader.sync.replica import SyncReplica
+from device.reader.sync.reading_journal import ReadingJournal
 import test_reader_runtime
 from test_reader_loop import Source, block
 from test_spoken_question import Recognizer
@@ -108,6 +109,16 @@ class ServeTests(unittest.TestCase):
         self.assertIn(("question", "answered"), status)
         self.assertTrue(nfc.closed)
         self.assertTrue(source.closed)
+        journal = ReadingJournal(settings.state_dir / "reading-journal.sqlite3")
+        try:
+            events = journal.pending()
+        finally:
+            journal.close()
+        kinds = [event["kind"] for event in events]
+        self.assertEqual(kinds[0], "started")
+        self.assertIn("question", kinds)
+        self.assertIn("coverage", kinds)
+        self.assertEqual(kinds[-1], "ended")
 
     def test_nfc_retries_without_interrupting_the_host(self):
         now, events = [0.0], []

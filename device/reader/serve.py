@@ -29,6 +29,8 @@ from .speech.monitor import SpeechMonitor
 from .speech.sherpa_tts import SherpaTts
 from .speech.zipformer_stream import ZipformerStream
 from .sync.reader_access import ReplicaReaderAccess
+from .sync.journaled_reader import JournaledReader
+from .sync.reading_journal import ReadingJournal
 from .sync.replica import SyncReplica
 
 
@@ -236,7 +238,11 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
         if reader.manifest.get("narrationId") != settings.voice_id:
             reader.close()
             raise ValueError("narration voice mismatch")
-        return reader
+        try:
+            return JournaledReader(reader, journal, binding)
+        except BaseException:
+            reader.close()
+            raise
 
     tts = None
 
@@ -254,6 +260,8 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
         dynamic = DynamicAnswerClient(settings.api_url, token)
 
     with ExitStack() as stack:
+        journal = ReadingJournal(settings.state_dir / "reading-journal.sqlite3")
+        stack.callback(journal.close)
         pending = PendingQuestionStore(settings.state_dir / "pending.sqlite3")
         stack.callback(pending.close)
         if settings.tts:
