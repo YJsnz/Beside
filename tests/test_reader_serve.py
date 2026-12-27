@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 from device.reader.serve import RetryingNfc, Settings, main, run, upload_reading_batch
 from device.reader.dialogue.pending_questions import PendingQuestionStore
+from device.reader.dialogue.prepared_answer_player import MissingPreparedAnswer
 from device.reader.sync.replica import SyncReplica
 from device.reader.sync.reading_journal import ReadingJournal
 from device.reader.sync.authorized_journal import AuthorizedJournalView
@@ -72,6 +73,12 @@ class ServeTests(unittest.TestCase):
         self.assertEqual(Settings.load(self.config).sync_interval_seconds, 30)
 
     def test_assembled_host_scans_asks_and_resumes_with_simulated_devices(self):
+        self.check_assembled_question(audio_missing=False)
+
+    def test_assembled_host_continues_when_answer_audio_is_missing(self):
+        self.check_assembled_question(audio_missing=True)
+
+    def check_assembled_question(self, *, audio_missing):
         settings = Settings.load(self.config)
         stop = threading.Event()
         source = Source()
@@ -110,18 +117,22 @@ class ServeTests(unittest.TestCase):
 
         timer = threading.Timer(5, stop.set)
         timer.start()
+        def play(flow):
+            if audio_missing:
+                raise MissingPreparedAnswer("no matching audio")
+            answers.append(flow.answer)
         try:
             with patch("device.reader.serve.ZipformerStream", Asr), \
                  patch("device.reader.serve.Pn532Reader", return_value=nfc), \
                  patch("device.reader.serve.AlsaStreamingInput", return_value=source), \
                  patch("device.reader.serve.make_alsa_reader_factory", return_value=self.fixture.runtime.reader_factory), \
-                 patch("device.reader.serve.make_hybrid_answer_player", return_value=lambda flow: answers.append(flow.answer)):
+                 patch("device.reader.serve.make_hybrid_answer_player", return_value=play):
                 run(settings, self.replica, stop, on_status=observe)
         finally:
             timer.cancel()
-        self.assertEqual(len(answers), 1)
+        self.assertEqual(len(answers), 0 if audio_missing else 1)
         self.assertIn(("scan", "opened"), status)
-        self.assertIn(("question", "answered"), status)
+        self.assertIn(("question", "answer_audio_unavailable" if audio_missing else "answered"), status)
         self.assertTrue(nfc.closed)
         self.assertTrue(source.closed)
         journal = ReadingJournal(settings.state_dir / "reading-journal.sqlite3")

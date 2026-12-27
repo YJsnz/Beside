@@ -12,6 +12,7 @@ from test_reading_question_flow import (
 )
 from device.reader.dialogue.evidence import RetrievalStatus
 from device.reader.dialogue.pending_questions import PendingQuestionStore
+from device.reader.dialogue.prepared_answer_player import MissingPreparedAnswer
 from device.reader.dialogue.question_flow import QuestionFlowStateError, UploadBindingMismatchError
 from device.reader.dialogue.spoken_question import handle_spoken_question
 from device.reader.speech.endpoint import EndpointConfig, SpeechEndpoint
@@ -117,10 +118,20 @@ class SpokenQuestionTests(unittest.TestCase):
             self.assertTrue(self.reader.is_paused)
             self.assertFalse(self.reader.is_playing)
         result = self.ask("What color is the apple?", play_answer=play)
+        self.assertEqual(result.playback_status, "played")
         self.assertEqual(calls, [result.flow.answer])
         self.assertTrue(self.reader.is_playing)
         self.ask("Where is the moon?", event_id="missing", play_answer=play)
         self.assertEqual(len(calls), 1)
+
+    def test_missing_audio_resumes_without_claiming_playback(self):
+        def missing(flow):
+            self.assertTrue(self.reader.is_paused)
+            raise MissingPreparedAnswer("no matching recording")
+        result = self.ask("What color is the apple?", play_answer=missing)
+        self.assertTrue(result.flow.is_answered)
+        self.assertEqual(result.playback_status, "unavailable")
+        self.assertTrue(self.reader.is_playing)
 
     def test_answer_failure_restores_and_switch_does_not_resume(self):
         def fail(flow):

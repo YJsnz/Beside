@@ -19,6 +19,7 @@ from .question_flow import (
     handle_reading_question,
 )
 from .evidence import RetrievalStatus
+from .prepared_answer_player import MissingPreparedAnswer
 from ..sync.https_client import ReadingSyncError
 
 
@@ -26,6 +27,7 @@ from ..sync.https_client import ReadingSyncError
 class SpokenQuestionResult:
     capture: VoiceCaptureResult
     flow: QuestionFlowResult | None
+    playback_status: str = "not_requested"
 
 
 class _BoundReadingSession:
@@ -113,14 +115,20 @@ def handle_spoken_question(reader, recognizer, microphone, *, event_id, pending_
             else:
                 flow = handle_reading_question(reader, event_id=event_id, question=capture.question.text,
                     pending_store=pending_store, upload_binding=binding, knowledge_entries=knowledge_entries, spoken=True)
+        playback_status = "not_requested"
         if play_answer is not None and flow.is_answered:
             _assert_state_unchanged(reader, snapshot)
-            playback = play_answer(flow)
+            try:
+                playback = play_answer(flow)
+            except MissingPreparedAnswer:
+                _assert_state_unchanged(reader, snapshot)
+                return SpokenQuestionResult(capture, flow, "unavailable")
             if inspect.isawaitable(playback):
                 if inspect.iscoroutine(playback):
                     playback.close()
                 raise TypeError("play_answer must drain audio synchronously")
             _assert_state_unchanged(reader, snapshot)
-        return SpokenQuestionResult(capture, flow)
+            playback_status = "played"
+        return SpokenQuestionResult(capture, flow, playback_status)
     finally:
         bound_session.release()
