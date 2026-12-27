@@ -119,3 +119,4 @@ class FullStoryTests(unittest.TestCase):
                     self.assertEqual(len(turns), 1)
                     self.assertEqual(set(reader.coverage), {s["segmentId"] for s in segments})
                     self.assertEqual(reader.current_segment_id, segments[-1]["segmentId"])
+                    self.assertEqual(reader.reading_facts["question_count"], 3)

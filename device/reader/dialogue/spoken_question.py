@@ -95,6 +95,9 @@ def handle_spoken_question(reader, recognizer, microphone, *, event_id, pending_
         if (capture.endpoint is not EndpointState.COMPLETE
                 or capture.question.status is not QuestionStatus.ANSWER_READY):
             return SpokenQuestionResult(capture, None)
+        record_question = getattr(reader, "record_child_question", None)
+        if callable(record_question):
+            record_question(event_id)
         flow = handle_reading_question(reader, event_id=event_id, question=capture.question.text,
                                       pending_store=pending_store, upload_binding=binding,
                                       knowledge_entries=knowledge_entries, spoken=True,
