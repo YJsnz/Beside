@@ -8,9 +8,11 @@ import psycopg
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
+from .auth.routes import router as auth_router
 from .reading.routes import router as reading_router
 
 app = FastAPI(title="SYS-01")
+app.include_router(auth_router)
 app.include_router(reading_router)
 
 DB_CONNECT_TIMEOUT_SECONDS = 2
