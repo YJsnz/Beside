@@ -156,7 +156,7 @@
 - [x] FD-04 设备 · 提交家庭投递就绪回执 → 认证并校验返回的投递标识，重复确认幂等。
 - [x] FD-05 设备 · 编排投递下载与就绪回执 → 授权后复用或下载并安装，成功才确认，失败保留重试。
 - [x] FD-06 服务 · 列出设备档案有效家庭投递 → 仅返回当前设备档案的有效计划现版，分页不遗漏。
-- [ ] FD-07 设备 · 分页获取家庭投递列表 → 校验响应及游标，拒绝重复或异常数据。
+- [x] FD-07 设备 · 分页获取家庭投递列表 → 校验响应及游标，拒绝重复或异常数据。
 - [ ] FD-08 设备 · 轮询并自动准备家庭投递 → 逐项授权下载和独立回执，失败可重试且可停止。
 - [ ] R25-02 设备 · 收到分配后自动预下载 → 已有同版资源时复用，每个投递独立回执。
 - [ ] R25-03 设备 · 断点续传 → 中断下载后恢复已验证部分，校验成功才报告就绪。
@@ -609,6 +609,7 @@
 | 2026-12-27 | FD-04 | Windows、模拟 HTTPS | python -B -m unittest test_delivery_ack test_pack_client -q 共 94 项通过。验证回执请求、身份匹配、错误脱敏和有界读取。 |
 | 2026-12-27 | FD-05 | Windows、模拟 HTTPS、本地临时书库 | python -B -m unittest test_delivery_prepare test_delivery_ack test_download_install test_asset_download test_pack_client -q 共 183 项，6 项符号链接测试跳过，其余通过。验证授权、续传、安装及独立回执。 |
 | 2026-12-27 | FD-06 | Windows、FastAPI、临时 PostgreSQL | python -B -m unittest test_family_delivery_list test_family_delivery_ack test_family_delivery_manifest -q 共 52 项通过。验证分页、隔离、并发撤销换版及有界锁。 |
+| 2026-12-27 | FD-07 | Windows、模拟 HTTPS | python -B -m unittest test_delivery_list test_delivery_ack test_pack_client -q 共 141 项通过。验证分页结构、游标、路径标识和失败脱敏。 |
 | 2026-12-27 | P01-02 | Windows、FastAPI、临时 PostgreSQL | PLAN-01 与 PLAN-02 的 26 项测试通过，核对监护、书包、页段、日期及幂等创建接口。 |
 
 ## 首次推送的提交编号对照
