@@ -36,7 +36,9 @@ _ENVELOPE_KEYS = frozenset(
         "payload",
     )
 )
-_STARTED_KEYS = frozenset(("pack_id", "assignment_id"))
+_STARTED_KEYS = frozenset(
+    ("pack_id", "assignment_id", "family_delivery_id")
+)
 _PROGRESS_KEYS = frozenset(("segment_id", "offset_ms", "effective_ms"))
 
 # Opaque service-issued IDs: printable, non-whitespace ASCII, length bounded.
@@ -147,12 +149,23 @@ def _validate_event(raw):
         pack_id = payload["pack_id"]
         if not _is_safe_id(pack_id):
             return None
+        has_assignment = "assignment_id" in payload
+        has_family_delivery = "family_delivery_id" in payload
+        if has_assignment and has_family_delivery:
+            # An explicit class assignment and an explicit family delivery are
+            # mutually exclusive authorization sources.
+            return None
         normalized_payload = {"pack_id": pack_id}
-        if "assignment_id" in payload:
+        if has_assignment:
             assignment_id = payload["assignment_id"]
             if not _is_safe_id(assignment_id):
                 return None
             normalized_payload["assignment_id"] = assignment_id
+        elif has_family_delivery:
+            family_delivery_id = payload["family_delivery_id"]
+            if not _is_safe_id(family_delivery_id):
+                return None
+            normalized_payload["family_delivery_id"] = family_delivery_id
     elif kind in ("progress", "ended"):
         if seq <= 1 or seq > MAX_SEQ:
             return None
@@ -264,10 +277,19 @@ def _process_event(conn, device_id, event, allow_free_pack, credential_id=None):
         return "retry"
 
 
-def _lock_active_context(cur, device_id, profile_id):
+def _lock_active_context_row(cur, device_id, profile_id):
+    """Lock and return the active device/binding/profile context row.
+
+    The context rows are locked ``FOR SHARE`` rather than ``FOR UPDATE`` so
+    revocation/context updates are still serialized while remaining compatible
+    with the family-plan services' shared device/profile locks.  This avoids a
+    lock-order cycle between reading-event ingestion (which locks the plan
+    after the profile) and plan revision/cancellation (which locks the plan
+    first and then shares the profile).
+    """
     cur.execute(
         """
-        SELECT d.id, b.id, p.child_id
+        SELECT d.id, b.id, p.child_id, b.family_id
           FROM devices d
           JOIN device_bindings b
             ON b.device_id = d.id AND b.ended_at IS NULL
@@ -278,14 +300,25 @@ def _lock_active_context(cur, device_id, profile_id):
          WHERE d.id = %s
            AND p.id = %s
            AND d.state = 'ready'
-         FOR UPDATE OF d, b, p
+         FOR SHARE OF d, b, p
         """,
         (device_id, profile_id),
     )
-    row = cur.fetchone()
+    return cur.fetchone()
+
+
+def _lock_active_context(cur, device_id, profile_id):
+    row = _lock_active_context_row(cur, device_id, profile_id)
     if row is None:
         raise _EventOutcome("forbidden")
     return row[2]
+
+
+def _resolve_active_context(cur, device_id, profile_id):
+    row = _lock_active_context_row(cur, device_id, profile_id)
+    if row is None:
+        raise _EventOutcome("forbidden")
+    return row[2], row[3]
 
 
 def _require_active_credential(cur, credential_id, device_id, profile_id):
@@ -358,11 +391,192 @@ def _find_authorized_assignment(cur, child_id, pack_id, assignment_id):
     return cur.fetchone() is not None
 
 
-def _load_session_for_start(cur, session_id):
+def _lock_family_plan_for_delivery(
+    cur, profile_id, child_id, family_id, pack_id, delivery_id
+):
+    """Lock the delivery's family plan first, matching plan service order.
+
+    The delivery row itself is deliberately not locked in this statement; it
+    is re-read and locked only after the plan shared lock is held so a
+    concurrent revision or cancellation cannot commit between the plan lock
+    and the final status/revision checks.
+    """
     cur.execute(
         """
-        SELECT profile_id, child_id, pack_id, assignment_id, started_at
-          FROM reading_sessions
+        SELECT p.id
+          FROM family_plan_deliveries AS d
+          JOIN family_plans AS p
+            ON p.id = d.family_plan_id
+           AND p.family_id = d.family_id
+           AND p.child_id = d.child_id
+         WHERE d.id = %s
+           AND d.profile_id = %s
+           AND d.child_id = %s
+           AND d.family_id = %s
+           AND d.pack_id = %s
+         FOR SHARE OF p
+        """,
+        (delivery_id, profile_id, child_id, family_id, pack_id),
+    )
+    row = cur.fetchone()
+    if row is None:
+        raise _EventOutcome("forbidden")
+    return row[0]
+
+
+def _latest_family_plan_revision(cur, plan_id):
+    cur.execute(
+        """
+        SELECT max(r.revision)
+          FROM family_plan_revisions AS r
+         WHERE r.family_plan_id = %s
+        """,
+        (plan_id,),
+    )
+    row = cur.fetchone()
+    if row is None or row[0] is None:
+        raise _EventOutcome("forbidden")
+    return row[0]
+
+
+def _require_family_delivery_start(
+    cur, profile_id, child_id, family_id, pack_id, delivery_id
+):
+    plan_id = _lock_family_plan_for_delivery(
+        cur, profile_id, child_id, family_id, pack_id, delivery_id
+    )
+    cur.execute(
+        """
+        SELECT p.id, p.status, d.status, d.revision
+          FROM family_plan_deliveries AS d
+          JOIN family_plans AS p
+            ON p.id = d.family_plan_id
+           AND p.family_id = d.family_id
+           AND p.child_id = d.child_id
+          JOIN family_plan_revisions AS r
+            ON r.family_plan_id = d.family_plan_id
+           AND r.revision = d.revision
+           AND r.family_id = d.family_id
+           AND r.child_id = d.child_id
+           AND r.pack_id = d.pack_id
+         WHERE d.id = %s
+           AND p.id = %s
+           AND d.profile_id = %s
+           AND d.child_id = %s
+           AND d.family_id = %s
+           AND d.pack_id = %s
+         FOR SHARE OF p, d, r
+        """,
+        (
+            delivery_id,
+            plan_id,
+            profile_id,
+            child_id,
+            family_id,
+            pack_id,
+        ),
+    )
+    delivery = cur.fetchone()
+    if delivery is None:
+        raise _EventOutcome("forbidden")
+    _, plan_status, delivery_status, revision = delivery
+    if plan_status != "active":
+        raise _EventOutcome("forbidden")
+    if delivery_status != "ready":
+        raise _EventOutcome("forbidden")
+    if _latest_family_plan_revision(cur, plan_id) != revision:
+        raise _EventOutcome("forbidden")
+    return plan_id, revision
+
+
+def _revalidate_family_session_source(
+    cur,
+    profile_id,
+    child_id,
+    family_id,
+    pack_id,
+    family_plan_id,
+    family_plan_revision,
+):
+    """Reauthorize a stored family session source against current state.
+
+    The stored plan is locked first, then the exact delivery/revision rows are
+    re-read and locked and the plan status, delivery readiness and latest
+    revision are re-confirmed.  There is no fallback to another source.
+    """
+    if family_plan_id is None or family_plan_revision is None:
+        raise _EventOutcome("forbidden")
+    cur.execute(
+        """
+        SELECT p.id, p.status
+          FROM family_plans AS p
+         WHERE p.id = %s
+           AND p.family_id = %s
+           AND p.child_id = %s
+         FOR SHARE OF p
+        """,
+        (family_plan_id, family_id, child_id),
+    )
+    plan = cur.fetchone()
+    if plan is None or plan[1] != "active":
+        raise _EventOutcome("forbidden")
+
+    cur.execute(
+        """
+        SELECT p.status, d.status, d.revision
+          FROM family_plan_deliveries AS d
+          JOIN family_plans AS p
+            ON p.id = d.family_plan_id
+           AND p.family_id = d.family_id
+           AND p.child_id = d.child_id
+          JOIN family_plan_revisions AS r
+            ON r.family_plan_id = d.family_plan_id
+           AND r.revision = d.revision
+           AND r.family_id = d.family_id
+           AND r.child_id = d.child_id
+           AND r.pack_id = d.pack_id
+         WHERE d.family_plan_id = %s
+           AND d.revision = %s
+           AND d.profile_id = %s
+           AND d.child_id = %s
+           AND d.family_id = %s
+           AND d.pack_id = %s
+         FOR SHARE OF p, d, r
+        """,
+        (
+            family_plan_id,
+            family_plan_revision,
+            profile_id,
+            child_id,
+            family_id,
+            pack_id,
+        ),
+    )
+    delivery = cur.fetchone()
+    if delivery is None:
+        raise _EventOutcome("forbidden")
+    plan_status, delivery_status, revision = delivery
+    if plan_status != "active" or delivery_status != "ready":
+        raise _EventOutcome("forbidden")
+    if revision != family_plan_revision:
+        raise _EventOutcome("forbidden")
+    if (
+        _latest_family_plan_revision(cur, family_plan_id)
+        != family_plan_revision
+    ):
+        raise _EventOutcome("forbidden")
+
+
+def _load_session_for_start(cur, session_id):
+    # ``to_jsonb`` keeps this compatible with pre-family-plan schemas where
+    # the optional family source columns do not exist yet.
+    cur.execute(
+        """
+        SELECT profile_id, child_id, pack_id, assignment_id,
+               to_jsonb(rs) ->> 'family_plan_id',
+               (to_jsonb(rs) ->> 'family_plan_revision')::integer,
+               started_at
+          FROM reading_sessions AS rs
          WHERE id = %s
          FOR UPDATE
         """,
@@ -384,11 +598,23 @@ def _require_free_pack(conn, device_id, profile_id, pack_id, allow_free_pack):
         raise _EventOutcome("forbidden")
 
 
-def _started_event(conn, cur, device_id, profile_id, child_id, event, allow_free_pack):
+def _started_event(
+    conn,
+    cur,
+    device_id,
+    profile_id,
+    child_id,
+    event,
+    allow_free_pack,
+    family_id=None,
+):
     session_id = event["session_id"]
     payload = event["payload"]
     pack_id = payload["pack_id"]
     requested_assignment_id = payload.get("assignment_id")
+    requested_family_delivery_id = payload.get("family_delivery_id")
+    requested_family_plan_id = None
+    requested_family_plan_revision = None
 
     cur.execute(
         "SELECT id FROM story_packs WHERE id = %s FOR SHARE",
@@ -397,7 +623,21 @@ def _started_event(conn, cur, device_id, profile_id, child_id, event, allow_free
     if cur.fetchone() is None:
         raise _EventOutcome("forbidden")
 
-    if requested_assignment_id is not None:
+    if requested_family_delivery_id is not None:
+        if family_id is None:
+            raise _EventOutcome("forbidden")
+        (
+            requested_family_plan_id,
+            requested_family_plan_revision,
+        ) = _require_family_delivery_start(
+            cur,
+            profile_id,
+            child_id,
+            family_id,
+            pack_id,
+            requested_family_delivery_id,
+        )
+    elif requested_assignment_id is not None:
         if not _find_authorized_assignment(
             cur, child_id, pack_id, requested_assignment_id
         ):
@@ -412,27 +652,57 @@ def _started_event(conn, cur, device_id, profile_id, child_id, event, allow_free
 
     session = _load_session_for_start(cur, session_id)
     if session is None:
-        cur.execute(
-            """
-            INSERT INTO reading_sessions
-                (id, profile_id, child_id, pack_id, assignment_id, started_at)
-            VALUES (%s, %s, %s, %s, %s, %s)
-            ON CONFLICT (id) DO NOTHING
-            """,
-            (
-                session_id,
-                profile_id,
-                child_id,
-                pack_id,
-                requested_assignment_id,
-                event["occurred_at"],
-            ),
-        )
+        if requested_family_plan_id is not None:
+            cur.execute(
+                """
+                INSERT INTO reading_sessions
+                    (id, profile_id, child_id, pack_id, assignment_id,
+                     family_plan_id, family_plan_revision, started_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT DO NOTHING
+                """,
+                (
+                    session_id,
+                    profile_id,
+                    child_id,
+                    pack_id,
+                    requested_assignment_id,
+                    requested_family_plan_id,
+                    requested_family_plan_revision,
+                    event["occurred_at"],
+                ),
+            )
+        else:
+            cur.execute(
+                """
+                INSERT INTO reading_sessions
+                    (id, profile_id, child_id, pack_id, assignment_id,
+                     started_at)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                ON CONFLICT DO NOTHING
+                """,
+                (
+                    session_id,
+                    profile_id,
+                    child_id,
+                    pack_id,
+                    requested_assignment_id,
+                    event["occurred_at"],
+                ),
+            )
         session = _load_session_for_start(cur, session_id)
         if session is None:
             raise _EventOutcome("retry")
 
-    s_profile, s_child, s_pack, s_assignment, s_started = session
+    (
+        s_profile,
+        s_child,
+        s_pack,
+        s_assignment,
+        s_family_plan,
+        s_family_revision,
+        s_started,
+    ) = session
     if s_profile != profile_id:
         raise _EventOutcome("forbidden")
     if s_child != child_id:
@@ -440,6 +710,10 @@ def _started_event(conn, cur, device_id, profile_id, child_id, event, allow_free
     if s_pack != pack_id:
         raise _EventOutcome("conflict")
     if s_assignment != requested_assignment_id:
+        raise _EventOutcome("conflict")
+    if s_family_plan != requested_family_plan_id:
+        raise _EventOutcome("conflict")
+    if s_family_revision != requested_family_plan_revision:
         raise _EventOutcome("conflict")
     if _as_utc(s_started) != event["occurred_at"]:
         raise _EventOutcome("conflict")
@@ -453,12 +727,15 @@ def _non_started_event(
     conn=None,
     device_id=None,
     allow_free_pack=None,
+    family_id=None,
 ):
     session_id = event["session_id"]
     cur.execute(
         """
-        SELECT profile_id, child_id, pack_id, assignment_id
-          FROM reading_sessions
+        SELECT profile_id, child_id, pack_id, assignment_id,
+               to_jsonb(rs) ->> 'family_plan_id',
+               (to_jsonb(rs) ->> 'family_plan_revision')::integer
+          FROM reading_sessions AS rs
          WHERE id = %s
          FOR UPDATE
         """,
@@ -472,7 +749,23 @@ def _non_started_event(
     if session[1] != child_id:
         raise _EventOutcome("conflict")
     pack_id, assignment_id = session[2], session[3]
-    if assignment_id is None:
+    family_plan_id, family_plan_revision = session[4], session[5]
+    if family_plan_id is not None or family_plan_revision is not None:
+        # Family sessions are reauthorized against the current plan,
+        # delivery, revision and active device context on every event.
+        # There is deliberately no fallback to free or assignment sources.
+        if family_id is None:
+            raise _EventOutcome("forbidden")
+        _revalidate_family_session_source(
+            cur,
+            profile_id,
+            child_id,
+            family_id,
+            pack_id,
+            family_plan_id,
+            family_plan_revision,
+        )
+    elif assignment_id is None:
         # Free-reading sessions carry no assignment.  Recheck the pack grant
         # inside this event transaction so a revoked or future-dated grant
         # stops any further progress/question/ended uploads.  Default deny.
@@ -508,7 +801,23 @@ def _recompute_summary(cur, session_id):
         """,
         (session_id,),
     )
-    summary = replay_events(cur.fetchall(), started_at=started_at)
+    # The summary projection only validates the started pack envelope; the
+    # family delivery source is authorization metadata stored on the event
+    # payload and session, so normalize that started shape for replay without
+    # altering the persisted wire payload.
+    summary_rows = []
+    for row in cur.fetchall():
+        seq, kind, occurred_at, payload = row
+        if (
+            kind == "started"
+            and isinstance(payload, dict)
+            and set(payload.keys()) == {"pack_id", "family_delivery_id"}
+            and _is_safe_id(payload["pack_id"])
+            and _is_safe_id(payload["family_delivery_id"])
+        ):
+            payload = {"pack_id": payload["pack_id"]}
+        summary_rows.append((seq, kind, occurred_at, payload))
+    summary = replay_events(summary_rows, started_at=started_at)
 
     cur.execute(
         """
@@ -582,7 +891,9 @@ def _process_event_tx(
 ):
     profile_id = event["profile_id"]
     with conn.cursor() as cur:
-        child_id = _lock_active_context(cur, device_id, profile_id)
+        child_id, family_id = _resolve_active_context(
+            cur, device_id, profile_id
+        )
         if credential_id is not None:
             _require_active_credential(
                 cur, credential_id, device_id, profile_id
@@ -597,6 +908,7 @@ def _process_event_tx(
                 child_id,
                 event,
                 allow_free_pack,
+                family_id=family_id,
             )
         else:
             _non_started_event(
@@ -607,6 +919,7 @@ def _process_event_tx(
                 conn=conn,
                 device_id=device_id,
                 allow_free_pack=allow_free_pack,
+                family_id=family_id,
             )
 
         stored_payload = _canonical_json(event["payload"])
