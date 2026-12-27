@@ -130,7 +130,7 @@
 
 ### P01 手动家庭计划
 
-- [ ] P01-01 服务 · 建立家庭计划、修订与投递关系 → 无班级也能建计划，跨儿童与双任务来源被拒绝。
+- [x] P01-01 服务 · 建立家庭计划、修订与投递关系 → 无班级也能建计划，跨儿童与双任务来源被拒绝。
 - [ ] P01-02 服务 · 创建计划接口 → 核对监护人、书包、页段与日期，重复提交返回同一计划。
 - [ ] P01-03 家长 · 手动选书并安排日期 → 未入班即可保存并重新打开计划。
 - [ ] P01-04 家长 · 修改计划 → 保存新修订，过期编辑提示冲突，原阅读记录仍指向旧版本。
@@ -576,6 +576,7 @@
 | 2026-12-27 | Q-04 | Windows、SQLite | python -B -m unittest test_question_context_store test_question_sync test_pending_questions -q 共 45 项通过。验证旧库、重启、上下文冲突、外键与事务回滚、跨孩子隔离。 |
 | 2026-12-27 | Q-05 | Windows、离线阅读器、SQLite | python -B -m unittest test_reading_question_flow test_offline_reader -q 共 24 项通过。验证实际阅读入口、命中与待答、会话切换、退出、上下文与存储失败。播放和联网未触发。 |
 | 2026-12-27 | R03-02 | Windows、FastAPI、SQLite、临时 PostgreSQL | python -B -m unittest test_question_end_to_end -v 共 6 项通过。验证响应丢失重试只建一条工单、家庭与教学许可分流、撤销授权和凭据后保留队列。HTTP 使用进程内传输。 |
+| 2026-12-27 | P01-01 | Windows、临时 PostgreSQL | python -B -m unittest test_family_plan_schema -v 共 6 项通过。验证空库迁移、无班级计划、跨家庭和书包拒绝、修订不可变、投递去重与取消、阅读来源互斥及旧来源兼容。 |
 
 ## 首次推送的提交编号对照
 
