@@ -52,6 +52,7 @@
 - [x] READ-27 语音 · 接入同步参考的回声消除 → 使用本地 SpeexDSP 处理等长采集与播放参考，验证合成回声衰减和无参考直通，拒绝错帧。
 - [x] READ-28 语音 · 建立带时间戳的播放参考缓冲 → 支持不同播放采样率和声道，按采集时间提取 16 kHz 单声道参考，缺口时返回不可用，验证边界与内存上限。
 - [x] READ-29 语音 · 提供可测延迟的 ALSA 播放端 → 通过 ALSA 延迟估计写入播放参考，暂停和异常清理参考，使用 K1 Mini null 设备验证生命周期。
+- [x] READ-30 语音 · 获取带时间戳的 ALSA 采集块 → 非阻塞采集支持取消和超时，估计采集末帧时间，使用 null 设备和模拟延迟验证。
 - [ ] READ-10 真机 · 验收选定童声与主动问答 → 获授权的同音色全文和动态语音可用后，现场确认完整性、音色及延迟。
 
 ## 工程准备
@@ -791,6 +792,7 @@
 | 2026-12-28 | READ-27 | Windows、K1 Mini Ubuntu 24.04.5 | Windows 输入测试通过，原生测试因缺库跳过；K1 的 test_speech_echo.py 4 项通过，合成延迟回声衰减超过 8 dB。实际同步参考与双讲待验证。 |
 | 2026-12-28 | READ-28 | Windows、K1 Mini Ubuntu 24.04.5 | test_playback_reference.py 3 项通过，覆盖声道转换、采样率、缺口、过期及非法时间。 |
 | 2026-12-28 | READ-29 | Windows、K1 Mini Ubuntu 24.04.5 | test_alsa_reference_output.py 通过，K1 的 ALSA null 验证生命周期；模拟延迟、失败和参考清理通过。物理延迟待测。 |
+| 2026-12-28 | READ-30 | Windows、K1 Mini Ubuntu 24.04.5 | test_alsa_reference_input.py 通过，K1 的 null 采集、模拟延迟、取消和异常清理通过。实物时钟待测。 |
 
 ## 首次推送的提交编号对照
 

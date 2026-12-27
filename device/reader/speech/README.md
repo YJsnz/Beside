@@ -47,3 +47,5 @@
 `PlaybackReference` 保存带单调时钟出声时间的有限播放片段，支持多声道混合和按 16 kHz 采集时间轴取样。缺口返回 `None`，设备重置后应清空。时间戳须来自经过校准的输出与采集时钟；目前没有从 `aplay` 写入时刻推断出声时间。采样使用零阶保持，实际声卡的漂移和延迟仍需测量。
 
 可选 `NativeAlsaReferenceOutput` 可作为 `make_alsa_reader_factory(output_factory=...)` 的输出工厂，通过 ALSA `snd_pcm_delay` 估计播放参考时间。可用 `functools.partial` 绑定共享参考缓冲及经测量的输出偏移。设备异常或延迟不可用时清空参考。K1 Mini 的 ALSA `null` 已验证写入、暂停、恢复和关闭，真实声卡延迟、声学传播与漂移仍需校准。默认输出仍使用原有 `aplay`。接口依据 [ALSA PCM 文档](https://www.alsa-project.org/alsa-doc/alsa-lib/group___p_c_m.html)。
+
+`NativeAlsaTimedInput` 使用非阻塞 ALSA 采集 16 kHz 单声道块，依据采集延迟估计 `last_capture_end`。延迟不可用时为 `None`，取消或故障会关闭设备。`capture_offset` 仅用于实测校准。K1 Mini 的 `null` 验证了采集生命周期，物理时钟偏差仍需声卡实测。
