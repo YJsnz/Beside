@@ -46,6 +46,13 @@ class SyncReplica:
                               (kind, item_id)).fetchone()
         return json.loads(row[0]) if row else None
 
+    def items(self, kind):
+        if kind not in KINDS:
+            raise ValueError("unknown synchronization kind")
+        rows = self.db.execute("SELECT item_id, payload FROM replica_items WHERE kind=? ORDER BY item_id",
+                               (kind,)).fetchall()
+        return [(key, json.loads(payload)) for key, payload in rows]
+
     def apply(self, page):
         """Apply one delta or complete replacement snapshot, then advance the cursor."""
         if (not isinstance(page, dict) or set(page) != {"version", "scope", "mode", "fromCursor", "nextCursor", "changes"}
