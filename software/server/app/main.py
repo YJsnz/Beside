@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
 from .auth.routes import router as auth_router
+from .catalog.asset_routes import router as asset_router
 from .catalog.manifest_routes import router as manifest_router
 from .devices.profile_routes import router as device_profiles_router
 from .devices.unbinding_routes import router as device_unbinding_router
@@ -19,6 +20,7 @@ from .reading.routes import router as reading_router
 
 app = FastAPI(title="SYS-01")
 app.include_router(auth_router)
+app.include_router(asset_router)
 app.include_router(manifest_router)
 app.include_router(device_profiles_router)
 app.include_router(device_unbinding_router)
