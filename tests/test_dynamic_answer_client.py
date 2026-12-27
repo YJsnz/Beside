@@ -1,6 +1,7 @@
 """Device dynamic answering uses scoped text and protects reading state."""
 
 import json
+from dataclasses import replace
 import unittest
 
 from device.reader.dialogue.dynamic_client import DynamicAnswerClient
@@ -90,6 +91,17 @@ class DynamicClientTests(unittest.TestCase):
         self.assertEqual(self.requests, [])
         with self.assertRaises(https.ClientConfigurationError):
             DynamicAnswerClient("http://example.invalid", lambda: "token")
+
+    def test_family_scope_is_sent_and_conflicting_source_is_rejected(self):
+        binding = replace(self.binding, assignment_id=None, family_delivery_id="delivery")
+        client = self.client()
+        client.ask(self.reader, binding, "纸船为什么漂走")
+        self.assertEqual(self.requests[0][3]["delivery_id"], "delivery")
+        self.assertNotIn("assignment_id", self.requests[0][3])
+        client.delivery_id = "other"
+        with self.assertRaises(https.RequestValidationError):
+            client.ask(self.reader, binding, "纸船为什么漂走")
+        self.assertEqual(len(self.requests), 1)
 
     def test_oversized_context_falls_back_without_network(self):
         self.reader._manifest["segments"][0]["text"] = "风" * 2401

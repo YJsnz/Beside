@@ -6,7 +6,8 @@ import json
 from contracts.reader_context import source_sentences
 from ..sync import https_client as https
 from .evidence import EvidenceMatch, RetrievalResult, RetrievalStatus
-from .question_flow import _assert_state_unchanged, _capture_reader_state, _verify_upload_binding, coerce_upload_binding
+from .question_flow import (_assert_state_unchanged, _capture_reader_state, _verify_upload_binding,
+                            coerce_upload_binding, source_delivery_id, UploadBindingError)
 from .reader_context import capture_reader_context
 
 
@@ -32,8 +33,10 @@ class DynamicAnswerClient:
         snapshot = _capture_reader_state(reader)
         binding = coerce_upload_binding(binding)
         _verify_upload_binding(binding, snapshot)
-        if binding.assignment_id is not None and self.delivery_id is not None:
-            raise https.RequestValidationError("conflicting reading sources")
+        try:
+            delivery_id = source_delivery_id(binding, self.delivery_id)
+        except UploadBindingError:
+            raise https.RequestValidationError("conflicting reading sources") from None
         try:
             context = capture_reader_context(reader, question)
         except ValueError:
@@ -44,8 +47,8 @@ class DynamicAnswerClient:
                    "read_segment_ids": [sid for sid in evidence if sid != snapshot.current_segment_id][:64]}
         if binding.assignment_id is not None:
             payload["assignment_id"] = binding.assignment_id
-        if self.delivery_id is not None:
-            payload["delivery_id"] = self.delivery_id
+        if delivery_id is not None:
+            payload["delivery_id"] = delivery_id
         raw = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
         headers = {"Authorization": "Bearer " + self.http._obtain_token(),
                    "Content-Type": "application/json", "Accept": "application/json"}

@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 import unittest
 
 from device.reader.dialogue.knowledge_cache import KnowledgeCache
@@ -66,3 +67,13 @@ class KnowledgeCacheTests(unittest.TestCase):
         self.response["entries"] = [dict(ENTRY, quote="不存在的内容")]
         with self.assertRaises(ResponseValidationError):
             self.cache.refresh(self.binding, MANIFEST)
+
+    def test_family_cache_isolated_from_free_and_other_deliveries(self):
+        family = replace(self.binding, family_delivery_id="delivery")
+        self.cache.refresh(family, MANIFEST)
+        self.assertEqual(self.sent[-1]["delivery_id"], "delivery")
+        self.assertEqual(self.cache.get(family, authorized=True), (ENTRY,))
+        self.assertEqual(self.cache.get(self.binding, authorized=True), ())
+        self.assertEqual(self.cache.get(replace(family, family_delivery_id="other"), authorized=True), ())
+        with self.assertRaises(ValueError):
+            self.cache.refresh(family, MANIFEST, delivery_id="other")

@@ -5,7 +5,7 @@ import time
 
 from ..sync import https_client as https
 from .evidence import EvidenceIndex
-from .question_flow import UploadBinding
+from .question_flow import UploadBinding, source_delivery_id
 
 
 class KnowledgeCache:
@@ -22,8 +22,7 @@ class KnowledgeCache:
 
     @staticmethod
     def _scope(binding, delivery_id):
-        if not isinstance(binding, UploadBinding) or (binding.assignment_id and delivery_id):
-            raise ValueError("invalid knowledge scope")
+        delivery_id = source_delivery_id(binding, delivery_id)
         return json.dumps([binding.child_id, binding.profile_id, binding.pack_id, binding.book_id,
             binding.edition_id, binding.pack_revision, binding.assignment_id, delivery_id], separators=(",", ":"))
 
@@ -32,6 +31,7 @@ class KnowledgeCache:
         self.db.commit()
 
     def refresh(self, binding, manifest, *, delivery_id=None):
+        delivery_id = source_delivery_id(binding, delivery_id)
         scope = self._scope(binding, delivery_id)
         payload = {"profile_id": binding.profile_id, "pack_id": binding.pack_id}
         if binding.assignment_id:

@@ -218,6 +218,19 @@ class UploadBinding:
 QuestionUploadBinding = UploadBinding
 
 
+def source_delivery_id(binding: UploadBinding, delivery_id: Optional[str] = None) -> Optional[str]:
+    """Resolve the legacy explicit delivery argument without changing source scope."""
+    if not isinstance(binding, UploadBinding):
+        raise UploadBindingError("invalid upload binding")
+    if delivery_id is not None:
+        _require_text(delivery_id, "delivery_id", UploadBindingError)
+    if (binding.assignment_id is not None and delivery_id is not None
+            or binding.family_delivery_id is not None and delivery_id is not None
+            and binding.family_delivery_id != delivery_id):
+        raise UploadBindingError("conflicting reading sources")
+    return binding.family_delivery_id or delivery_id
+
+
 _BINDING_ALIASES = {
     "child_id": "child_id",
     "childId": "child_id",
