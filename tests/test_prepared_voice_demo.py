@@ -3,8 +3,10 @@
 from contextlib import closing
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 import wave
@@ -15,10 +17,10 @@ from lab.voice.build_prepared_demo import (
 )
 from lab.voice.loop_check import approved_knowledge
 from device.reader.dialogue.pending_questions import PendingQuestionStore
-from device.reader.dialogue.prepared_answer_player import PreparedAnswerPlayer
+from device.reader.dialogue.prepared_answer_player import PreparedAnswerError
 from device.reader.dialogue.prepared_pack import load_prepared_answers
-from device.reader.dialogue.question_flow import UploadBinding
-from device.reader.dialogue.tts_answer_player import current_answer_guard
+from device.reader.dialogue.prepared_voice import DEFAULT_PREPARED_VOICE_ID, make_prepared_answer_player
+from device.reader.dialogue.question_flow import QuestionFlowStateError, UploadBinding
 from device.reader.library.installer import PackInstaller
 from device.reader.session.offline_reader import OfflineReader
 from device.reader.speech.endpoint import EndpointConfig, SpeechEndpoint
@@ -33,6 +35,7 @@ class DemoTests(unittest.TestCase):
         self.pack = PackInstaller(self.root / "library").install(self.zip)
 
     def test_reference_and_continuous_excerpt(self):
+        self.assertEqual(DEFAULT_PREPARED_VOICE_ID, VOICE_ID)
         with zipfile.ZipFile(self.zip) as archive:
             raw = archive.read("audio/body.wav")
             self.assertEqual(raw, (REFERENCE / "approved-storyteller.wav").read_bytes())
@@ -73,8 +76,7 @@ class DemoTests(unittest.TestCase):
                     self.assertTrue(reader.is_paused)
                     return len(data)
                 answer_output.write.side_effect = write_answer
-                player = PreparedAnswerPlayer(self.pack.root, records, voice_id=VOICE_ID,
-                    is_current=current_answer_guard(reader), output_factory=Mock(return_value=answer_output))
+                player = make_prepared_answer_player(reader, output_factory=Mock(return_value=answer_output))
                 result = reader.handle_spoken_question(recognizer, microphone, event_id="demo-question",
                     pending_store=pending, upload_binding=binding, knowledge_entries=knowledge,
                     endpoint_factory=endpoint, play_answer=player)
@@ -84,6 +86,32 @@ class DemoTests(unittest.TestCase):
                 answer_output.close.assert_called_once()
                 reader.step()
                 self.assertGreater(reader.position_frames, before)
+
+    def test_factory_rejects_unselected_voice_and_changed_context(self):
+        output = Mock()
+        with OfflineReader(library_root=self.root / "library", book_id=BOOK_ID, edition_id=EDITION_ID,
+                pack_revision=1, child_id="demo-child", session_id="demo-session",
+                sqlite_path=self.root / "progress.sqlite3", sink=lambda data: len(data)) as reader:
+            with self.assertRaises(PreparedAnswerError):
+                make_prepared_answer_player(reader, voice_id="other")
+            player = make_prepared_answer_player(reader, output_factory=output)
+            flow = SimpleNamespace(is_answered=True, answer=ANSWER, child_id="other-child",
+                book_id=BOOK_ID, edition_id=EDITION_ID, pack_revision=1,
+                session_id="demo-session", segment_id="seg-001")
+            with self.assertRaises(QuestionFlowStateError):
+                player(flow)
+            output.assert_not_called()
+
+    @unittest.skipUnless(os.environ.get("BESIDE_PREPARED_ALSA_NULL"), "K1 ALSA null check required")
+    def test_factory_plays_through_alsa_null(self):
+        with OfflineReader(library_root=self.root / "library", book_id=BOOK_ID, edition_id=EDITION_ID,
+                pack_revision=1, child_id="demo-child", session_id="demo-session",
+                sqlite_path=self.root / "progress.sqlite3", sink=lambda data: len(data)) as reader:
+            player = make_prepared_answer_player(reader, device="null")
+            flow = SimpleNamespace(is_answered=True, answer=ANSWER, child_id="demo-child",
+                book_id=BOOK_ID, edition_id=EDITION_ID, pack_revision=1,
+                session_id="demo-session", segment_id="seg-001")
+            player(flow)
 
     def test_observed_live_transcript_is_a_test_only_alias(self):
         binding = UploadBinding("demo-child", BOOK_ID, EDITION_ID, 1, "demo-profile", "demo-pack")

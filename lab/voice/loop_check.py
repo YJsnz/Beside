@@ -21,8 +21,7 @@ from content.storypack.compiler.build_sample import build_sample
 from device.reader.adapters.alsa_output import AlsaPcmOutput
 from device.reader.adapters.alsa_stream import AlsaStreamingInput
 from device.reader.dialogue.pending_questions import PendingQuestionStore
-from device.reader.dialogue.prepared_answer_player import PreparedAnswerPlayer
-from device.reader.dialogue.prepared_pack import load_prepared_answers
+from device.reader.dialogue.prepared_voice import make_prepared_answer_player
 from device.reader.dialogue.question_flow import UploadBinding
 from device.reader.dialogue.tts_answer_player import TtsAnswerPlayer, current_answer_guard
 from device.reader.library.installer import PackInstaller
@@ -52,7 +51,7 @@ def run(model, device, tts_root=None, speaker=10, approved_voice=False):
                                 "只船飘向哪里", "只穿漂向哪里"],
                   "answer": answer, "quote": answer}]
     if approved_voice:
-        from lab.voice.build_prepared_demo import BOOK_ID, EDITION_ID, VOICE_ID
+        from lab.voice.build_prepared_demo import BOOK_ID, EDITION_ID
         script = {"bookId": BOOK_ID, "editionId": EDITION_ID, "packRevision": 1}
         knowledge = approved_knowledge()
     binding = UploadBinding("test-child", script["bookId"], script["editionId"],
@@ -84,7 +83,7 @@ def run(model, device, tts_root=None, speaker=10, approved_voice=False):
             build_demo(pack)
         else:
             build_sample(output_path=pack)
-        installed = PackInstaller(temp / "library").install(pack)
+        PackInstaller(temp / "library").install(pack)
         with closing(PendingQuestionStore(str(temp / "pending.sqlite3"))) as pending:
             tts_context = (SherpaTts(tts_root / "venv/bin/python", tts_root / "vits-icefall-zh-aishell3",
                                      speaker=speaker) if tts_root else nullcontext())
@@ -99,8 +98,7 @@ def run(model, device, tts_root=None, speaker=10, approved_voice=False):
                         pass
                     before = (reader.current_segment_id, reader.position_frames)
                     if approved_voice:
-                        player = PreparedAnswerPlayer(installed.root, load_prepared_answers(installed, voice_id=VOICE_ID),
-                            voice_id=VOICE_ID, is_current=current_answer_guard(reader), device=device)
+                        player = make_prepared_answer_player(reader, device=device)
                     else:
                         player = (TtsAnswerPlayer(tts, is_current=current_answer_guard(reader), device=device)
                                   if tts else play_answer)

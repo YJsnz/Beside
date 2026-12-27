@@ -22,6 +22,10 @@
 
 ## 预生成答案
 
+设备默认选用 `approved-storyteller-reference-v1`。已确认的合成童声仅有试听参考，书包须另行提供对应正文和审核答案录音。
+
+`make_prepared_answer_player(reader)` 从当前阅读器加载索引，核对正文音色与答案音色，并绑定会话守卫。调用方确认书包授权后，将返回值传入 `handle_spoken_question(..., play_answer=player)`。书包缺少索引或音色不匹配时装配失败，调用方可保留文字结果并提示未准备音频。
+
 `PreparedAnswerPlayer` 接受已审核且获准使用的本地录音记录。调用方从可信内容清单构建 `PreparedAnswer`，指定音色标识，并用 `current_answer_guard(reader)` 绑定当前阅读上下文。将实例作为 `play_answer` 传入即可。
 
 播放前匹配书籍、版次、包修订、段落、完整答案文本和音色标识，校验文件 SHA256 与 PCM WAV 格式。上下文变化时停止输出。缺失或校验失败会抛出 `PreparedAnswerError`，调用方可显示提示或转人工。该入口不会生成新音频，也不会自动换用其他音色。
