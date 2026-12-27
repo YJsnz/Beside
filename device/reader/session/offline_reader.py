@@ -1293,6 +1293,38 @@ class OfflineReader:
             return
         self._facts.record_question(event_id)
 
+    def handle_reading_question(
+        self,
+        event_id: object = _UNSET,
+        question: object = _UNSET,
+        pending_store: object = _UNSET,
+        upload_binding: object = _UNSET,
+        knowledge_entries: object = _UNSET,
+        **aliases: Any,
+    ) -> Any:
+        """Run one synchronous, audio-free reading question on this session.
+
+        Explicitly supplies ``event_id``, ``question``, ``pending_store``, an
+        immutable upload binding and reviewed same-edition ``knowledge_entries``
+        to :func:`device.reader.dialogue.question_flow.handle_reading_question`.
+        The flow verifies the binding and the current session/segment before and
+        after retrieval, using only the verified manifest segments of this
+        reader.  It performs no playback, background task or network work.
+        """
+        from ..dialogue.question_flow import handle_reading_question as _flow
+
+        kwargs: dict[str, Any] = dict(aliases)
+        for name, value in (
+            ("event_id", event_id),
+            ("question", question),
+            ("pending_store", pending_store),
+            ("upload_binding", upload_binding),
+            ("knowledge_entries", knowledge_entries),
+        ):
+            if value is not _UNSET:
+                kwargs[name] = value
+        return _flow(self, **kwargs)
+
     @property
     def active_question(self) -> Optional[Any]:
         scheduler = self._scheduler
