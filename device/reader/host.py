@@ -1,5 +1,8 @@
 """Compose an authorized offline reader with an owned ALSA narration output."""
 
+import hashlib
+import json
+from pathlib import Path
 import uuid
 
 from .adapters.alsa_output import AlsaPcmOutput
@@ -75,7 +78,17 @@ def make_alsa_reader_factory(*, library_root, sqlite_path, device="plughw:CARD=D
     """Return a ReaderRuntime factory; the caller must authorize each binding."""
 
     def open_reader(binding):
-        return AlsaOfflineReader(library_root=library_root, sqlite_path=sqlite_path,
+        progress_path = sqlite_path
+        if binding.assignment_id is not None or binding.family_delivery_id is not None:
+            # ProgressStore keys by child/book/edition. Separate task files keep
+            # independent source checkpoints while preserving existing free progress.
+            scope = json.dumps([binding.child_id, binding.profile_id, binding.pack_id,
+                                binding.assignment_id, binding.family_delivery_id],
+                               separators=(",", ":")).encode("utf-8")
+            path = Path(sqlite_path)
+            digest = hashlib.sha256(scope).hexdigest()
+            progress_path = path.with_name(f"{path.stem}-{digest}{path.suffix}")
+        return AlsaOfflineReader(library_root=library_root, sqlite_path=progress_path,
             book_id=binding.book_id, edition_id=binding.edition_id, pack_revision=binding.pack_revision,
             child_id=binding.child_id, session_id=uuid.uuid4().hex, device=device,
             output_factory=output_factory, chunk_frames=chunk_frames)

@@ -2,6 +2,7 @@
 
 import os
 import unittest
+from dataclasses import replace
 from unittest.mock import Mock
 
 from device.reader.host import NarrationOutput, make_alsa_reader_factory
@@ -52,6 +53,30 @@ class NarrationHostTests(unittest.TestCase):
         self.assertTrue(output.pause.called)
         self.assertTrue(output.resume.called)
         output.close.assert_called_once()
+
+    def test_task_checkpoints_are_independent(self):
+        fixture = self.fixture()
+        output = Mock()
+        output.write.side_effect = len
+        factory = make_alsa_reader_factory(library_root=fixture.library,
+            sqlite_path=fixture.root / "progress.sqlite3", device="test", output_factory=lambda **kw: output,
+            chunk_frames=100)
+        fixture.runtime.scan(fixture.uids[0])
+        free = fixture.runtime.access.binding
+        family = replace(free, family_delivery_id="delivery")
+        school = replace(free, assignment_id="assignment")
+        reader = factory(family)
+        self.assertFalse(reader.awaiting_choice)
+        reader.step()
+        reader.finish()
+        reader.close()
+        for binding in (free, school):
+            reader = factory(binding)
+            self.assertFalse(reader.awaiting_choice)
+            reader.close()
+        reader = factory(family)
+        self.assertTrue(reader.awaiting_choice)
+        reader.close()
 
     @unittest.skipUnless(os.environ.get("BESIDE_ALSA_NULL") == "1", "ALSA null required")
     def test_alsa_null(self):
