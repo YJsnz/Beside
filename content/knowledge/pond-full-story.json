@@ -1,0 +1,168 @@
+{
+  "schemaVersion": 1,
+  "bookId": "pond-full-story",
+  "editionId": "internal-text-v1",
+  "packRevision": 1,
+  "reviewStatus": "internal-editorial",
+  "reviewReference": "internal-pond-text-20261228",
+  "usage": "项目原创文字，供内部问答与模拟朗读验证；未发布，未配音。",
+  "segments": [
+    {
+      "segmentId": "pond-1",
+      "page": 1,
+      "text": "小禾把一张蓝纸折成小船。她想让纸船去看看池塘另一边的荷叶。"
+    },
+    {
+      "segmentId": "pond-2",
+      "page": 2,
+      "text": "小禾把纸船轻轻放进水里。因为有微风吹过，纸船慢慢向前漂。"
+    },
+    {
+      "segmentId": "pond-3",
+      "page": 3,
+      "text": "纸船碰到一片圆圆的荷叶。荷叶挡住了纸船，纸船停了下来。"
+    },
+    {
+      "segmentId": "pond-4",
+      "page": 4,
+      "text": "一只小青蛙跳到荷叶上。小青蛙轻轻推了一下纸船，纸船绕过了荷叶。"
+    },
+    {
+      "segmentId": "pond-5",
+      "page": 5,
+      "text": "太阳快下山时，纸船漂到了岸边。小禾怕纸船被水泡软，就把它捞了起来。"
+    },
+    {
+      "segmentId": "pond-6",
+      "page": 6,
+      "text": "小禾把纸船放在石头上晾干。她决定明天再带纸船来池塘玩。"
+    }
+  ],
+  "entries": [
+    {
+      "id": "pond-qa-1",
+      "segmentId": "pond-1",
+      "questions": [
+        "小禾用什么纸折船",
+        "纸船是什么颜色的",
+        "小禾折了什么"
+      ],
+      "answer": "小禾把一张蓝纸折成小船。",
+      "quote": "小禾把一张蓝纸折成小船。"
+    },
+    {
+      "id": "pond-qa-2",
+      "segmentId": "pond-1",
+      "questions": [
+        "小禾想让纸船去哪儿",
+        "小禾为什么折纸船",
+        "纸船想去看什么"
+      ],
+      "answer": "她想让纸船去看看池塘另一边的荷叶。",
+      "quote": "她想让纸船去看看池塘另一边的荷叶。"
+    },
+    {
+      "id": "pond-qa-3",
+      "segmentId": "pond-2",
+      "questions": [
+        "小禾把纸船放在哪里",
+        "纸船是怎么放进水里的"
+      ],
+      "answer": "小禾把纸船轻轻放进水里。",
+      "quote": "小禾把纸船轻轻放进水里。"
+    },
+    {
+      "id": "pond-qa-4",
+      "segmentId": "pond-2",
+      "questions": [
+        "纸船为什么向前漂",
+        "什么让纸船往前漂",
+        "纸船怎么开始漂了"
+      ],
+      "answer": "因为有微风吹过，纸船慢慢向前漂。",
+      "quote": "因为有微风吹过，纸船慢慢向前漂。"
+    },
+    {
+      "id": "pond-qa-5",
+      "segmentId": "pond-3",
+      "questions": [
+        "纸船碰到了什么",
+        "荷叶是什么形状的"
+      ],
+      "answer": "纸船碰到一片圆圆的荷叶。",
+      "quote": "纸船碰到一片圆圆的荷叶。"
+    },
+    {
+      "id": "pond-qa-6",
+      "segmentId": "pond-3",
+      "questions": [
+        "纸船为什么停下来",
+        "是谁挡住了纸船",
+        "纸船停下来了吗"
+      ],
+      "answer": "荷叶挡住了纸船，纸船停了下来。",
+      "quote": "荷叶挡住了纸船，纸船停了下来。"
+    },
+    {
+      "id": "pond-qa-7",
+      "segmentId": "pond-4",
+      "questions": [
+        "谁跳到荷叶上",
+        "小青蛙跳到哪里"
+      ],
+      "answer": "一只小青蛙跳到荷叶上。",
+      "quote": "一只小青蛙跳到荷叶上。"
+    },
+    {
+      "id": "pond-qa-8",
+      "segmentId": "pond-4",
+      "questions": [
+        "谁帮助纸船绕过荷叶",
+        "纸船怎么绕过荷叶",
+        "小青蛙做了什么"
+      ],
+      "answer": "小青蛙轻轻推了一下纸船，纸船绕过了荷叶。",
+      "quote": "小青蛙轻轻推了一下纸船，纸船绕过了荷叶。"
+    },
+    {
+      "id": "pond-qa-9",
+      "segmentId": "pond-5",
+      "questions": [
+        "纸船什么时候漂到岸边",
+        "纸船漂到哪里了"
+      ],
+      "answer": "太阳快下山时，纸船漂到了岸边。",
+      "quote": "太阳快下山时，纸船漂到了岸边。"
+    },
+    {
+      "id": "pond-qa-10",
+      "segmentId": "pond-5",
+      "questions": [
+        "小禾为什么捞起纸船",
+        "小禾为什么把纸船捞起来"
+      ],
+      "answer": "小禾怕纸船被水泡软，就把它捞了起来。",
+      "quote": "小禾怕纸船被水泡软，就把它捞了起来。"
+    },
+    {
+      "id": "pond-qa-11",
+      "segmentId": "pond-6",
+      "questions": [
+        "小禾把纸船放在哪里晾干",
+        "小禾怎么晾纸船"
+      ],
+      "answer": "小禾把纸船放在石头上晾干。",
+      "quote": "小禾把纸船放在石头上晾干。"
+    },
+    {
+      "id": "pond-qa-12",
+      "segmentId": "pond-6",
+      "questions": [
+        "小禾明天打算做什么",
+        "小禾还想什么时候来池塘"
+      ],
+      "answer": "她决定明天再带纸船来池塘玩。",
+      "quote": "她决定明天再带纸船来池塘玩。"
+    }
+  ]
+}
