@@ -537,6 +537,8 @@ class _ScheduledQuestionReaderAdapter:
         session = self._reader._session
         if session.is_playing:
             session.pause()
+        elif session.navigation is not None:
+            session.navigation.suspend_output()
         return True
 
     def resume(self) -> bool:
@@ -2083,6 +2085,9 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="ignore an existing checkpoint and start from the first segment",
     )
+    parser.add_argument("--alsa-device", help="play through this ALSA device instead of simulated output")
+    parser.add_argument("--alsa-rate", type=int, default=22050, help="ALSA sample rate (default: %(default)s)")
+    parser.add_argument("--alsa-channels", type=int, default=1, help="ALSA channel count (default: %(default)s)")
     parser.add_argument(
         "--output",
         "--out",
@@ -2132,16 +2137,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         Path(args.library_root) / "progress.sqlite3"
     )
 
+    if args.alsa_device is not None and (args.output_path is not None or args.sim_output is not None):
+        parser.error("--alsa-device cannot be combined with simulated output")
+
     output_path = args.output_path
     sim_path = args.sim_output
     if output_path is None and sim_path not in (None, "-"):
         output_path = sim_path
 
     output_stream = None
+    alsa_output = None
     sink = _CountingSink()
     reader = None
     try:
-        if output_path and output_path != "-":
+        if args.alsa_device is not None:
+            from ..adapters.alsa_output import AlsaPcmOutput
+            alsa_output = AlsaPcmOutput(args.alsa_rate, args.alsa_channels, args.alsa_device)
+            sink = alsa_output
+        elif output_path and output_path != "-":
             output_stream = open(output_path, "wb")
             sink = _CountingSink(output_stream)
         elif args.output_path == "-" or sim_path == "-":
@@ -2255,6 +2268,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 reader.close()
             except Exception:
                 pass
+        if alsa_output is not None:
+            alsa_output.close()
         if output_stream is not None:
             try:
                 output_stream.close()

@@ -45,6 +45,14 @@ class AlsaPcmOutput:
         self._paused = False
         self._closed = False
         self._failed = False
+        self.bytes_written = 0
+        self.chunks = 0
+        self._sample_rate = sample_rate
+        self._channels = channels
+
+    def validate_format(self, sample_rate: int, channels: int, sample_width: int) -> None:
+        if (sample_rate, channels, sample_width) != (self._sample_rate, self._channels, 2):
+            raise ValueError("WAV format does not match the ALSA S16_LE output configuration")
 
     def _open(self) -> None:
         try:
@@ -115,6 +123,8 @@ class AlsaPcmOutput:
             if isinstance(error, AlsaOutputError):
                 raise
             raise AlsaOutputError("could not write to aplay") from error
+        self.bytes_written += len(pcm)
+        self.chunks += 1
         return len(pcm)
 
     def pause(self) -> None:
@@ -135,6 +145,10 @@ class AlsaPcmOutput:
         if not self._closed:
             self._closed = True
             self._drain()
+
+    # Optional navigation lifecycle protocol. The caller owns final close().
+    pause_output = pause
+    resume_output = resume
 
     def __enter__(self) -> AlsaPcmOutput:
         return self

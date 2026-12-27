@@ -528,6 +528,17 @@ class NavigationController:
             for source in sources
         ]
 
+        pause_output = getattr(sink, "pause_output", None)
+        resume_output = getattr(sink, "resume_output", None)
+        if callable(pause_output) != callable(resume_output):
+            raise TypeError("output lifecycle requires both pause_output and resume_output")
+        self._pause_output = pause_output if callable(pause_output) else None
+        self._resume_output = resume_output if callable(resume_output) else None
+        validate_format = getattr(sink, "validate_format", None)
+        if callable(validate_format):
+            for player in self._players:
+                validate_format(player.frame_rate, player.channels, player.sample_width)
+
         chosen_initial = _first_present(initial_segment_id, start_segment_id)
         if initial_segment_id is not None and start_segment_id is not None:
             if initial_segment_id != start_segment_id:
@@ -553,6 +564,8 @@ class NavigationController:
         self._frames_before = 0
         self._exited = False
         self._pending_identity: Optional[tuple[str, int]] = None
+        if self._resume_output is not None:
+            self._resume_output()
 
     # -- identity and segment information ---------------------------------
     @property
@@ -736,17 +749,26 @@ class NavigationController:
     def pause(self) -> bool:
         if self._exited:
             return False
-        return self._active.pause()
+        changed = self._active.pause()
+        if changed and self._pause_output is not None:
+            self._pause_output()
+        return changed
 
     def resume(self) -> bool:
         if self._exited:
             return False
+        if not self._active.is_paused:
+            return False
+        if self._resume_output is not None:
+            self._resume_output()
         return self._active.resume()
 
     def toggle_pause(self) -> bool:
         if self._exited:
             return False
-        return self._active.toggle_pause()
+        if self._active.is_paused:
+            return self.resume()
+        return self.pause()
 
     # -- playback speed ----------------------------------------------------
     def set_speed_callback(self, callback: object) -> None:
@@ -806,14 +828,16 @@ class NavigationController:
         was_paused = previous.is_paused
         current_speed = previous.playback_speed
         self._speed = current_speed
-        self._elapsed_before += previous.elapsed_seconds
-        self._frames_before += previous.played_frames
-
+        if not was_paused and self._pause_output is not None:
+            self._pause_output()
+            self._resume_output()
         target = self._players[new_index]
         target.set_speed(current_speed)
         target.start(0)
         if was_paused:
             target.pause()
+        self._elapsed_before += previous.elapsed_seconds
+        self._frames_before += previous.played_frames
         self._index = new_index
         self._active = target
 
@@ -900,7 +924,20 @@ class NavigationController:
             raise
         self._pending_identity = None
         self._exited = True
+        if self._pause_output is not None:
+            self._pause_output()
         return True
+
+    def suspend_output(self) -> None:
+        """Drain hardware output at a question boundary, including a finished segment."""
+        if self._pause_output is not None:
+            self._pause_output()
+
+    def close(self) -> None:
+        """Release output without saving; the sink owner performs final close."""
+        if not self._exited and self._pause_output is not None:
+            self._pause_output()
+        self._exited = True
 
     def handle_button(self, event: object) -> bool:
         """Apply a button event safely; ignore malformed/unsupported events.
@@ -931,10 +968,7 @@ class NavigationController:
         if key == "finish":
             return self.finish()
         if key == "listen":
-            try:
-                return bool(self._active.handle_button(event))
-            except Exception:
-                return False
+            return self.toggle_pause()
         return False
 
     handle_button_event = handle_button
