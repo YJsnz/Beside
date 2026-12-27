@@ -52,7 +52,7 @@ from enum import Enum
 import unicodedata
 from typing import Any, Optional
 
-from .spoken_matching import select_spoken_alias
+from .spoken_matching import normalize_spoken_question, select_spoken_alias
 
 
 __all__ = [
@@ -780,6 +780,14 @@ class EvidenceIndex:
 
         selected = matches_for(query, ordered[:1]) or matches_for(query, ordered[1:])
         if not selected:
+            # A known question about an unread segment must not be fuzzily
+            # redirected to a different, already-read answer.
+            spoken_key = normalize_spoken_question(query)
+            if any(normalize_spoken_question(question) == spoken_key
+                   for sid in allowed - visible
+                   for item in self._entries_by_segment.get((*version, sid), ())
+                   for question in item.entry.questions):
+                return RetrievalResult(RetrievalStatus.PENDING, None, (), ())
             aliases = [(item.entry.answer, question) for sid in ordered
                        for item in self._entries_by_segment.get((*version, sid), ())
                        for question in item.entry.questions]

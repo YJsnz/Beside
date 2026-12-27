@@ -4,6 +4,7 @@ import unittest
 
 from content.knowledge.reader_sample import load_internal_sample
 from device.reader.dialogue.evidence import EvidenceIndex, RetrievalStatus
+from device.reader.dialogue.spoken_matching import normalize_spoken_question, select_spoken_alias
 
 
 class StoryKnowledgeTests(unittest.TestCase):
@@ -53,3 +54,14 @@ class StoryKnowledgeTests(unittest.TestCase):
         for question in ("纸船没有停下来吗", "两只纸船为什么停下来", "小禾明天还要带纸船去哪儿玩"):
             self.assertEqual(self.retrieve(question, "pond-3", ["pond-1", "pond-2"]).status,
                              RetrievalStatus.PENDING, question)
+
+    def test_spoken_prefix_variants_and_two_character_errors(self):
+        self.assertEqual(normalize_spoken_question("请问小船在哪儿？"), "小船在哪里")
+        self.assertEqual(normalize_spoken_question("小船在哪里"), "小船在哪里")
+        for question in ("请问纸船为啥停下来", "纸穿为什莫停下莱"):
+            result = self.retrieve(question, "pond-3", ["pond-1", "pond-2"])
+            self.assertEqual(result.answer, "荷叶挡住了纸船，纸船停了下来。", question)
+        self.assertIsNone(select_spoken_alias("纸船没有停下来", [("答案", "纸船为什么停下来")]))
+        self.assertIsNone(select_spoken_alias("两只纸船为什么停下来", [("答案", "纸船为什么停下来")]))
+        self.assertEqual(self.retrieve("请问小禾明天打算做什么", "pond-2", ["pond-1"]).status,
+                         RetrievalStatus.PENDING)

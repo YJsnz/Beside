@@ -13,14 +13,27 @@ _ASR_QUESTION_FORMS = {
     "为什莫": "为什么",
     "为甚么": "为什么",
     "为什麽": "为什么",
+    "为啥": "为什么",
+    "为何": "为什么",
+    "在哪儿": "在哪里",
+    "在哪": "在哪里",
+    "哪儿": "哪里",
+    "什么地方": "哪里",
 }
+_LEADING_FILLERS = ("我想问一下", "我想知道", "你能告诉我", "请问", "我想问")
+_QUESTION_FORM_PATTERN = re.compile("|".join(
+    re.escape(form) + ("(?!里)" if form == "在哪" else "") for form in _ASR_QUESTION_FORMS))
 
 
-def _key(text):
+def normalize_spoken_question(text):
     text = unicodedata.normalize("NFKC", text)
     text = re.sub(r"(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])", "", text)
-    for heard, normalized in _ASR_QUESTION_FORMS.items():
-        text = text.replace(heard, normalized)
+    text = text.strip().strip("？?。！! ")
+    for prefix in _LEADING_FILLERS:
+        if text.startswith(prefix) and len(text) - len(prefix) >= 4:
+            text = text[len(prefix):].lstrip("，, ：:")
+            break
+    text = _QUESTION_FORM_PATTERN.sub(lambda match: _ASR_QUESTION_FORMS[match.group()], text)
     return text.strip().strip("？?。！! ")
 
 
@@ -28,12 +41,16 @@ def _intent(text):
     return tuple(any(word in text for word in group) for group in _INTENTS)
 
 
-def _distance(a, b):
+def _distance(a, b, limit):
+    if abs(len(a) - len(b)) > limit:
+        return limit + 1
     row = list(range(len(b) + 1))
     for i, left in enumerate(a, 1):
         next_row = [i]
         for j, right in enumerate(b, 1):
             next_row.append(min(next_row[-1] + 1, row[j] + 1, row[j - 1] + (left != right)))
+        if min(next_row) > limit:
+            return limit + 1
         row = next_row
     return row[-1]
 
@@ -44,19 +61,19 @@ def select_spoken_alias(query, reviewed):
     `reviewed` contains (answer, alias) pairs already scoped to the active reading.
     This handles small transcription errors without inventing an answer.
     """
-    query = _key(query)
+    query = normalize_spoken_question(query)
     if not 5 <= len(query) <= 40 or not _HAN.search(query):
         return None
     candidates = []
     for answer, alias in reviewed:
-        key = _key(alias)
+        key = normalize_spoken_question(alias)
         if (not 5 <= len(key) <= 40 or abs(len(query) - len(key)) > 2
                 or _intent(query) != _intent(key)
                 or _NEGATION.findall(query) != _NEGATION.findall(key)
                 or _NUMBERS.findall(query) != _NUMBERS.findall(key)):
             continue
-        distance = _distance(query, key)
-        limit = 2 if min(len(query), len(key)) >= 10 else 1
+        limit = 2 if min(len(query), len(key)) >= 8 else 1
+        distance = _distance(query, key, limit)
         if distance <= limit:
             candidates.append((distance, answer, alias))
     if not candidates:
