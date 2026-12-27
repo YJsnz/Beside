@@ -193,8 +193,11 @@ async def post_reader_answer(request: Request):
             current = await run_in_threadpool(load_authorized_context, token, data)
             if current != context:
                 raise NotFound()
-        return _response(200, {"status": answer.status, "text": answer.text,
-                               "citations": list(answer.citations), "elapsed_ms": answer.elapsed_ms})
+        payload = {"status": answer.status, "text": answer.text,
+                   "citations": list(answer.citations), "elapsed_ms": answer.elapsed_ms}
+        if answer.rewritten:
+            payload["answer_kind"] = "grounded_rewrite"
+        return _response(200, payload)
     except Unauthorized:
         return _response(401, {"detail": "unauthorized"})
     except NotFound:

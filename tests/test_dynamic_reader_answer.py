@@ -21,6 +21,16 @@ class Provider:
         return {"text": self.text}
 
 
+class SequenceProvider(Provider):
+    def __init__(self, *responses):
+        super().__init__()
+        self.responses = iter(responses)
+
+    async def generate(self, messages, **kwargs):
+        self.calls.append((messages, kwargs))
+        return {"text": next(self.responses)}
+
+
 class DynamicReaderAnswerTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.context = build_reader_context({"bookId": "b", "editionId": "e", "packRevision": 1,
@@ -68,6 +78,22 @@ class DynamicReaderAnswerTests(unittest.IsolatedAsyncioTestCase):
         for timeout in (0, True, float("inf")):
             with self.assertRaises(ValueError):
                 await answer_with_context(self.context, Provider(), timeout=timeout)
+
+    async def test_rewrite_requires_independent_evidence_verdict(self):
+        candidate = '{"answer":"因为风吹着它，所以纸船漂走了。","citation":"s2"}'
+        provider = SequenceProvider(candidate, '{"supported":true}')
+        result = await answer_with_context(self.context, provider)
+        self.assertEqual(result.status, "answered")
+        self.assertTrue(result.rewritten)
+        self.assertEqual(len(provider.calls), 2)
+        review = json.loads(provider.calls[1][0][1]["content"])
+        self.assertEqual(review["evidence"], "风吹着纸船漂走。")
+        self.assertNotIn("靠岸", json.dumps(review, ensure_ascii=False))
+        for verdict in ('{"supported":false}', '{"supported":1}', '{"supported":true,"extra":1}', 'bad'):
+            with self.subTest(verdict=verdict):
+                result = await answer_with_context(self.context, SequenceProvider(candidate, verdict))
+                self.assertEqual(result.status, "pending")
+                self.assertIsNone(result.text)
 
     async def test_deepseek_adapter_with_mock_transport(self):
         requests = []
