@@ -34,6 +34,8 @@
 
 `PreparedAnswerPlayer` 接受已审核且获准使用的本地录音记录。调用方从可信内容清单构建 `PreparedAnswer`，指定音色标识，并用 `current_answer_guard(reader)` 绑定当前阅读上下文。将实例作为 `play_answer` 传入即可。
 
+`AnnotationStore` 将问题或想法与书版、页码和段落绑定，仅保存在本地。先用 `capture_annotation_location()` 捕获待确认位置，用户确认后将该对象传给 `save()`。位置或孩子变化时必须重新确认，分享另走授权流程。
+
 播放前匹配书籍、版次、包修订、段落、完整答案文本和音色标识，校验文件 SHA256 与 PCM WAV 格式。上下文变化时停止输出。缺失或校验失败会抛出 `PreparedAnswerError`，调用方可显示提示或转人工。该入口不会生成新音频，也不会自动换用其他音色。
 
 当前只提供播放接口。内容清单的签名、审核和设备安装流程须由上游完成。实验室参考音频不作为正式业务依赖。
