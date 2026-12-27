@@ -78,6 +78,7 @@
 - [x] ASR-05 HW-04 设备子项 · 串联 ALSA 分块收音与语音提问 → 暂停后打开麦克风，端点结束关闭采集后恢复播放，取消、故障和无语音不提交；模拟故障与 K1 采集验证通过。
 - [x] ASR-06 Q-05 设备子项 · 将语音提问接入证据问答 → 核对收音前后阅读身份和页段，超时截断及迟到结果不提交，命中与待答沿用现有权限和存储；集成测试通过。
 - [x] VOICE-02 HW-04 设备子项 · 在回答播报期间保持正文暂停 → 获准答案播完后恢复原段，失败或切换不串播；模拟及 K1 实播验证。
+- [x] TTS-01 VOICE-01 设备子项 · 实现离线中文动态语音合成 → 常驻模型生成内存 PCM，支持受限语速和长句分段，故障可见；模拟及 K1 样句验证通过。
 - [ ] HW-05 真机 · 验证单路灯光控制 → 关灯、低亮与渐变可重复，切换时按键不误触。
 - [ ] HW-06 真机 · 验证相机视野 → 实际跨页四角可见，记录俯角、距离、遮挡和光照条件。
 - [ ] HW-07 真机 · 比较板端与获准云端语音识别 → 同一测试集记录转写正确率、末字至首声延迟、超时与回退，单列样本来源。
@@ -550,6 +551,7 @@
 | 2026-12-27 | ASR-05 | Windows、WSL Ubuntu、K1 Mini Ubuntu 24.04.5、USB 麦克风与 RK3568 NPU | 运行 `test_voice_capture.py`，Windows 5 项通过、2 项跳过，WSL 和板端各 7 项通过。验证关闭采集先于恢复播放、取消、停流、设备失败与无语音。板端实采 3 个 100ms 分块后关闭，错误设备及预取消正确拒绝。现场提示音后说“小船为什么停下来”，识别文本一致，端点正常结束，耗时 4.421 秒。阅读状态为模拟，未验证真实播放回声或答案播报。 |
 | 2026-12-27 | ASR-06 | Windows、K1 Mini Ubuntu 24.04.5 隔离工程、SQLite | 两端运行 `python -B -m unittest discover -s tests -p test_spoken_question.py -v`，各 5 项通过。使用真实 OfflineReader 和测试书包，模拟收音与识别，验证命中、待答、无语音、时限、身份及页段变化、绑定拒绝。变化后不恢复旧播放。真实麦克风识别见 ASR-05，完整实播回答仍待验证。 |
 | 2026-12-27 | VOICE-02 | Windows、K1 Mini Ubuntu 24.04.5、USB 声卡、RK3568 NPU | 两端运行 `python -B -m unittest discover -s tests -p test_spoken_question.py -v`，各 9 项通过。K1 运行 `lab/voice/loop_check.py --run`，前两次因“飘/漂”和“只/纸”转写差异进入待答，核对后仅为原创测试书补充问法。第三次命中并实播预录答案，现场确认答案和续读可听。正文 seg-001 暂停于 18432 帧，续读同位置并推进至 29696 帧。未验证动态语音合成和复杂环境回声。 |
+| 2026-12-27 | TTS-01 | Windows、WSL Ubuntu、K1 Mini Ubuntu 24.04.5 CPU | `test_sherpa_tts.py` 在 WSL 通过 3 项、跳过板端项，K1 通过全部 4 项。AISHELL-3 常驻模型验证短句、长句分段、重复合成和非静音 PCM，模拟验证错误与超时。板端两线程启动约 8.3 秒，29 字合成约 2.3 秒，144 字约 14.6 秒。音色和实际播报尚待现场验收。 |
 | 2026-12-26 | SIM-01 | Windows Python | python -B -m unittest discover -s tests -p test_sim_scan.py 通过 16 项。注入同一书号两次仅开启一次，换书和移卡后再刷可重新开启。CLI 实际入口通过。PN532 回归 3 项通过。 |
 | 2026-12-26 | SIM-02 | Windows Python | python -B -m unittest discover -s tests -p test_sim_buttons.py 通过 31 项，覆盖五键、599/600ms 边界、抖动、连按、同时按键和非法时间。SIM-01 回归 16 项、PN532 回归 3 项通过。 |
 | 2026-12-26 | SIM-03 | Windows Python | python -B -m unittest discover -s tests -p test_sim_replay.py 通过 30 项。验证相同输入重复运行输出一致、同页切段、重复识别、切书后迟到结果及低置信过滤、JSON 命令行和非法输入。SIM-01、SIM-02、PN532 分别回归 16、31、3 项通过。 |

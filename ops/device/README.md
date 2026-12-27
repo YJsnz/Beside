@@ -9,3 +9,5 @@
 ## Zipformer
 
 [RK3568 本地语音识别部署](zipformer/README.md)包含模型转换、交叉编译和板端检查步骤。
+
+[离线中文语音合成](tts/README.md)包含模型安装和板端验证步骤。
