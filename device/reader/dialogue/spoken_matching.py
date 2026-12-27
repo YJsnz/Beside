@@ -23,6 +23,8 @@ _ASR_QUESTION_FORMS = {
 _LEADING_FILLERS = ("我想问一下", "我想知道", "你能告诉我", "请问", "我想问")
 _QUESTION_FORM_PATTERN = re.compile("|".join(
     re.escape(form) + ("(?!里)" if form == "在哪" else "") for form in _ASR_QUESTION_FORMS))
+_BOAT_TRANSCRIPT_PREFIXES = ("吃穿", "只穿", "直穿", "直川", "只船", "直传", "只传")
+_BOAT_ACTIONS = ("落", "漂", "飘", "停", "回", "后来", "远航")
 
 
 def normalize_spoken_question(text):
@@ -34,6 +36,7 @@ def normalize_spoken_question(text):
             text = text[len(prefix):].lstrip("，, ：:")
             break
     text = _QUESTION_FORM_PATTERN.sub(lambda match: _ASR_QUESTION_FORMS[match.group()], text)
+    text = text.replace("后来这么样", "后来怎么样")
     return text.strip().strip("？?。！! ")
 
 
@@ -67,13 +70,21 @@ def select_spoken_alias(query, reviewed):
     candidates = []
     for answer, alias in reviewed:
         key = normalize_spoken_question(alias)
-        if (not 5 <= len(key) <= 40 or abs(len(query) - len(key)) > 2
-                or _intent(query) != _intent(key)
-                or _NEGATION.findall(query) != _NEGATION.findall(key)
-                or _NUMBERS.findall(query) != _NUMBERS.findall(key)):
+        candidate_query = query
+        # Only repair an observed boat-name ASR prefix against an existing
+        # reviewed boat question with a matching action. Keep other nouns intact.
+        if key.startswith("纸船"):
+            for prefix in _BOAT_TRANSCRIPT_PREFIXES:
+                if query.startswith(prefix) and query[len(prefix):].startswith(_BOAT_ACTIONS):
+                    candidate_query = "纸船" + query[len(prefix):]
+                    break
+        if (not 5 <= len(key) <= 40 or abs(len(candidate_query) - len(key)) > 2
+                or _intent(candidate_query) != _intent(key)
+                or _NEGATION.findall(candidate_query) != _NEGATION.findall(key)
+                or _NUMBERS.findall(candidate_query) != _NUMBERS.findall(key)):
             continue
         limit = 2 if min(len(query), len(key)) >= 8 else 1
-        distance = _distance(query, key, limit)
+        distance = _distance(candidate_query, key, limit)
         if distance <= limit:
             candidates.append((distance, answer, alias))
     if not candidates:

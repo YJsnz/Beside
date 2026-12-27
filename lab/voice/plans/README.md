@@ -12,6 +12,8 @@ python -B -m lab.voice.split_pond_take --story-take $storyWav --answer-take $ans
 
 使用下文打包命令构建隔离测试包。验证时将 `BESIDE_PRIVATE_POND_PACK` 指向该 ZIP，运行 `python -B -m unittest discover -s tests -p test_pond_generated_pack.py -v`。测试模拟收音和输出，检查全文与三条回答及续读。审核编号只记录实际审核状态。
 
+K1 可用生成的三段提问验证真实识别和 ALSA 空设备。设置 `BESIDE_PRIVATE_POND_PACK`、`BESIDE_PRIVATE_QUESTIONS` 和 `BESIDE_K1_ZIPFORMER` 后运行 `python3 -B -m unittest discover -s tests -p test_pond_k1_voice.py -v`。提问文件为本次 12 秒、48 kHz 双声道试验录音，三问各占四秒。测试将音频转换为 16 kHz 并调整电平，使用 `null` 输出。现场收音、扬声器延迟和听感仍需单独验证。
+
 ## 六页完整故事
 
 在根目录运行以下命令生成正文、问答计划及逐条录音清单。路径须尚不存在，许可范围和到期时间填写实际获得的授权信息。

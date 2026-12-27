@@ -49,6 +49,16 @@ class SpokenMatchingTests(unittest.TestCase):
         self.assertIsNone(select_spoken_alias("纸船漂向哪里", [
             ("甲", "纸船漂向哪里"), ("乙", "纸船飘向哪里")]))
 
+    def test_observed_boat_prefix_errors_require_reviewed_action(self):
+        for query in ("吃穿漂向哪里", "只穿飘向哪里", "直穿漂向哪里"):
+            self.assertEqual(self.ask(query).status, RetrievalStatus.ANSWERED)
+        for query in ("吃穿在哪里", "只穿没有漂向哪里", "两只纸船漂向哪里"):
+            self.assertIsNone(select_spoken_alias(query, [("答案", "纸船漂向哪里")]))
+        self.assertIsNone(select_spoken_alias("只穿飘向哪里", [
+            ("甲", "纸船漂向哪里"), ("乙", "纸船飘向哪里")]))
+        self.assertEqual(select_spoken_alias("直穿后来这么样了", [
+            ("答案", "纸船后来怎么样了")]), "纸船后来怎么样了")
+
     def test_exact_current_segment_has_priority(self):
         entries = [dict(ENTRIES[0], questions=["纸船在哪里"]),
                    dict(ENTRIES[1], questions=["纸船在哪里"])]
