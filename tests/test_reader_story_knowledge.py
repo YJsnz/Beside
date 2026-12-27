@@ -34,3 +34,11 @@ class StoryKnowledgeTests(unittest.TestCase):
         self.assertIn("微风", result.answer)
         self.assertEqual(self.retrieve("小禾明天打算做什么", "pond-2", []).status, RetrievalStatus.PENDING)
         self.assertEqual(self.retrieve("纸船是用什么胶水粘的", "pond-2", []).status, RetrievalStatus.PENDING)
+
+    def test_colloquial_asr_and_semantic_boundaries(self):
+        for question in ("纸船为什莫停下来", "纸船为甚么停下莱", "纸船碰到荷叶后怎么样了"):
+            result = self.retrieve(question, "pond-3", ["pond-1", "pond-2"])
+            self.assertEqual(result.answer, "荷叶挡住了纸船，纸船停了下来。", question)
+        for question in ("纸船没有停下来吗", "两只纸船为什么停下来", "小禾明天还要带纸船去哪儿玩"):
+            self.assertEqual(self.retrieve(question, "pond-3", ["pond-1", "pond-2"]).status,
+                             RetrievalStatus.PENDING, question)

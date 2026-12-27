@@ -9,11 +9,18 @@ _INTENTS = (("为什么", "为啥", "为何"), ("哪里", "哪儿", "什么地�
 _NEGATION = re.compile(r"不|没|无|别|未|不能|不要|禁止")
 _NUMBERS = re.compile(r"[0-9一二三四五六七八九十百千万两零〇]+")
 _HAN = re.compile(r"[\u4e00-\u9fff]")
+_ASR_QUESTION_FORMS = {
+    "为什莫": "为什么",
+    "为甚么": "为什么",
+    "为什麽": "为什么",
+}
 
 
 def _key(text):
     text = unicodedata.normalize("NFKC", text)
     text = re.sub(r"(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])", "", text)
+    for heard, normalized in _ASR_QUESTION_FORMS.items():
+        text = text.replace(heard, normalized)
     return text.strip().strip("？?。！! ")
 
 
