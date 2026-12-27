@@ -2,7 +2,15 @@
 
 This module implements the device side of the server endpoint::
 
+    GET /v1/packs/{pack_id}/manifest?profile_id=...&delivery_id=...
     GET /v1/packs/{pack_id}/manifest?profile_id=...&assignment_id=...
+    GET /v1/packs/{pack_id}/manifest?profile_id=...
+
+The optional ``delivery_id`` identifies a family delivery and the optional
+``assignment_id`` identifies a class assignment.  They are strictly mutually
+exclusive: supplying both, or supplying an invalid identifier, is rejected
+before a token is requested or any network request is sent.  Supplying neither
+keeps the original free-reading behaviour.
 
 Only the Python standard library is used and no background work, retries, or
 redirects are performed.  A call to :meth:`PackManifestClient.fetch_manifest`
@@ -23,10 +31,11 @@ Security properties:
 
 * The configured base URL must use HTTPS and must not contain userinfo, a
   query string, a fragment, or a backslash.
-* ``pack_id``, ``profile_id``, and the optional ``assignment_id`` must be
-  short, printable, non-whitespace ASCII strings.  They are percent-encoded as
-  single path/query components, so caller-supplied characters cannot alter the
-  endpoint, query string, or target host.
+* ``pack_id``, ``profile_id``, and the optional ``assignment_id`` or
+  ``delivery_id`` must be short, printable, non-whitespace ASCII strings.
+  ``assignment_id`` and ``delivery_id`` are mutually exclusive.  They are
+  percent-encoded as single path/query components, so caller-supplied
+  characters cannot alter the endpoint, query string, or target host.
 * Redirect responses are never followed.  The default urllib opener rejects
   redirects before issuing a second request, and any 3xx status returned by an
   injected transport is rejected as well.
@@ -620,7 +629,11 @@ class PackManifestClient:
             self._transport = None
 
     def _build_url(
-        self, pack_id: str, profile_id: str, assignment_id: Optional[str]
+        self,
+        pack_id: str,
+        profile_id: str,
+        assignment_id: Optional[str],
+        delivery_id: Optional[str] = None,
     ) -> str:
         path = (
             self._base_path
@@ -631,6 +644,8 @@ class PackManifestClient:
         query = "profile_id=" + quote(profile_id, safe="")
         if assignment_id is not None:
             query += "&assignment_id=" + quote(assignment_id, safe="")
+        if delivery_id is not None:
+            query += "&delivery_id=" + quote(delivery_id, safe="")
         return urlunsplit(("https", self._base_netloc, path, query, ""))
 
     def _obtain_token(self) -> str:
@@ -708,6 +723,8 @@ class PackManifestClient:
         pack_id: Any,
         profile_id: Any,
         assignment_id: Any = None,
+        *,
+        delivery_id: Any = None,
     ) -> Tuple[bytes, str]:
         validated_pack_id = _validate_identifier(pack_id, "pack_id")
         if validated_pack_id in (".", ".."):
@@ -718,10 +735,23 @@ class PackManifestClient:
             validated_assignment_id = _validate_identifier(
                 assignment_id, "assignment_id"
             )
+        validated_delivery_id = None
+        if delivery_id is not None:
+            validated_delivery_id = _validate_identifier(
+                delivery_id, "delivery_id"
+            )
+        if (
+            validated_assignment_id is not None
+            and validated_delivery_id is not None
+        ):
+            raise InvalidIdentifierError(
+                "assignment_id and delivery_id are mutually exclusive"
+            )
         url = self._build_url(
             validated_pack_id,
             validated_profile_id,
             validated_assignment_id,
+            validated_delivery_id,
         )
         token = self._obtain_token()
         headers = {
@@ -736,9 +766,13 @@ class PackManifestClient:
         pack_id: str,
         profile_id: str,
         assignment_id: Optional[str] = None,
+        *,
+        delivery_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Fetch and validate one StoryPack manifest.
 
+        ``assignment_id`` and ``delivery_id`` are optional and mutually
+        exclusive; supplying neither requests the free-reading manifest.
         Returns the parsed manifest as a ``dict`` (the decoded JSON object)
         after strict UTF-8 JSON parsing and basic identity/``segments``/
         ``assets`` validation.  Raw response bytes are not returned; use
@@ -748,7 +782,7 @@ class PackManifestClient:
         response body.
         """
         body, validated_pack_id = self._fetch_body(
-            pack_id, profile_id, assignment_id
+            pack_id, profile_id, assignment_id, delivery_id=delivery_id
         )
         payload = _decode_strict_json(body)
         return _validate_manifest(payload, validated_pack_id)
@@ -758,15 +792,19 @@ class PackManifestClient:
         pack_id: str,
         profile_id: str,
         assignment_id: Optional[str] = None,
+        *,
+        delivery_id: Optional[str] = None,
     ) -> bytes:
         """Fetch one StoryPack manifest and return its validated raw bytes.
 
+        ``assignment_id`` and ``delivery_id`` are optional and mutually
+        exclusive; supplying neither requests the free-reading manifest.
         The returned bytes are the decoded UTF-8 body exactly as received from
         the server.  The same strict JSON and manifest structure validation as
         :meth:`fetch_manifest` is applied before the bytes are returned.
         """
         body, validated_pack_id = self._fetch_body(
-            pack_id, profile_id, assignment_id
+            pack_id, profile_id, assignment_id, delivery_id=delivery_id
         )
         payload = _decode_strict_json(body)
         _validate_manifest(payload, validated_pack_id)
@@ -778,6 +816,7 @@ def fetch_manifest(
     profile_id: str,
     assignment_id: Optional[str] = None,
     *,
+    delivery_id: Optional[str] = None,
     base_url: Any,
     token_provider: Any,
     timeout: Any = DEFAULT_TIMEOUT,
@@ -788,7 +827,8 @@ def fetch_manifest(
     """One-shot convenience wrapper around :class:`PackManifestClient`.
 
     Equivalent to constructing a client with the given configuration and
-    calling ``client.fetch_manifest(pack_id, profile_id, assignment_id)``.
+    calling ``client.fetch_manifest(pack_id, profile_id, assignment_id,
+    delivery_id=delivery_id)``.
     """
     client = PackManifestClient(
         base_url,
@@ -798,7 +838,12 @@ def fetch_manifest(
         transport=transport,
         max_response_bytes=max_response_bytes,
     )
-    return client.fetch_manifest(pack_id, profile_id, assignment_id)
+    return client.fetch_manifest(
+        pack_id,
+        profile_id,
+        assignment_id,
+        delivery_id=delivery_id,
+    )
 
 
 # Common descriptive aliases so callers can use the name matching their layer.

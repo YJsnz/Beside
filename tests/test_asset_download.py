@@ -39,14 +39,19 @@ EMPTY_DIGEST = hashlib.sha256(b"").hexdigest()
 def expected_url(
     pack_id: str = PACK_ID,
     profile_id: str = PROFILE_ID,
-    assignment_id: str = ASSIGNMENT_ID,
+    assignment_id: str | None = ASSIGNMENT_ID,
     digest: str = DIGEST,
+    delivery_id: str | None = None,
 ) -> str:
+    query = f"?profile_id={quote(profile_id, safe='')}"
+    if assignment_id is not None:
+        query += f"&assignment_id={quote(assignment_id, safe='')}"
+    if delivery_id is not None:
+        query += f"&delivery_id={quote(delivery_id, safe='')}"
     return (
         f"{BASE_URL}/v1/packs/{quote(pack_id, safe='')}"
         f"/assets/{digest}"
-        f"?profile_id={quote(profile_id, safe='')}"
-        f"&assignment_id={quote(assignment_id, safe='')}"
+        f"{query}"
     )
 
 
@@ -321,6 +326,165 @@ class AssetDownloaderTestCase(unittest.TestCase):
         self.assertEqual(result, self.asset_path())
         self.assertEqual(result.read_bytes(), PAYLOAD)
         self.assertEqual(len(transport.calls), 1)
+
+    def test_family_delivery_download_uses_delivery_id_without_assignment_id(
+        self,
+    ):
+        response = self.response_200()
+        transport = RecordingTransport(responses=[response])
+        token_provider = TokenProvider()
+        downloader = make_downloader(transport, token_provider)
+
+        result = downloader.download_asset(
+            PACK_ID,
+            PROFILE_ID,
+            None,
+            DIGEST,
+            SIZE,
+            self.cache,
+            delivery_id="delivery-1",
+        )
+
+        self.assertEqual(result, self.asset_path())
+        self.assertEqual(result.read_bytes(), PAYLOAD)
+        self.assertEqual(token_provider.calls, 1)
+        self.assertEqual(len(transport.calls), 1)
+        call = transport.calls[0]
+        self.assertEqual(
+            call["url"],
+            expected_url(assignment_id=None, delivery_id="delivery-1"),
+        )
+        self.assertIn("delivery_id=delivery-1", call["url"])
+        self.assertNotIn("assignment_id", call["url"])
+        self.assertEqual(call["headers"]["Authorization"], "Bearer " + TOKEN)
+        self.assertNotIn("Range", call["headers"])
+        self.assertTrue(response.closed)
+
+    def test_empty_assignment_string_with_delivery_id_is_rejected(self):
+        transport = RecordingTransport(
+            responder=lambda *args: (_ for _ in ()).throw(
+                AssertionError("network must not be used")
+            )
+        )
+        provider = TokenProvider()
+
+        with self.assertRaises(ad.AssetIdentifierError):
+            make_downloader(transport, provider).download_asset(
+                PACK_ID,
+                PROFILE_ID,
+                "",
+                DIGEST,
+                SIZE,
+                self.cache,
+                delivery_id="delivery-1",
+            )
+
+        self.assertEqual(provider.calls, 0)
+        self.assertEqual(transport.calls, [])
+        self.assert_no_assets()
+
+    def test_delivery_identifier_is_percent_encoded_in_url(self):
+        pack_id = "pack/1?x"
+        profile_id = "prof/1?x=1"
+        delivery_id = "deliver#1&2"
+        response = self.response_200()
+        transport = RecordingTransport(responses=[response])
+
+        make_downloader(transport).download_asset(
+            pack_id,
+            profile_id,
+            None,
+            DIGEST,
+            SIZE,
+            self.cache,
+            delivery_id=delivery_id,
+        )
+
+        url = transport.calls[0]["url"]
+        self.assertEqual(
+            url,
+            expected_url(pack_id, profile_id, None, DIGEST, delivery_id),
+        )
+        self.assertIn("delivery_id=deliver%231%262", url)
+        self.assertNotIn("assignment_id", url)
+
+    def test_family_delivery_resumes_bounded_partial_with_delivery_id(self):
+        offset = 37
+        prefix = PAYLOAD[:offset]
+        self.part_path().write_bytes(prefix)
+        suffix = PAYLOAD[offset:]
+        response = FakeResponse(
+            206,
+            suffix,
+            headers_206(suffix, DIGEST, offset, SIZE),
+        )
+        transport = RecordingTransport(responses=[response])
+
+        result = make_downloader(transport).download_asset(
+            PACK_ID,
+            PROFILE_ID,
+            None,
+            DIGEST,
+            SIZE,
+            self.cache,
+            delivery_id="delivery-1",
+        )
+
+        self.assertEqual(result.read_bytes(), PAYLOAD)
+        self.assertFalse(self.part_path().exists())
+        call = transport.calls[0]
+        self.assertEqual(call["headers"]["Range"], f"bytes={offset}-")
+        self.assertEqual(
+            call["url"],
+            expected_url(assignment_id=None, delivery_id="delivery-1"),
+        )
+        self.assertNotIn("assignment_id", call["url"])
+        self.assertTrue(response.closed)
+
+    def test_class_call_with_explicit_none_delivery_id_keeps_assignment_url(
+        self,
+    ):
+        response = self.response_200()
+        transport = RecordingTransport(responses=[response])
+
+        result = make_downloader(transport).download_asset(
+            PACK_ID,
+            PROFILE_ID,
+            ASSIGNMENT_ID,
+            DIGEST,
+            SIZE,
+            self.cache,
+            delivery_id=None,
+        )
+
+        self.assertEqual(result.read_bytes(), PAYLOAD)
+        self.assertEqual(transport.calls[0]["url"], expected_url())
+
+    def test_module_level_convenience_wrapper_supports_delivery_id(self):
+        response = self.response_200()
+        transport = RecordingTransport(responses=[response])
+
+        result = ad.download_asset(
+            PACK_ID,
+            PROFILE_ID,
+            None,
+            DIGEST,
+            SIZE,
+            self.cache,
+            delivery_id="delivery-1",
+            base_url=BASE_URL,
+            token_provider=TokenProvider(),
+            timeout=1.0,
+            transport=transport,
+        )
+
+        self.assertEqual(result, self.asset_path())
+        self.assertEqual(result.read_bytes(), PAYLOAD)
+        self.assertEqual(
+            transport.calls[0]["url"],
+            expected_url(assignment_id=None, delivery_id="delivery-1"),
+        )
+        self.assertNotIn("assignment_id", transport.calls[0]["url"])
 
     # ------------------------------------------------------------------
     # Resume and server-ignores-Range behaviour
@@ -1056,6 +1220,128 @@ class AssetDownloaderTestCase(unittest.TestCase):
                 with self.assertRaises((ad.AssetRequestError, ad.CachePathError, ValueError, pc.PackClientError)):
                     downloader.download_asset(*args)
         self.assertEqual(transport.calls, [])
+
+    def test_missing_assignment_and_delivery_is_still_rejected(self):
+        for empty_assignment in (None, ""):
+            with self.subTest(assignment_id=empty_assignment):
+                transport = RecordingTransport(
+                    responder=lambda *args: (_ for _ in ()).throw(
+                        AssertionError("network must not be used")
+                    )
+                )
+                provider = TokenProvider()
+                with self.assertRaises(ad.AssetIdentifierError):
+                    make_downloader(transport, provider).download_asset(
+                        PACK_ID,
+                        PROFILE_ID,
+                        empty_assignment,
+                        DIGEST,
+                        SIZE,
+                        self.cache,
+                    )
+                self.assertEqual(provider.calls, 0)
+                self.assertEqual(transport.calls, [])
+                self.assert_no_assets()
+
+    def test_invalid_delivery_ids_fail_before_token_or_request(self):
+        invalid_ids = [
+            5,
+            True,
+            b"delivery-1",
+            "",
+            " ",
+            "not valid",
+            "line\nbreak",
+            "tab\tchar",
+            "caf\u00e9",
+            "x" * (pc.MAX_ID_LENGTH + 1),
+        ]
+        for bad in invalid_ids:
+            with self.subTest(bad=bad):
+                transport = RecordingTransport(
+                    responder=lambda *args: (_ for _ in ()).throw(
+                        AssertionError("network must not be used")
+                    )
+                )
+                provider = TokenProvider()
+                with self.assertRaises(ad.AssetIdentifierError):
+                    make_downloader(transport, provider).download_asset(
+                        PACK_ID,
+                        PROFILE_ID,
+                        None,
+                        DIGEST,
+                        SIZE,
+                        self.cache,
+                        delivery_id=bad,
+                    )
+                self.assertEqual(provider.calls, 0)
+                self.assertEqual(transport.calls, [])
+                self.assert_no_assets()
+
+    def test_mutually_exclusive_ids_fail_before_token_or_request(self):
+        cases = [
+            (ASSIGNMENT_ID, "delivery-1"),
+            ("", "delivery-1"),
+            (ASSIGNMENT_ID, ""),
+            ("", ""),
+        ]
+        for assignment_id, delivery_id in cases:
+            with self.subTest(
+                assignment_id=assignment_id, delivery_id=delivery_id
+            ):
+                transport = RecordingTransport(
+                    responder=lambda *args: (_ for _ in ()).throw(
+                        AssertionError("network must not be used")
+                    )
+                )
+                provider = TokenProvider()
+                downloader = make_downloader(transport, provider)
+
+                with self.assertRaises(ad.AssetDownloadError) as caught:
+                    downloader.download_asset(
+                        PACK_ID,
+                        PROFILE_ID,
+                        assignment_id,
+                        DIGEST,
+                        SIZE,
+                        self.cache,
+                        delivery_id=delivery_id,
+                    )
+
+                self.assertIsInstance(caught.exception, ad.AssetRequestError)
+                self.assertIsInstance(caught.exception, ad.AssetIdentifierError)
+                self.assertIsInstance(caught.exception, pc.RequestValidationError)
+                self.assertEqual(provider.calls, 0)
+                self.assertEqual(transport.calls, [])
+                self.assert_no_assets()
+
+    def test_module_level_wrapper_rejects_both_ids_before_request(self):
+        for assignment_id in (ASSIGNMENT_ID, ""):
+            with self.subTest(assignment_id=assignment_id):
+                transport = RecordingTransport(
+                    responder=lambda *args: (_ for _ in ()).throw(
+                        AssertionError("network must not be used")
+                    )
+                )
+                provider = TokenProvider()
+
+                with self.assertRaises(ad.AssetDownloadError):
+                    ad.download_asset(
+                        PACK_ID,
+                        PROFILE_ID,
+                        assignment_id,
+                        DIGEST,
+                        SIZE,
+                        self.cache,
+                        delivery_id="delivery-1",
+                        base_url=BASE_URL,
+                        token_provider=provider,
+                        transport=transport,
+                    )
+
+                self.assertEqual(provider.calls, 0)
+                self.assertEqual(transport.calls, [])
+                self.assert_no_assets()
 
     def test_cache_dir_that_is_a_file_is_rejected(self):
         file_path = self.cache / "not_a_directory"

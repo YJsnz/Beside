@@ -2,8 +2,16 @@
 
 The server contract implemented by this module is::
 
+    GET /v1/packs/{pack_id}/assets/{sha256}?profile_id=...&delivery_id=...
     GET /v1/packs/{pack_id}/assets/{sha256}?profile_id=...&assignment_id=...
     Range: bytes=N-            (optional)
+
+The optional ``delivery_id`` identifies a family delivery and the optional
+``assignment_id`` identifies a class assignment.  They are strictly mutually
+exclusive: supplying both (even an empty string for either one), or supplying
+an invalid identifier, is rejected before a token is requested or any network
+request is sent.  The original class-assignment call remains compatible, and a
+delivery download must omit ``assignment_id`` by passing ``None``.
 
 A ``200`` response must contain the complete asset, an exact
 ``ETag: "<sha256>"`` header, and an exact ``Content-Length``.  A ``206``
@@ -32,7 +40,8 @@ validated lowercase SHA-256 digest as the file name:
 
 Symbolic links and other non-regular files are rejected for both the cache
 directory (including its existing components) and the two asset files.  The
-digest and URL identifiers are strictly validated and percent-encoded, so
+digest and URL identifiers (``pack_id``, ``profile_id``, ``assignment_id``,
+and ``delivery_id``) are strictly validated and percent-encoded, so
 caller-supplied values cannot escape the cache directory or alter the target
 host or endpoint.
 
@@ -163,7 +172,11 @@ class AssetRequestError(_pc.RequestValidationError, AssetDownloadError):
 
 
 class AssetIdentifierError(_pc.InvalidIdentifierError, AssetDownloadError):
-    """A pack, profile, or assignment identifier is invalid."""
+    """A pack, profile, assignment, or delivery identifier is invalid."""
+
+
+class _MutuallyExclusiveIdentifierError(AssetIdentifierError, AssetRequestError):
+    """Both assignment_id and delivery_id were supplied to one request."""
 
 
 class CachePathError(AssetRequestError):
@@ -563,8 +576,9 @@ class AssetDownloader:
         self,
         pack_id: str,
         profile_id: str,
-        assignment_id: str,
+        assignment_id: Optional[str],
         sha256: str,
+        delivery_id: Optional[str] = None,
     ) -> str:
         path = (
             self._base_path
@@ -575,12 +589,11 @@ class AssetDownloader:
             + "/"
             + sha256
         )
-        query = (
-            "profile_id="
-            + quote(profile_id, safe="")
-            + "&assignment_id="
-            + quote(assignment_id, safe="")
-        )
+        query = "profile_id=" + quote(profile_id, safe="")
+        if assignment_id is not None:
+            query += "&assignment_id=" + quote(assignment_id, safe="")
+        if delivery_id is not None:
+            query += "&delivery_id=" + quote(delivery_id, safe="")
         return urlunsplit(("https", self._base_netloc, path, query, ""))
 
     def _obtain_token(self) -> str:
@@ -746,12 +759,22 @@ class AssetDownloader:
         self,
         pack_id: str,
         profile_id: str,
-        assignment_id: str,
+        assignment_id: Optional[str],
         sha256: str,
         size: int,
         cache_dir: Any,
+        *,
+        delivery_id: Optional[str] = None,
     ) -> Path:
         """Download or reuse one verified asset and return its ``.asset`` path.
+
+        ``assignment_id`` and ``delivery_id`` are strictly mutually exclusive.
+        Supplying both is always rejected, even when either value is an empty
+        string, before any token is requested or network request is sent.  For
+        a family delivery, pass ``assignment_id`` as ``None`` and a valid
+        ``delivery_id`` as a keyword argument.  The original class assignment
+        call with a non-empty ``assignment_id`` remains compatible; omitting
+        both is still rejected as before.
 
         ``sha256`` and ``size`` must come from a trusted, already-validated
         manifest.  The call performs at most one HTTPS request, never follows
@@ -762,14 +785,25 @@ class AssetDownloader:
 
         See the module docstring for the single-writer concurrency constraint.
         """
+        if assignment_id is not None and delivery_id is not None:
+            raise _MutuallyExclusiveIdentifierError(
+                "assignment_id and delivery_id are mutually exclusive"
+            )
         try:
             validated_pack_id = _pc._validate_identifier(pack_id, "pack_id")
             if validated_pack_id in (".", ".."):
                 raise AssetIdentifierError("pack_id must not be '.' or '..'")
             validated_profile_id = _pc._validate_identifier(profile_id, "profile_id")
-            validated_assignment_id = _pc._validate_identifier(
-                assignment_id, "assignment_id"
-            )
+            validated_delivery_id = None
+            validated_assignment_id = None
+            if delivery_id is not None:
+                validated_delivery_id = _pc._validate_identifier(
+                    delivery_id, "delivery_id"
+                )
+            else:
+                validated_assignment_id = _pc._validate_identifier(
+                    assignment_id, "assignment_id"
+                )
         except _pc.InvalidIdentifierError as exc:
             raise AssetIdentifierError(str(exc)) from None
 
@@ -821,6 +855,7 @@ class AssetDownloader:
             validated_profile_id,
             validated_assignment_id,
             digest,
+            validated_delivery_id,
         )
         token = self._obtain_token()
         headers = {
@@ -894,11 +929,12 @@ StoryPackAssetDownloader = AssetDownloader
 def download_asset(
     pack_id: str,
     profile_id: str,
-    assignment_id: str,
+    assignment_id: Optional[str],
     sha256: str,
     size: int,
     cache_dir: Any,
     *,
+    delivery_id: Optional[str] = None,
     base_url: Any,
     token_provider: Any,
     timeout: Any = DEFAULT_TIMEOUT,
@@ -907,9 +943,12 @@ def download_asset(
 ) -> Path:
     """One-shot convenience wrapper around :class:`AssetDownloader`.
 
-    Equivalent to constructing a downloader with the given configuration and
-    calling ``downloader.download_asset(pack_id, profile_id, assignment_id,
-    sha256, size, cache_dir)``.
+    ``assignment_id`` and ``delivery_id`` are optional and mutually exclusive
+    as described by :meth:`AssetDownloader.download_asset`; pass
+    ``assignment_id=None`` together with a keyword ``delivery_id`` for a
+    family delivery.  Equivalent to constructing a downloader with the given
+    configuration and calling ``downloader.download_asset(pack_id, profile_id,
+    assignment_id, sha256, size, cache_dir, delivery_id=delivery_id)``.
     """
     downloader = AssetDownloader(
         base_url,
@@ -925,6 +964,7 @@ def download_asset(
         sha256,
         size,
         cache_dir,
+        delivery_id=delivery_id,
     )
 
 

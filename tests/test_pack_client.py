@@ -204,6 +204,92 @@ class SuccessTests(unittest.TestCase):
         self.assertNotIn("assignment_id", url)
         self.assertTrue(response.closed)
 
+    def test_delivery_id_is_sent_without_assignment_id(self) -> None:
+        response = FakeResponse(manifest_bytes())
+        transport = FakeTransport(response)
+        provider = TokenProvider()
+        client = make_client(transport, provider)
+
+        result = client.fetch_manifest(
+            "pack-1", "profile-1", delivery_id="deliv#1&2=3"
+        )
+
+        self.assertEqual(result, valid_manifest())
+        self.assertEqual(provider.calls, 1)
+        self.assertEqual(len(transport.calls), 1)
+        url = transport.calls[0]["url"]
+        self.assertEqual(
+            url,
+            "https://api.example.test/v1/packs/pack-1/manifest"
+            "?profile_id=profile-1&delivery_id=deliv%231%262%3D3",
+        )
+        self.assertNotIn("assignment_id", url)
+        self.assertTrue(response.closed)
+
+    def test_explicit_none_ids_keep_free_reading_url(self) -> None:
+        response = FakeResponse(manifest_bytes())
+        transport = FakeTransport(response)
+        client = make_client(transport)
+
+        result = client.fetch_manifest(
+            "pack-1",
+            "profile-1",
+            assignment_id=None,
+            delivery_id=None,
+        )
+
+        self.assertEqual(result, valid_manifest())
+        url = transport.calls[0]["url"]
+        self.assertEqual(
+            url,
+            "https://api.example.test/v1/packs/pack-1/manifest"
+            "?profile_id=profile-1",
+        )
+        self.assertNotIn("assignment_id", url)
+        self.assertNotIn("delivery_id", url)
+        self.assertTrue(response.closed)
+
+    def test_fetch_manifest_bytes_supports_delivery_id(self) -> None:
+        raw = manifest_bytes()
+        response = FakeResponse(raw)
+        transport = FakeTransport(response)
+        client = make_client(transport)
+
+        self.assertEqual(
+            client.fetch_manifest_bytes(
+                "pack-1", "profile-1", delivery_id="delivery-1"
+            ),
+            raw,
+        )
+        self.assertEqual(
+            transport.calls[0]["url"],
+            "https://api.example.test/v1/packs/pack-1/manifest"
+            "?profile_id=profile-1&delivery_id=delivery-1",
+        )
+        self.assertNotIn("assignment_id", transport.calls[0]["url"])
+        self.assertTrue(response.closed)
+
+    def test_module_level_fetch_manifest_supports_delivery_id(self) -> None:
+        response = FakeResponse(manifest_bytes())
+        transport = FakeTransport(response)
+        result = pack_client.fetch_manifest(
+            "pack-1",
+            "profile-1",
+            delivery_id="delivery-1",
+            base_url="https://api.example.test",
+            token_provider=TokenProvider(),
+            transport=transport,
+        )
+        self.assertEqual(result, valid_manifest())
+        url = transport.calls[0]["url"]
+        self.assertEqual(
+            url,
+            "https://api.example.test/v1/packs/pack-1/manifest"
+            "?profile_id=profile-1&delivery_id=delivery-1",
+        )
+        self.assertNotIn("assignment_id", url)
+        self.assertTrue(response.closed)
+
     def test_extra_manifest_fields_are_preserved(self) -> None:
         manifest = valid_manifest()
         manifest["title"] = "Extra metadata"
@@ -326,6 +412,71 @@ class RequestValidationTests(unittest.TestCase):
         )
         self.assertNotIn("assignment_id", transport.calls[0]["url"])
         self.assertTrue(response.closed)
+
+    def test_invalid_delivery_ids_fail_before_token_or_transport(self) -> None:
+        invalid_ids = [
+            5,
+            True,
+            b"delivery-1",
+            "",
+            " ",
+            "not valid",
+            "line\nbreak",
+            "tab\tchar",
+            "caf\u00e9",
+            "x" * (pack_client.MAX_ID_LENGTH + 1),
+        ]
+        for bad in invalid_ids:
+            with self.subTest(bad=bad):
+                transport = FakeTransport(FakeResponse(manifest_bytes()))
+                provider = TokenProvider()
+                client = make_client(transport, provider)
+
+                with self.assertRaises(pack_client.InvalidIdentifierError):
+                    client.fetch_manifest(
+                        "pack-1", "profile-1", delivery_id=bad
+                    )
+
+                self.assertEqual(provider.calls, 0)
+                self.assertEqual(transport.calls, [])
+
+    def test_mutually_exclusive_ids_fail_before_token_or_transport(
+        self,
+    ) -> None:
+        for method_name in ("fetch_manifest", "fetch_manifest_bytes"):
+            with self.subTest(method=method_name):
+                transport = FakeTransport(FakeResponse(manifest_bytes()))
+                provider = TokenProvider()
+                client = make_client(transport, provider)
+
+                with self.assertRaises(pack_client.RequestValidationError):
+                    getattr(client, method_name)(
+                        "pack-1",
+                        "profile-1",
+                        assignment_id="assignment-1",
+                        delivery_id="delivery-1",
+                    )
+
+                self.assertEqual(provider.calls, 0)
+                self.assertEqual(transport.calls, [])
+
+    def test_module_level_wrapper_rejects_both_ids_before_token_or_transport(
+        self,
+    ) -> None:
+        transport = FakeTransport(FakeResponse(manifest_bytes()))
+        provider = TokenProvider()
+        with self.assertRaises(pack_client.RequestValidationError):
+            pack_client.fetch_manifest(
+                "pack-1",
+                "profile-1",
+                assignment_id="assignment-1",
+                delivery_id="delivery-1",
+                base_url="https://api.example.test",
+                token_provider=provider,
+                transport=transport,
+            )
+        self.assertEqual(provider.calls, 0)
+        self.assertEqual(transport.calls, [])
 
     def test_dot_pack_ids_are_rejected_before_token_or_transport(self) -> None:
         for bad in (".", ".."):
