@@ -148,7 +148,7 @@
 
 - [ ] R25-01 家长 · 将实体书贴绑定到正确版次 → 换绑先显示原书，重复绑定不增加映射。
 - [x] DL-01 设备 · 获取授权书包清单 → HTTPS 校验身份、拒绝重定向和畸形清单。
-- [ ] DL-02 设备 · 下载并续传校验资源 → 校验范围和摘要，失败保留可重试数据。
+- [x] DL-02 设备 · 下载并续传校验资源 → 校验范围和摘要，失败保留可重试数据。
 - [ ] DL-03 设备 · 安装下载的书包 → 校验全部资源后原子安装，旧版保持可用。
 - [ ] R25-02 设备 · 收到分配后自动预下载 → 已有同版资源时复用，每个投递独立回执。
 - [ ] R25-03 设备 · 断点续传 → 中断下载后恢复已验证部分，校验成功才报告就绪。
@@ -593,6 +593,7 @@
 | 2026-12-27 | PLAN-05 | Windows、FastAPI、临时 PostgreSQL | python -B -m unittest test_family_plan_update_route test_family_plan_routes -q 共 34 项通过。覆盖修订接口、版本冲突、撤权、会话到期回滚及创建回归。 |
 | 2026-12-27 | PLAN-06 | Windows、FastAPI、临时 PostgreSQL | python -B -m unittest test_family_plan_cancel_route test_family_plan_update_route test_family_plan_routes -q 共 53 项通过。验证取消重放、版本冲突、撤权、会话到期回滚。 |
 | 2026-12-27 | DL-01 | Windows、模拟 HTTPS | python -B -m unittest test_pack_client -q 共 45 项通过。验证授权清单、严格结构、路径、重定向、超限与错误脱敏。 |
+| 2026-12-27 | DL-02 | Windows、模拟 HTTPS 和本地缓存 | python -B -m unittest test_asset_download test_pack_client -q 共 90 项，4 项因系统不允许创建符号链接跳过，其余通过。验证严格范围、断流和提前 EOF 续传、摘要及越界清理。 |
 | 2026-12-27 | P01-02 | Windows、FastAPI、临时 PostgreSQL | PLAN-01 与 PLAN-02 的 26 项测试通过，核对监护、书包、页段、日期及幂等创建接口。 |
 
 ## 首次推送的提交编号对照
