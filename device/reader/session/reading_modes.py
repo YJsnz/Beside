@@ -41,6 +41,10 @@ class ReadingModes:
         return self._follow.prompt if self._follow else None
 
     @property
+    def follow_feedback(self):
+        return self._follow.feedback if self._follow else None
+
+    @property
     def is_playing(self):
         return not self._holding and (self.prompt is not None or self.reader.is_playing)
 

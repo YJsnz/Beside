@@ -42,6 +42,7 @@ class SentenceFollow:
         self.advance_pending = False
         self.finished = False
         self.demonstrating = False
+        self.feedback = None
         self._snapshot = _capture_reader_state(reader)
 
     def _current(self):
@@ -67,6 +68,7 @@ class SentenceFollow:
         emitted = self.reader.step(fact_mode="demo") if self.demonstrating else self.reader.step()
         if self.reader.is_finished:
             self.demonstrating = False
+            self.feedback = None
             sid = self.reader.current_segment_id
             self.generation += 1
             self.prompt = FollowPrompt(self.generation, sid, self.text[sid], self.clock() + self.timeout)
@@ -83,13 +85,22 @@ class SentenceFollow:
         if self.clock() >= prompt.deadline:
             self._complete()
             return "timeout"
-        if (not capture_ok or not location_stable or isinstance(confidence, bool)
+        if not capture_ok:
+            self.feedback = "capture_unavailable"
+            return "retry"
+        if not location_stable:
+            self.feedback = "location_uncertain"
+            return "retry"
+        if (isinstance(confidence, bool)
                 or not isinstance(confidence, (int, float)) or not math.isfinite(confidence)
                 or not 0.65 <= confidence <= 1):
+            self.feedback = "recognition_uncertain"
             return "retry"
         expected, actual = _spoken_text(prompt.text), _spoken_text(transcript) if isinstance(transcript, str) else ""
         if not actual or SequenceMatcher(None, expected, actual, autojunk=False).ratio() < 0.8:
+            self.feedback = "try_again"
             return "retry"
+        self.feedback = None
         self._complete()
         return "matched"
 
@@ -101,6 +112,7 @@ class SentenceFollow:
             return False
         self.generation += 1
         self.prompt = None
+        self.feedback = None
         self.demonstrating = True
         return True
 
