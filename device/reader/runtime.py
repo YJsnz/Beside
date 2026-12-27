@@ -115,6 +115,7 @@ class ReaderRuntime:
                 self.knowledge_cache.invalidate(self.access.binding, delivery_id=self.knowledge_delivery_id)
             self.close_book()
             raise PermissionError("book access revoked")
+        self.access = access
         return self.modes
 
     def choose(self, choice):
@@ -140,11 +141,12 @@ class ReaderRuntime:
 
     def ask(self, recognizer, microphone, *, event_id, play_answer=None, dynamic_client=None, **capture_options):
         modes = self._current()
+        access = self.access
         if play_answer is None:
             play_answer = self.answer_player_factory(modes)
 
         def check_session():
-            if self._current() is not modes:
+            if self._current() is not modes or self.access != access:
                 raise RuntimeError("reading session changed")
 
         class GuardedRecognizer:
