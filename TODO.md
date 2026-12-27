@@ -67,7 +67,7 @@
 - [x] HW-11 真机 · 验证 USB 麦克风采集与扬声器回放 → 录制测试话并由现场确认可听清，临时录音在测试结束后清理。
 - [x] HW-12 真机 · 验证播放控制器接入 USB 输出后的暂停恢复与切段 → 现场确认音量、暂停恢复和下一段可听，记录缓冲告警与测试限制。
 - [ ] HW-04 真机 · 录音和播报交替 → 停播收音后恢复原段，扬声器回声不触发新提问。
-- [ ] AUD-01 HW-04 设备子项 · 实现 ALSA PCM 输出适配 → 写入失败可见，暂停关闭声卡、恢复重开，单元测试与 K1 Mini 实播验证通过。
+- [x] AUD-01 HW-04 设备子项 · 实现 ALSA PCM 输出适配 → 写入失败可见，暂停关闭声卡、恢复重开，单元测试与 K1 Mini 实播验证通过。
 - [ ] HW-05 真机 · 验证单路灯光控制 → 关灯、低亮与渐变可重复，切换时按键不误触。
 - [ ] HW-06 真机 · 验证相机视野 → 实际跨页四角可见，记录俯角、距离、遮挡和光照条件。
 - [ ] HW-07 真机 · 比较板端与获准云端语音识别 → 同一测试集记录转写正确率、末字至首声延迟、超时与回退，单列样本来源。
@@ -499,7 +499,6 @@
 
 ## 待验证
 
-- AUD-01（2026-12-27，派工受阻）DeepSeek Harness 返回余额不足，隔离目录中未生成实现或测试。需恢复服务额度后重新派工，或由用户明确授权更换编码方。HW-04 仍需完成应用内录放交替与回声检查。
 
 - HW-01（2026-12-26，部分通过）K1 Mini Ubuntu 24.04.5，工程基线 fe0a63d，SSH 临时 Python 探针经 I²C-3 地址 0x24 读取 PN532 固件 1.6。初始化 SAM 后用 InListPassiveTarget 轮询 106 kbps Type A，连续两次无卡后重置去重状态。放 A、移开、放 B、移开、放回 A，依次识别 A/B/A，持续放置未重复触发。两贴均为 4 字节 UID、ATQA 0004、SAK 08，型号待核，未写卡。HW-10 正式驱动单卡复测通过。同日用正式驱动 daed44e 执行 python3 -Bu device/reader/adapters/pn532.py --seconds 100。首轮编号 2、3 快速交替约 4 秒，原因待核。第二轮逐张换卡，板端 UTC 06:59:57、07:00:36、07:00:44 依次上报 1、2、1，至结束无重复事件。断电重接已通过，见验证记录。
 
@@ -531,6 +530,7 @@
 | 2026-12-26 | HW-03 | K1 Mini Ubuntu 24.04.5、USB PnP Audio 0c76:1203 | 现场保持 USB 声卡连接并断电启动。SSH 执行 lsusb、aplay -l 和读取 /proc/asound/cards 均识别声卡。通过 plughw:CARD=Device,DEV=0 播放三个低音量短音，aplay 退出码 0。此前现场已确认双扬声器均可听见。 |
 | 2026-12-27 | HW-11 | K1 Mini Ubuntu 24.04.5、USB PnP Audio | 使用 arecord 经 USB 采集 8 秒 16 kHz 单声道 PCM，峰值 28998、RMS 1144.1。临时调整回放增益后经 aplay 输出，现场确认听清测试话，临时录音已清理。首次回放未听到。此项仅验证 ALSA 录放链路，应用内停播收音、回声抑制及识别仍待验证。 |
 | 2026-12-27 | HW-12 | K1 Mini Ubuntu 24.04.5、USB PnP Audio | 使用临时测试程序将 PlaybackController 的 PCM 输出接至 aplay，暂停时关闭声卡流，恢复时重开。断点 33075 帧保持不变，两段完成，现场确认暂停恢复、切段和 13% 音量正常。复测仍出现约 5–6 ms 缓冲欠载告警。测试使用外接适配脚本，未验证应用内收音、回声抑制和自动提问，HW-04 保持待验。 |
+| 2026-12-27 | AUD-01 | Windows、K1 Mini Ubuntu 24.04.5、USB PnP Audio | Codex 编写 ALSA S16_LE 输出适配和测试，两端运行 test_alsa_output.py 各 8 项通过。板端通过 PlaybackController 接入适配器播放两段样书，33075 帧暂停关闭声卡、重开后位置保持，播放完成并正常退出，未出现欠载告警。此轮未现场确认听感，录音交替和回声仍待 HW-04 验证。 |
 | 2026-12-26 | SIM-01 | Windows Python | python -B -m unittest discover -s tests -p test_sim_scan.py 通过 16 项。注入同一书号两次仅开启一次，换书和移卡后再刷可重新开启。CLI 实际入口通过。PN532 回归 3 项通过。 |
 | 2026-12-26 | SIM-02 | Windows Python | python -B -m unittest discover -s tests -p test_sim_buttons.py 通过 31 项，覆盖五键、599/600ms 边界、抖动、连按、同时按键和非法时间。SIM-01 回归 16 项、PN532 回归 3 项通过。 |
 | 2026-12-26 | SIM-03 | Windows Python | python -B -m unittest discover -s tests -p test_sim_replay.py 通过 30 项。验证相同输入重复运行输出一致、同页切段、重复识别、切书后迟到结果及低置信过滤、JSON 命令行和非法输入。SIM-01、SIM-02、PN532 分别回归 16、31、3 项通过。 |
