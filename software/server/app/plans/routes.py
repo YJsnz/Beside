@@ -1,9 +1,9 @@
-"""PLAN-02/PLAN-05 parent family plan HTTP endpoints.
+"""PLAN-02/PLAN-05/PLAN-06 parent family plan HTTP endpoints.
 
 The creation endpoint authenticates a parent application bearer session, reads
 a bounded strict JSON request body, and delegates plan creation to
-:mod:`app.plans.service`.  The revision endpoint follows the same request
-contract and delegates to :mod:`app.plans.lifecycle`.  Authentication
+:mod:`app.plans.service`.  The revision and cancellation endpoints follow the
+same request contract and delegate to :mod:`app.plans.lifecycle`.  Authentication
 revalidation and the plan write run inside one PostgreSQL transaction: the
 account row and then the session row are locked FOR SHARE before the parent
 session is revalidated, and those locks remain held until the plan write
@@ -37,6 +37,7 @@ _SAFE_ID = re.compile(r"[\x21-\x7e]{1,128}\Z", re.ASCII)
 _DATE_PATTERN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\Z", re.ASCII)
 _REQUIRED_FIELDS = {"pack_id", "segment_ids", "start_date", "end_date"}
 _UPDATE_REQUIRED_FIELDS = _REQUIRED_FIELDS | {"expected_revision"}
+_CANCEL_REQUIRED_FIELDS = {"expected_revision"}
 
 router = APIRouter()
 
@@ -101,6 +102,16 @@ def update_family_plan(
         segment_ids,
         start_date,
         end_date,
+    )
+
+
+def cancel_family_plan(conn, account_id, plan_id, expected_revision):
+    """Indirection around lifecycle.cancel_family_plan for testability."""
+    return lifecycle.cancel_family_plan(
+        conn,
+        account_id,
+        plan_id,
+        expected_revision,
     )
 
 
@@ -216,6 +227,28 @@ def _parse_update_family_plan(body: bytes):
         start_date,
         end_date,
     )
+
+
+def _parse_cancel_family_plan(body: bytes) -> int:
+    try:
+        text = body.decode("utf-8")
+        payload = json.loads(
+            text,
+            object_pairs_hook=_unique_object,
+            parse_constant=_reject_constant,
+        )
+    except (UnicodeError, ValueError, TypeError, RecursionError):
+        raise _InvalidRequest()
+
+    if type(payload) is not dict:
+        raise _InvalidRequest()
+    if set(payload.keys()) != _CANCEL_REQUIRED_FIELDS:
+        raise _InvalidRequest()
+
+    expected_revision = payload["expected_revision"]
+    if type(expected_revision) is not int or expected_revision <= 0:
+        raise _InvalidRequest()
+    return expected_revision
 
 
 async def _read_limited_body(request: Request) -> bytes:
@@ -735,6 +768,130 @@ async def patch_family_plan(plan_id: str, request: Request) -> JSONResponse:
         segment_ids,
         start_date,
         end_date,
+    )
+    return JSONResponse(
+        status_code=status_code,
+        content=content,
+        headers=headers,
+    )
+
+
+def _cancel_result_response(result):
+    content = {
+        "family_plan_id": result.family_plan_id,
+        "revision": result.revision,
+        "status": result.status,
+    }
+    return 200, content, _response_headers()
+
+
+def _cancel_sync(token: str, plan_id: str, expected_revision: int):
+    connection = None
+    try:
+        try:
+            connection = _open_connection()
+        except Exception:
+            return _service_unavailable()
+        if connection is None:
+            return _service_unavailable()
+        try:
+            try:
+                with connection.transaction():
+                    principal, failure = _authenticated_principal(
+                        connection, token
+                    )
+                    if failure is not None:
+                        return failure
+                    try:
+                        result = cancel_family_plan(
+                            connection,
+                            principal.account_id,
+                            plan_id,
+                            expected_revision,
+                        )
+                    except service.InvalidFamilyPlanInput:
+                        return (
+                            400,
+                            {"detail": "invalid request"},
+                            _response_headers(),
+                        )
+                    except lifecycle.FamilyPlanRevisionConflict:
+                        return (
+                            409,
+                            {"detail": "revision conflict"},
+                            _response_headers(),
+                        )
+                    except service.FamilyPlanAccessDenied:
+                        return (
+                            404,
+                            {"detail": "not found"},
+                            _response_headers(),
+                        )
+                    except Exception:
+                        return _service_unavailable()
+                    if not _revalidate_parent_session(
+                        connection, token, principal
+                    ):
+                        raise _SessionExpired()
+                    return _cancel_result_response(result)
+            except _SessionExpired:
+                return _unauthorized()
+        except Exception:
+            return _service_unavailable()
+    finally:
+        _close_quietly(connection)
+
+
+@router.delete("/v1/family-plans/{plan_id}")
+async def delete_family_plan(plan_id: str, request: Request) -> JSONResponse:
+    """Cancel an active family plan as an authenticated parent."""
+    token = _extract_bearer_token(request.headers.get("authorization"))
+    if token is None:
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "unauthorized"},
+            headers=_response_headers({"WWW-Authenticate": "Bearer"}),
+        )
+
+    if _has_query_parameters(request):
+        return JSONResponse(
+            status_code=400,
+            content={"detail": "invalid request"},
+            headers=_response_headers(),
+        )
+
+    try:
+        plan_id = _validate_safe_id(plan_id)
+    except _InvalidRequest:
+        return JSONResponse(
+            status_code=400,
+            content={"detail": "invalid request"},
+            headers=_response_headers(),
+        )
+
+    try:
+        body = await _read_limited_body(request)
+    except _BodyTooLarge:
+        return JSONResponse(
+            status_code=413,
+            content={"detail": "payload too large"},
+            headers=_response_headers(),
+        )
+
+    try:
+        expected_revision = _parse_cancel_family_plan(body)
+    except _InvalidRequest:
+        return JSONResponse(
+            status_code=400,
+            content={"detail": "invalid request"},
+            headers=_response_headers(),
+        )
+
+    status_code, content, headers = await run_in_threadpool(
+        _cancel_sync,
+        token,
+        plan_id,
+        expected_revision,
     )
     return JSONResponse(
         status_code=status_code,
