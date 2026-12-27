@@ -103,6 +103,23 @@ class DynamicClientTests(unittest.TestCase):
             client.ask(self.reader, binding, "纸船为什么漂走")
         self.assertEqual(len(self.requests), 1)
 
+    def test_verified_rewrite_keeps_source_evidence_and_rejects_invalid_envelopes(self):
+        payload = {"status": "answered", "text": "因为风吹着它，纸船才漂走了。",
+                   "citations": ["seg-1"], "elapsed_ms": 25, "answer_kind": "grounded_rewrite"}
+        def reply(data):
+            return FakeResponse(body=json.dumps(data, ensure_ascii=False))
+        result = self.client(reply(payload)).ask(self.reader, self.binding, "纸船为什么漂走")
+        self.assertEqual(result.retrieval.answer, payload["text"])
+        self.assertEqual(result.retrieval.matches[0].quote, "风吹着纸船漂走。")
+        for changes in ({"answer_kind": "unknown"}, {"citations": ["seg-2"]},
+                        {"text": "纸船\n漂走"}, {"status": "pending"}):
+            with self.subTest(changes=changes), self.assertRaises(https.ResponseValidationError):
+                self.client(reply(dict(payload, **changes))).ask(self.reader, self.binding, "问题")
+        legacy = dict(payload)
+        del legacy["answer_kind"]
+        with self.assertRaises(https.ResponseValidationError):
+            self.client(reply(legacy)).ask(self.reader, self.binding, "问题")
+
     def test_oversized_context_falls_back_without_network(self):
         self.reader._manifest["segments"][0]["text"] = "风" * 2401
         result = self.ask_spoken(self.client())

@@ -57,24 +57,31 @@ class DynamicAnswerClient:
         try:
             data = json.loads(body.decode("utf-8"), object_pairs_hook=https._unique_object,
                               parse_constant=https._reject_constant)
-            if (not isinstance(data, dict) or set(data) != {"status", "text", "citations", "elapsed_ms"}
+            required = {"status", "text", "citations", "elapsed_ms"}
+            if (not isinstance(data, dict) or set(data) not in (required, required | {"answer_kind"})
+                    or ("answer_kind" in data and data["answer_kind"] != "grounded_rewrite")
                     or data["status"] not in ("answered", "pending", "unavailable")
                     or type(data["elapsed_ms"]) is not int or not 0 <= data["elapsed_ms"] <= 120000
                     or not isinstance(data["citations"], list)):
                 raise ValueError()
             if data["status"] != "answered":
-                if data["text"] is not None or data["citations"]:
+                if data["text"] is not None or data["citations"] or "answer_kind" in data:
                     raise ValueError()
                 return DynamicAnswerResult(data["status"], None, data["elapsed_ms"])
             text, citations = data["text"], data["citations"]
             if (not isinstance(text, str) or not 1 <= len(text) <= 120 or len(citations) != 1
-                    or not isinstance(citations[0], str) or citations[0] not in evidence
-                    or text not in source_sentences(evidence[citations[0]])):
+                    or not text.isprintable() or not text.strip() or text != text.strip()
+                    or not isinstance(citations[0], str) or citations[0] not in evidence):
                 raise ValueError()
             sid = citations[0]
-            start = evidence[sid].index(text)
+            if "answer_kind" in data:
+                quote, start = evidence[sid], 0
+            else:
+                if text not in source_sentences(evidence[sid]):
+                    raise ValueError()
+                quote, start = text, evidence[sid].index(text)
             match = EvidenceMatch("dynamic-" + sid, sid, snapshot.book_id, snapshot.edition_id,
-                text, text, start, start + len(text), (), sid == snapshot.current_segment_id)
+                text, quote, start, start + len(quote), (), sid == snapshot.current_segment_id)
             retrieval = RetrievalResult(RetrievalStatus.ANSWERED, text, (match,), (text,))
             return DynamicAnswerResult("answered", retrieval, data["elapsed_ms"])
         except (ValueError, TypeError, UnicodeError, RecursionError, KeyError):

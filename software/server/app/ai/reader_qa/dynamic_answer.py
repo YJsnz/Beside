@@ -93,7 +93,7 @@ async def answer_with_context(context: ReaderContext, provider, *, timeout=4.0):
     if not isinstance(answer, str):
         return result("pending")
     answer = answer.strip()
-    if (not 1 <= len(answer) <= 120 or any(ord(c) < 32 or ord(c) == 127 for c in answer)):
+    if not 1 <= len(answer) <= 120 or not answer.isprintable():
         return result("pending")
     try:
         answer.encode("utf-8")
