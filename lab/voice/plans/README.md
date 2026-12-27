@@ -1,5 +1,17 @@
 # 《池塘纸船》童声录音准备
 
+## 本地生成试验包
+
+2026-12-28 已使用选定原始童声的生成参考，生成三页正文及三条固定回答。生成文件保存在本机私有目录。K1 Mini 的识别检查覆盖各段，部分同音字和措辞存在转写差异，逐字内容、衔接、音色及使用授权仍需人工核验。此试验包不可直接发布，也不能提供任意动态文本的同音色合成。
+
+`lab.voice.split_pond_take` 按本次两条录音的静音边界分段。其他录音需先测定边界并更新脚本。资源输出目录必须不存在。
+
+```powershell
+python -B -m lab.voice.split_pond_take --story-take $storyWav --answer-take $answerWav --output private/pond-child
+```
+
+使用下文打包命令构建隔离测试包。验证时将 `BESIDE_PRIVATE_POND_PACK` 指向该 ZIP，运行 `python -B -m unittest discover -s tests -p test_pond_generated_pack.py -v`。测试模拟收音和输出，检查全文与三条回答及续读。审核编号只记录实际审核状态。
+
 ## 六页完整故事
 
 在根目录运行以下命令生成正文、问答计划及逐条录音清单。路径须尚不存在，许可范围和到期时间填写实际获得的授权信息。
