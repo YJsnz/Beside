@@ -13,6 +13,7 @@ import zipfile
 from lab.voice.build_prepared_demo import (
     ANSWER, ANSWER_START_FRAME, BOOK_ID, EDITION_ID, REFERENCE, TEXT, VOICE_ID, build_demo,
 )
+from lab.voice.loop_check import approved_knowledge
 from device.reader.dialogue.pending_questions import PendingQuestionStore
 from device.reader.dialogue.prepared_answer_player import PreparedAnswerPlayer
 from device.reader.dialogue.prepared_pack import load_prepared_answers
@@ -83,3 +84,18 @@ class DemoTests(unittest.TestCase):
                 answer_output.close.assert_called_once()
                 reader.step()
                 self.assertGreater(reader.position_frames, before)
+
+    def test_observed_live_transcript_is_a_test_only_alias(self):
+        binding = UploadBinding("demo-child", BOOK_ID, EDITION_ID, 1, "demo-profile", "demo-pack")
+        with closing(PendingQuestionStore(":memory:")) as pending:
+            with OfflineReader(library_root=self.root / "library", book_id=BOOK_ID, edition_id=EDITION_ID,
+                    pack_revision=1, child_id="demo-child", session_id="demo-session",
+                    sqlite_path=self.root / "progress.sqlite3", sink=lambda data: len(data)) as reader:
+                for i, question in enumerate(("小船在哪里", "老师说这种东西你知道吧小船在哪里")):
+                    result = reader.handle_reading_question(event_id=f"alias-{i}", question=question,
+                        pending_store=pending, upload_binding=binding, knowledge_entries=approved_knowledge())
+                    self.assertTrue(result.is_answered)
+                    self.assertEqual(result.answer, ANSWER)
+                result = reader.handle_reading_question(event_id="unrelated", question="月亮在哪里",
+                    pending_store=pending, upload_binding=binding, knowledge_entries=approved_knowledge())
+                self.assertFalse(result.is_answered)
