@@ -65,6 +65,7 @@
 - [ ] HW-02 真机 · 映射五个实体按键 → 每键短按、长按和快速连按均与输入记录一致。
 - [x] HW-03 真机 · 验证 USB 声卡播音 → 冷启动后仍可定位声卡并播放测试音。
 - [x] HW-11 真机 · 验证 USB 麦克风采集与扬声器回放 → 录制测试话并由现场确认可听清，临时录音在测试结束后清理。
+- [x] HW-12 真机 · 验证播放控制器接入 USB 输出后的暂停恢复与切段 → 现场确认音量、暂停恢复和下一段可听，记录缓冲告警与测试限制。
 - [ ] HW-04 真机 · 录音和播报交替 → 停播收音后恢复原段，扬声器回声不触发新提问。
 - [ ] HW-05 真机 · 验证单路灯光控制 → 关灯、低亮与渐变可重复，切换时按键不误触。
 - [ ] HW-06 真机 · 验证相机视野 → 实际跨页四角可见，记录俯角、距离、遮挡和光照条件。
@@ -525,6 +526,7 @@
 | 2026-12-26 | HW-01 | K1 Mini Ubuntu 24.04.5、PN532 I²C-3 0x24、驱动 daed44e | 重接前正式驱动逐张换卡依次上报 1、2、1。断电重接由现场操作确认，SSH 核对启动 ID 变化及驱动 SHA-256 一致，固件响应 32010607。将一张圆贴保持在天线中心，python3 -Bu device/reader/adapters/pn532.py --seconds 23 只上报一次 1，退出码 0。 |
 | 2026-12-26 | HW-03 | K1 Mini Ubuntu 24.04.5、USB PnP Audio 0c76:1203 | 现场保持 USB 声卡连接并断电启动。SSH 执行 lsusb、aplay -l 和读取 /proc/asound/cards 均识别声卡。通过 plughw:CARD=Device,DEV=0 播放三个低音量短音，aplay 退出码 0。此前现场已确认双扬声器均可听见。 |
 | 2026-12-27 | HW-11 | K1 Mini Ubuntu 24.04.5、USB PnP Audio | 使用 arecord 经 USB 采集 8 秒 16 kHz 单声道 PCM，峰值 28998、RMS 1144.1。临时调整回放增益后经 aplay 输出，现场确认听清测试话，临时录音已清理。首次回放未听到。此项仅验证 ALSA 录放链路，应用内停播收音、回声抑制及识别仍待验证。 |
+| 2026-12-27 | HW-12 | K1 Mini Ubuntu 24.04.5、USB PnP Audio | 使用临时测试程序将 PlaybackController 的 PCM 输出接至 aplay，暂停时关闭声卡流，恢复时重开。断点 33075 帧保持不变，两段完成，现场确认暂停恢复、切段和 13% 音量正常。复测仍出现约 5–6 ms 缓冲欠载告警。测试使用外接适配脚本，未验证应用内收音、回声抑制和自动提问，HW-04 保持待验。 |
 | 2026-12-26 | SIM-01 | Windows Python | python -B -m unittest discover -s tests -p test_sim_scan.py 通过 16 项。注入同一书号两次仅开启一次，换书和移卡后再刷可重新开启。CLI 实际入口通过。PN532 回归 3 项通过。 |
 | 2026-12-26 | SIM-02 | Windows Python | python -B -m unittest discover -s tests -p test_sim_buttons.py 通过 31 项，覆盖五键、599/600ms 边界、抖动、连按、同时按键和非法时间。SIM-01 回归 16 项、PN532 回归 3 项通过。 |
 | 2026-12-26 | SIM-03 | Windows Python | python -B -m unittest discover -s tests -p test_sim_replay.py 通过 30 项。验证相同输入重复运行输出一致、同页切段、重复识别、切书后迟到结果及低置信过滤、JSON 命令行和非法输入。SIM-01、SIM-02、PN532 分别回归 16、31、3 项通过。 |
