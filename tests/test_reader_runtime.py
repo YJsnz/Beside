@@ -3,6 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 import uuid
+from unittest.mock import Mock
 
 from content.knowledge.reader_sample import load_internal_sample
 from content.knowledge.reading_game import load_game
@@ -138,3 +139,21 @@ class RuntimeTests(unittest.TestCase):
         finally:
             game.close()
             self.runtime.game = None
+
+    def test_published_cache_replaces_static_entries_and_clears_on_revoke(self):
+        cache = Mock()
+        cache.get.return_value = ()
+        self.runtime.knowledge_cache = cache
+        self.runtime.scan(self.uids[0])
+        self.runtime.step()
+        self.runtime.refresh_knowledge()
+        cache.refresh.assert_called_once()
+        played = []
+        result = self.runtime.ask(Recognizer(self.sample["entries"][0]["questions"][0]), Microphone(),
+            event_id="not-published", play_answer=played.append, endpoint_factory=endpoint)
+        self.assertTrue(result.flow.is_pending)
+        self.assertEqual(played, [])
+        self.allowed = False
+        with self.assertRaises(PermissionError):
+            self.runtime.step()
+        cache.invalidate.assert_called_once()

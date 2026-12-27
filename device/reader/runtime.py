@@ -25,7 +25,8 @@ class ReaderRuntime:
 
     def __init__(self, registry, *, authorize_child, resolve_access, reader_factory,
                  pending_store, cancel_capture=lambda: None, game=None,
-                 answer_player_factory=make_prepared_answer_player):
+                 answer_player_factory=make_prepared_answer_player, knowledge_cache=None,
+                 knowledge_delivery_id=None):
         if not all(callable(f) for f in (authorize_child, resolve_access, reader_factory,
                                         cancel_capture, answer_player_factory)):
             raise TypeError("device callbacks required")
@@ -37,6 +38,8 @@ class ReaderRuntime:
         self.cancel_capture = cancel_capture
         self.game = game
         self.answer_player_factory = answer_player_factory
+        self.knowledge_cache = knowledge_cache
+        self.knowledge_delivery_id = knowledge_delivery_id
         self.child_id = None
         self.access = None
         self.modes = None
@@ -100,6 +103,8 @@ class ReaderRuntime:
             raise RuntimeError("no active book")
         access = self._access_for(self.access.binding.book_id)
         if access is None or access.binding != self.access.binding:
+            if self.knowledge_cache is not None:
+                self.knowledge_cache.invalidate(self.access.binding, delivery_id=self.knowledge_delivery_id)
             self.close_book()
             raise PermissionError("book access revoked")
         return self.modes
@@ -117,6 +122,13 @@ class ReaderRuntime:
 
     def set_mode(self, mode):
         return self._current().set_mode(mode)
+
+    def refresh_knowledge(self):
+        modes = self._current()
+        if self.knowledge_cache is None:
+            raise RuntimeError("knowledge cache not configured")
+        return self.knowledge_cache.refresh(self.access.binding, modes.installed_pack.manifest,
+                                            delivery_id=self.knowledge_delivery_id)
 
     def ask(self, recognizer, microphone, *, event_id, play_answer=None, dynamic_client=None, **capture_options):
         modes = self._current()
@@ -153,7 +165,9 @@ class ReaderRuntime:
             raise TypeError("synchronous answer player required")
         result = handle_spoken_question(modes, GuardedRecognizer(), microphone, event_id=event_id,
             pending_store=self.pending_store, upload_binding=self.access.binding,
-            knowledge_entries=self.access.knowledge_entries, play_answer=guarded_play,
+            knowledge_entries=(self.knowledge_cache.get(self.access.binding, authorized=True,
+                delivery_id=self.knowledge_delivery_id) if self.knowledge_cache is not None
+                else self.access.knowledge_entries), play_answer=guarded_play,
             dynamic_client=dynamic_client, **capture_options)
         self._current()
         return result
