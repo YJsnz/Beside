@@ -160,6 +160,7 @@ class UploadBinding:
     profile_id: str
     pack_id: str
     assignment_id: Optional[str] = None
+    family_delivery_id: Optional[str] = None
 
     def __post_init__(self) -> None:
         _require_text(self.child_id, "upload_binding.child_id", UploadBindingError)
@@ -174,15 +175,22 @@ class UploadBinding:
             _require_text(
                 self.assignment_id, "upload_binding.assignment_id", UploadBindingError
             )
+        if self.family_delivery_id is not None:
+            _require_text(self.family_delivery_id, "upload_binding.family_delivery_id", UploadBindingError)
+        if self.assignment_id is not None and self.family_delivery_id is not None:
+            raise UploadBindingError("reading sources are mutually exclusive")
 
     def to_upload_context(self) -> dict[str, Any]:
         """Return the explicit upload context to persist with a pending miss."""
 
-        return {
+        context = {
             "profile_id": self.profile_id,
             "pack_id": self.pack_id,
             "assignment_id": self.assignment_id,
         }
+        if self.family_delivery_id is not None:
+            context["family_delivery_id"] = self.family_delivery_id
+        return context
 
     @property
     def upload_context(self) -> dict[str, Any]:
@@ -193,7 +201,7 @@ class UploadBinding:
         return self.pack_revision
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        result = {
             "child_id": self.child_id,
             "book_id": self.book_id,
             "edition_id": self.edition_id,
@@ -202,6 +210,9 @@ class UploadBinding:
             "pack_id": self.pack_id,
             "assignment_id": self.assignment_id,
         }
+        if self.family_delivery_id is not None:
+            result["family_delivery_id"] = self.family_delivery_id
+        return result
 
 
 QuestionUploadBinding = UploadBinding
@@ -222,6 +233,8 @@ _BINDING_ALIASES = {
     "packId": "pack_id",
     "assignment_id": "assignment_id",
     "assignmentId": "assignment_id",
+    "family_delivery_id": "family_delivery_id",
+    "familyDeliveryId": "family_delivery_id",
 }
 _BINDING_REQUIRED = (
     "child_id",
@@ -303,6 +316,7 @@ def coerce_upload_binding(raw: object) -> UploadBinding:
         profile_id=fields["profile_id"],
         pack_id=fields["pack_id"],
         assignment_id=assignment_id,
+        family_delivery_id=fields.get("family_delivery_id"),
     )
 
 

@@ -13,6 +13,8 @@ class FreePackPreparer:
         self.cache_dir, self.voice_id, self.temp_dir = Path(cache_dir), voice_id, temp_dir
 
     def prepare(self, binding):
+        if binding.family_delivery_id is not None:
+            raise ValueError("family delivery requires a source-aware preparer")
         args = (binding.pack_id, binding.profile_id, binding.assignment_id)
         raw = self.manifests.fetch_manifest_bytes(*args)
         manifest = download_install._parse_and_validate_manifest(raw, binding.pack_id)

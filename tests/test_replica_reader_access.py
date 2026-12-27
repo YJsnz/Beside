@@ -3,6 +3,8 @@ import tempfile
 import unittest
 
 from device.reader.runtime import BookAccess
+from device.reader.dialogue.question_flow import coerce_upload_binding, UploadBindingError
+from device.reader.planner.source import ReadingSourceKind
 from device.reader.sync.replica import SyncReplica
 from device.reader.sync.reader_access import ReplicaReaderAccess
 import test_reader_runtime
@@ -23,6 +25,40 @@ def page(previous, cursor, changes):
 
 
 class ReplicaAccessTests(unittest.TestCase):
+    def test_multiple_sources_keep_identity_and_expire_independently(self):
+        replica = SyncReplica(":memory:", scope="device")
+        try:
+            now = [1]
+            access = ReplicaReaderAccess(replica, clock=lambda: now[0])
+            replica.apply(page(None, "1", [
+                ("free", grant(5000)), ("family", grant(3000, family_delivery_id="delivery")),
+                ("school", grant(4000, assignment_id="assignment"))]))
+            sources = {g.grant_id: g.candidate.kind for g in access.source_grants("child", "book")}
+            self.assertEqual(sources, {"free": ReadingSourceKind.FREE,
+                "family": ReadingSourceKind.FAMILY_DELIVERY, "school": ReadingSourceKind.CLASS_ASSIGNMENT})
+            self.assertIsNone(access.resolve_access("child", "book"))
+            self.assertEqual(access.access_for_grant("child", "book", "family").binding.family_delivery_id, "delivery")
+            self.assertIsNone(access.access_for_grant("other", "book", "family"))
+            now[0] = 3
+            self.assertIsNone(access.access_for_grant("child", "book", "family"))
+            replica.apply(page("1", "2", [("school", None)]))
+            self.assertEqual(access.resolve_access("child", "book").grant_id, "free")
+        finally:
+            replica.close()
+
+    def test_family_binding_cannot_also_be_class_or_legacy_free(self):
+        binding = coerce_upload_binding(grant(family_delivery_id="delivery")["binding"])
+        self.assertEqual(binding.to_upload_context()["family_delivery_id"], "delivery")
+        with self.assertRaises(UploadBindingError):
+            coerce_upload_binding(grant(family_delivery_id="delivery", assignment_id="assignment")["binding"])
+        replica = SyncReplica(":memory:", scope="device")
+        try:
+            replica.apply(page(None, "1", [("family", grant(family_delivery_id="delivery"))]))
+            access = ReplicaReaderAccess(replica, clock=lambda: 1)
+            self.assertIsNone(access.resolve_access("child", "book"))
+            self.assertEqual(len(access.source_grants("child", "book")), 1)
+        finally:
+            replica.close()
     def test_external_revocation_expiry_and_local_updates(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "replica.sqlite"

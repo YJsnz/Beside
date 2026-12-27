@@ -4,6 +4,8 @@ import sqlite3
 import time
 
 from ..dialogue.question_flow import UploadBinding
+from ..planner.source import ReadingSourceCandidate
+from ..planner.source_grants import SourceGrant
 from ..runtime import BookAccess
 
 
@@ -33,9 +35,11 @@ class ReplicaReaderAccess:
                                 or not all(isinstance(item, dict) for item in value["knowledge"])):
                             raise ValueError("invalid reading grant")
                         binding = UploadBinding(**value["binding"])
-                        key = (binding.child_id, binding.book_id)
+                        SourceGrant(grant_id, self._candidate(binding))
+                        key = (binding.child_id, binding.profile_id, binding.pack_id,
+                               binding.assignment_id, binding.family_delivery_id)
                         if key in grants:
-                            raise ValueError("ambiguous reading grant")
+                            raise ValueError("duplicate reading source")
                         grants[key] = (value["expiresAtMs"], BookAccess(binding, tuple(value["knowledge"]), grant_id))
                 self._grants, self._version = grants, version
             now_ms = self.clock() * 1000
@@ -45,10 +49,35 @@ class ReplicaReaderAccess:
             return {}
 
     def authorize_child(self, child_id):
-        return any(child == child_id for child, _ in self._current())
+        return any(key[0] == child_id for key in self._current())
+
+    @staticmethod
+    def _candidate(binding):
+        scope = (binding.child_id, binding.profile_id, binding.pack_id)
+        if binding.family_delivery_id is not None:
+            return ReadingSourceCandidate.family_delivery(*scope, binding.family_delivery_id)
+        if binding.assignment_id is not None:
+            return ReadingSourceCandidate.class_assignment(*scope, binding.assignment_id)
+        return ReadingSourceCandidate.free(*scope)
+
+    def source_grants(self, child_id, book_id):
+        """Return current independently scoped candidates and their grant identities."""
+        return tuple(SourceGrant(access.grant_id, self._candidate(access.binding))
+                     for access in self._current().values()
+                     if (access.binding.child_id, access.binding.book_id) == (child_id, book_id))
+
+    def access_for_grant(self, child_id, book_id, grant_id):
+        return next((access for access in self._current().values()
+                     if (access.binding.child_id, access.binding.book_id, access.grant_id)
+                     == (child_id, book_id, grant_id)), None)
 
     def resolve_access(self, child_id, book_id):
-        return self._current().get((child_id, book_id))
+        matches = [access for access in self._current().values()
+                   if (access.binding.child_id, access.binding.book_id) == (child_id, book_id)]
+        # The legacy host cannot yet carry family scope through pending questions.
+        if len(matches) != 1 or matches[0].binding.family_delivery_id is not None:
+            return None
+        return matches[0]
 
     def grants(self):
         return tuple(self._current().values())
