@@ -17,3 +17,9 @@
 [部署说明](../../../ops/device/zipformer/README.md)记录 K1 Mini 的 RKNN 模型转换和验证。`ZipformerRecognizer` 接受 16 kHz 单声道 S16_LE PCM，每次调用重新加载模型。音频通过 Linux 内存文件传递。
 
 `ZipformerStream` 在 Linux 工作进程中常驻模型，支持逐块输入、结束和取消。每轮重置编码状态，输入仅在内存中传递。调用需串行执行，最长 30 秒。端点检测和阅读会话互斥由上层负责。
+
+## 本地端点检测
+
+`SpeechEndpoint` 按 20ms 帧计算 RMS，确认持续起音后释放起音前音频，随后输出至静音结束或最长时限。每轮创建一个实例，将 `EndpointUpdate.pcm` 交给识别器。无语音超时不提交问题。默认阈值和时长可通过 `EndpointConfig` 调整。
+
+能量检测无法区分人声、敲击、音乐与扬声器回声。默认参数经过合成边界和官方样音验证，仍需现场测量底噪和儿童语音并调参。
