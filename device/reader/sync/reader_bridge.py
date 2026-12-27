@@ -40,17 +40,35 @@ from typing import Any, Optional
 
 try:  # Prefer a package import, but tolerate loading this file standalone.
     from .reading_journal import ReadingJournal
+    from ..planner.source import (
+        InvalidReadingSourceError,
+        ReadingSourceCandidate,
+        ReadingSourceChoice,
+        ReadingSourceKind,
+    )
 except ImportError:  # pragma: no cover - used only for standalone loading
     from reading_journal import ReadingJournal  # type: ignore[no-redef]
+    try:
+        from device.reader.planner.source import (  # type: ignore[no-redef]
+            InvalidReadingSourceError,
+            ReadingSourceCandidate,
+            ReadingSourceChoice,
+            ReadingSourceKind,
+        )
+    except ImportError:
+        from planner.source import (  # type: ignore[no-redef]
+            InvalidReadingSourceError,
+            ReadingSourceCandidate,
+            ReadingSourceChoice,
+            ReadingSourceKind,
+        )
 
 __all__ = [
-    "BridgeError",
-    "BridgeIdentityError",
-    "BridgeStateError",
     "DEFAULT_PROGRESS_INTERVAL_MS",
     "ReaderBridge",
     "ReaderBridgeError",
     "ReaderBridgeIdentityError",
+    "ReaderBridgeSourceError",
     "ReaderBridgeStateError",
 ]
 
@@ -71,7 +89,11 @@ class ReaderBridgeIdentityError(ReaderBridgeError, ValueError):
     """The reader's child or session changed after the bridge was bound."""
 
 
-# Friendly aliases for callers that use shorter names.
+class ReaderBridgeSourceError(ReaderBridgeError, ValueError, TypeError):
+    """A reading-source choice is invalid or was changed for a pinned session."""
+
+
+# Backwards-compatible public aliases.
 BridgeError = ReaderBridgeError
 BridgeStateError = ReaderBridgeStateError
 BridgeIdentityError = ReaderBridgeIdentityError
@@ -161,6 +183,7 @@ class ReaderBridge:
             getattr(reader, "session_id", None), "reader.session_id"
         )
         self._session_object = getattr(reader, "session", None)
+        self._source_choice = self._make_source_choice()
 
         self._started = False
         self._start_choice_resolved = False
@@ -219,8 +242,76 @@ class ReaderBridge:
         return self._family_delivery_id
 
     @property
+    def source_choice(self) -> Optional[ReadingSourceChoice]:
+        return self._source_choice
+
+    @property
     def progress_interval_ms(self) -> int:
         return self._progress_interval_ms
+
+    def _make_source_choice(self) -> Optional[ReadingSourceChoice]:
+        try:
+            if self._assignment_id is not None:
+                return ReadingSourceChoice.class_assignment(
+                    self._child_id,
+                    self._profile_id,
+                    self._pack_id,
+                    self._assignment_id,
+                )
+            if self._family_delivery_id is not None:
+                return ReadingSourceChoice.family_delivery(
+                    self._child_id,
+                    self._profile_id,
+                    self._pack_id,
+                    self._family_delivery_id,
+                )
+            return ReadingSourceChoice.free(
+                self._child_id, self._profile_id, self._pack_id
+            )
+        except InvalidReadingSourceError:
+            # Preserve existing behavior for legacy identifiers that are
+            # rejected by the journal rather than by the bridge constructor.
+            return None
+
+    # ------------------------------------------------------------------
+    # Public construction from an immutable reading-source choice
+    # ------------------------------------------------------------------
+    @classmethod
+    def from_source_choice(
+        cls,
+        reader: Any,
+        journal: Any,
+        source_choice: Any,
+        *,
+        progress_interval_ms: int = DEFAULT_PROGRESS_INTERVAL_MS,
+    ) -> "ReaderBridge":
+        """Create a bridge whose reading source is pinned for the session."""
+        if isinstance(source_choice, ReadingSourceCandidate):
+            choice = ReadingSourceChoice.from_candidate(source_choice)
+        elif isinstance(source_choice, ReadingSourceChoice):
+            choice = source_choice
+        else:
+            raise ReaderBridgeSourceError(
+                "source_choice must be a ReadingSourceChoice or "
+                "ReadingSourceCandidate"
+            )
+        try:
+            reader_child_id = getattr(reader, "child_id")
+        except Exception:
+            reader_child_id = None
+        if choice.scope.child_id != reader_child_id:
+            raise ReaderBridgeSourceError(
+                "source choice child_id does not match the reader child"
+            )
+        return cls(
+            reader,
+            journal,
+            profile_id=choice.scope.profile_id,
+            pack_id=choice.scope.pack_id,
+            assignment_id=choice.assignment_id,
+            family_delivery_id=choice.family_delivery_id,
+            progress_interval_ms=progress_interval_ms,
+        )
 
     @property
     def is_started(self) -> bool:
@@ -455,15 +546,39 @@ class ReaderBridge:
         else:
             raise ValueError(f"unknown reading choice: {choice!r}")
 
+    def _reject_source_choice_as_resume_choice(self, choice: object) -> None:
+        if isinstance(
+            choice,
+            (
+                ReadingSourceChoice,
+                ReadingSourceCandidate,
+                ReadingSourceKind,
+            ),
+        ):
+            raise ReaderBridgeSourceError(
+                "the reading source is pinned for this session and cannot be "
+                "changed through start()"
+            )
+        if isinstance(choice, Mapping) and any(
+            key in ("kind", "family_delivery_id", "assignment_id")
+            for key in choice
+        ):
+            raise ReaderBridgeSourceError(
+                "the reading source is pinned for this session and cannot be "
+                "changed through start()"
+            )
+
     def start(self, choice: object = None) -> bool:
         """Resolve any resume choice and journal ``started`` once.
 
         Choice resolution happens before the journal write and emits no audio.
         If the journal rejects or fails the write, the bridge stays unstarted
-        and no audio has been emitted; ``start`` may be retried.
+        and no audio has been emitted; ``start`` may be retried.  The reading
+        source is pinned at construction and cannot be switched here.
         """
         self._check_identity()
         self._require_not_finished("start")
+        self._reject_source_choice_as_resume_choice(choice)
         if self._started:
             if not self._start_choice_resolved:
                 # The started event already committed; only the choice
