@@ -161,7 +161,7 @@
 - [x] SYNC-03 服务 · 处理乱序会话事件 → 序号缺口补齐后汇总正确，旧进度不能覆盖结束状态。
 - [x] SYNC-04 设备 · 按游标拉取变更 → 应用失败时不推进游标，游标过期拉快照仍保留未确认事件。
 - [x] SYNC-05 设备 · WSS 心跳与重连 → 连接中断时显示最近同步时间，恢复后能补拉遗漏变更。
-- [ ] SYNC-06 设备 · 断线时回退 HTTPS → 长连接不可用时仍能取回已发布的计划。
+- [x] SYNC-06 设备 · 断线时回退 HTTPS → 长连接不可用时仍能取回已发布的计划。
 - [x] SYNC-10 服务 · 授权设备自由阅读书包 → 只允许当前有效档案访问明确授权的版本，撤销后立即拒绝。
 - [x] SYNC-09 服务 · 提供设备事件 HTTPS 接口 → 无效或撤销凭据不能上报，合法批次逐条确认。
 - [x] SYNC-08 服务 · 校验并撤销设备访问凭据 → 过期、解绑或撤销后无法认证，数据库不保存明文令牌。
@@ -735,6 +735,7 @@
 | 2026-12-28 | R20-02 | Windows、K1 Mini Ubuntu 24.04.5、模拟识别质量 | 两端 test_follow_quality.py 通过，采集故障、位置不稳、缺失或低置信均提示重试，保持当前句，不判读错。 |
 | 2026-12-28 | SYNC-04 | Windows、K1 Mini Ubuntu 24.04.5、模拟 HTTPS | 两端 test_sync_replica.py、test_change_pull.py 各 2 项通过，test_question_sync.py 25 项通过。验证撤销、事务失败不推进、游标过期快照及未确认事件保留。服务端变更接口按草案待联调。 |
 | 2026-12-28 | SYNC-05 | Windows、K1 Mini Ubuntu 24.04.5、本地 TLS WSS | 两端 test_realtime_sync.py 3 项通过，覆盖心跳、重连、补拉失败和退避。K1 使用 websocket-client 1.9.2 与临时证书通过 test_wss_transport.py 本地 TLS 握手及通知测试。未连接生产 WSS。 |
+| 2026-12-28 | SYNC-06 | Windows、K1 Mini Ubuntu 24.04.5、模拟 HTTPS | 两端 test_sync_coordinator.py 3 项通过，模拟 WSS 断开后通过 HTTPS 应用计划和撤销，验证关键刷新及失败时间不更新。实际服务接口待联调。 |
 
 ## 首次推送的提交编号对照
 
