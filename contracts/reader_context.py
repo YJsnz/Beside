@@ -2,6 +2,14 @@
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+import re
+
+_SENTENCE = re.compile(r"[^。！？!?\n]+[。！？!?]?")
+
+
+def source_sentences(text):
+    """Return complete source sentences for conservative answer validation."""
+    return tuple(part.strip() for part in _SENTENCE.findall(text) if part.strip())
 
 
 @dataclass(frozen=True)

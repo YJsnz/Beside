@@ -613,6 +613,7 @@ def handle_reading_question(
     upload_binding: Any = _UNSET,
     knowledge_entries: Any = _UNSET,
     spoken: bool = False,
+    defer_pending: bool = False,
     **aliases: Any,
 ) -> QuestionFlowResult:
     """Run one synchronous, audio-free question against the current reader.
@@ -703,6 +704,12 @@ def handle_reading_question(
         raise QuestionFlowError(
             f"unexpected retrieval status: {retrieval.status!r}"
         )
+
+    if defer_pending:
+        return QuestionFlowResult(status=retrieval.status, retrieval=retrieval, event_id=event_id_value,
+            question=question_value, child_id=snapshot.child_id, book_id=snapshot.book_id,
+            edition_id=snapshot.edition_id, pack_revision=snapshot.pack_revision,
+            session_id=snapshot.session_id, segment_id=snapshot.current_segment_id, upload_binding=binding)
 
     # A pending question is persisted only for an explicit non-empty question
     # (validated above) and only after rechecking the exact original reading

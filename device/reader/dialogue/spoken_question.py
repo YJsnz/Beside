@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import inspect
 
 from ..session.question_interrupt import QuestionStatus
@@ -18,6 +18,8 @@ from .question_flow import (
     coerce_upload_binding,
     handle_reading_question,
 )
+from .evidence import RetrievalStatus
+from ..sync.https_client import ReadingSyncError
 
 
 @dataclass(frozen=True)
@@ -66,7 +68,7 @@ class _BoundReadingSession:
 def handle_spoken_question(reader, recognizer, microphone, *, event_id, pending_store,
                            upload_binding, knowledge_entries, cancel=None,
                            endpoint_factory=SpeechEndpoint, on_partial=None,
-                           play_answer=None) -> SpokenQuestionResult:
+                           play_answer=None, dynamic_client=None) -> SpokenQuestionResult:
     """Capture on the reading thread and submit only a complete, current turn.
 
     The caller owns the recognizer and supplies trusted upload context. This
@@ -83,7 +85,8 @@ def handle_spoken_question(reader, recognizer, microphone, *, event_id, pending_
     snapshot = _capture_reader_state(reader)
     binding = coerce_upload_binding(upload_binding)
     _verify_upload_binding(binding, snapshot)
-    bound_session = _BoundReadingSession(reader, snapshot, hold_resume=play_answer is not None)
+    bound_session = _BoundReadingSession(reader, snapshot,
+                                         hold_resume=play_answer is not None or dynamic_client is not None)
     try:
         capture = listen_for_question(VoiceQuestionSession(bound_session, recognizer), microphone,
                                      cancel=cancel, endpoint_factory=endpoint_factory,
@@ -94,7 +97,19 @@ def handle_spoken_question(reader, recognizer, microphone, *, event_id, pending_
             return SpokenQuestionResult(capture, None)
         flow = handle_reading_question(reader, event_id=event_id, question=capture.question.text,
                                       pending_store=pending_store, upload_binding=binding,
-                                      knowledge_entries=knowledge_entries, spoken=True)
+                                      knowledge_entries=knowledge_entries, spoken=True,
+                                      defer_pending=dynamic_client is not None)
+        if flow.is_pending and dynamic_client is not None:
+            try:
+                dynamic = dynamic_client.ask(reader, binding, capture.question.text)
+            except ReadingSyncError:
+                dynamic = None
+            _assert_state_unchanged(reader, snapshot)
+            if dynamic is not None and dynamic.retrieval is not None:
+                flow = replace(flow, status=RetrievalStatus.ANSWERED, retrieval=dynamic.retrieval)
+            else:
+                flow = handle_reading_question(reader, event_id=event_id, question=capture.question.text,
+                    pending_store=pending_store, upload_binding=binding, knowledge_entries=knowledge_entries, spoken=True)
         if play_answer is not None and flow.is_answered:
             _assert_state_unchanged(reader, snapshot)
             playback = play_answer(flow)

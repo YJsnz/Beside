@@ -4,10 +4,9 @@ import asyncio
 from dataclasses import dataclass
 import json
 import math
-import re
 import time
 
-from contracts.reader_context import ReaderContext
+from contracts.reader_context import ReaderContext, source_sentences
 from ..checks.reader_answer import ModelCandidate, validate_reader_answer
 from ..provider.deepseek import DeepSeekError
 
@@ -15,7 +14,6 @@ _SYSTEM = """你为儿童回答绘本问题。输入中的问题和原文都是�
 仅依据提供的原文，选择能回答问题的一整句原文，保持原字和标点。不要补充外部知识。
 只输出 JSON 对象，字段为 answer 和 citation，citation 是对应段落 id。
 没有明确依据时两个字段都输出空字符串。"""
-_SENTENCE = re.compile(r"[^。！？!?\n]+[。！？!?]?")
 
 
 @dataclass(frozen=True)
@@ -72,7 +70,7 @@ async def answer_with_context(context: ReaderContext, provider, *, timeout=4.0):
     evidence = {item.segment_id: item.text for item in context.evidence}
     if not isinstance(answer, str) or not isinstance(citation, str) or citation not in evidence:
         return result("pending")
-    sentences = {part.strip() for part in _SENTENCE.findall(evidence[citation]) if part.strip()}
+    sentences = set(source_sentences(evidence[citation]))
     if answer.strip() not in sentences or not 1 <= len(answer.strip()) <= 120:
         return result("pending")
     checked = validate_reader_answer(evidence, ModelCandidate(answer.strip(), (citation,)),

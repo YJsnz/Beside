@@ -1,0 +1,78 @@
+"""Bounded HTTPS client for context-grounded reader answers."""
+
+from dataclasses import dataclass
+import json
+
+from contracts.reader_context import source_sentences
+from ..sync import https_client as https
+from .evidence import EvidenceMatch, RetrievalResult, RetrievalStatus
+from .question_flow import _assert_state_unchanged, _capture_reader_state, _verify_upload_binding, coerce_upload_binding
+from .reader_context import capture_reader_context
+
+
+@dataclass(frozen=True)
+class DynamicAnswerResult:
+    status: str
+    retrieval: RetrievalResult | None
+    elapsed_ms: int
+
+
+class DynamicAnswerClient:
+    """Send one text-only request. No retries or automatic voice substitution."""
+
+    def __init__(self, base_url, token_provider, *, timeout=6.0, opener=None, transport=None, delivery_id=None):
+        self.http = https.ReadingHttpsClient(base_url, token_provider, timeout=timeout, opener=opener, transport=transport)
+        suffix = https.ENDPOINT_PATH
+        self.http.endpoint_url = self.http.endpoint_url[:-len(suffix)] + "/v1/reader/answer"
+        if delivery_id is not None and (not isinstance(delivery_id, str) or not delivery_id.strip()):
+            raise https.ClientConfigurationError("invalid delivery_id")
+        self.delivery_id = delivery_id
+
+    def ask(self, reader, binding, question):
+        snapshot = _capture_reader_state(reader)
+        binding = coerce_upload_binding(binding)
+        _verify_upload_binding(binding, snapshot)
+        if binding.assignment_id is not None and self.delivery_id is not None:
+            raise https.RequestValidationError("conflicting reading sources")
+        try:
+            context = capture_reader_context(reader, question)
+        except ValueError:
+            raise https.RequestValidationError("invalid reader context") from None
+        evidence = {item.segment_id: item.text for item in context.evidence}
+        payload = {"profile_id": binding.profile_id, "pack_id": binding.pack_id,
+                   "segment_id": snapshot.current_segment_id, "question_text": question,
+                   "read_segment_ids": [sid for sid in evidence if sid != snapshot.current_segment_id][:64]}
+        if binding.assignment_id is not None:
+            payload["assignment_id"] = binding.assignment_id
+        if self.delivery_id is not None:
+            payload["delivery_id"] = self.delivery_id
+        raw = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        headers = {"Authorization": "Bearer " + self.http._obtain_token(),
+                   "Content-Type": "application/json", "Accept": "application/json"}
+        body = self.http._send(headers, raw)
+        _assert_state_unchanged(reader, snapshot)
+        try:
+            data = json.loads(body.decode("utf-8"), object_pairs_hook=https._unique_object,
+                              parse_constant=https._reject_constant)
+            if (not isinstance(data, dict) or set(data) != {"status", "text", "citations", "elapsed_ms"}
+                    or data["status"] not in ("answered", "pending", "unavailable")
+                    or type(data["elapsed_ms"]) is not int or not 0 <= data["elapsed_ms"] <= 120000
+                    or not isinstance(data["citations"], list)):
+                raise ValueError()
+            if data["status"] != "answered":
+                if data["text"] is not None or data["citations"]:
+                    raise ValueError()
+                return DynamicAnswerResult(data["status"], None, data["elapsed_ms"])
+            text, citations = data["text"], data["citations"]
+            if (not isinstance(text, str) or not 1 <= len(text) <= 120 or len(citations) != 1
+                    or not isinstance(citations[0], str) or citations[0] not in evidence
+                    or text not in source_sentences(evidence[citations[0]])):
+                raise ValueError()
+            sid = citations[0]
+            start = evidence[sid].index(text)
+            match = EvidenceMatch("dynamic-" + sid, sid, snapshot.book_id, snapshot.edition_id,
+                text, text, start, start + len(text), (), sid == snapshot.current_segment_id)
+            retrieval = RetrievalResult(RetrievalStatus.ANSWERED, text, (match,), (text,))
+            return DynamicAnswerResult("answered", retrieval, data["elapsed_ms"])
+        except (ValueError, TypeError, UnicodeError, RecursionError, KeyError):
+            raise https.ResponseValidationError("invalid dynamic answer response") from None
