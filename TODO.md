@@ -197,7 +197,7 @@
 - [ ] R30-01 设备 · 记录有效停留、重读与提问事件 → 暂停、等待与演示操作不产生有效时长。
 - [x] COV-01 服务 · 接收有效播放区间 → 连续事件中合并重复区间，跳段不算覆盖，旧事件兼容。
 - [x] COV-02 设备 · 持久化实际播放区间 → 按播放输出记录区间并安全补传，暂停与跳转不计覆盖。
-- [ ] R30-02 服务 · 汇总重复阅读 → 时长按有效收听计算，任务段落覆盖率不重复累加。
+- [x] R30-02 服务 · 汇总重复阅读 → 时长按有效收听计算，任务段落覆盖率不重复累加。
 
 ### R26 家庭记录
 
@@ -630,6 +630,7 @@
 | 2026-12-27 | P01-06 | Windows、模拟按键与语音、SQLite | python -B -m unittest test_reading_source_selection test_reading_source test_reader_bridge -q 共 50 项通过。验证前后切换、监听确认、结束取消、自由与各任务分别写入，语音失败不提交。实体按键及扬声器待测。 |
 | 2026-12-27 | COV-01 | Windows、隔离 PostgreSQL | python -B -m unittest test_reading_coverage test_reading_events test_family_reading_events -q 共 50 项通过。验证覆盖区间边界、合并、顺序、权限及清单时长。 |
 | 2026-12-27 | COV-02 | Windows、SQLite、隔离 PostgreSQL | 设备覆盖与端到端等 148 项通过，全量回归 1507 项通过、9 项环境跳过。验证实际输出区间、跳转空隙、重复播放、旧库迁移及失败重试。 |
+| 2026-12-27 | R30-02 | Windows、隔离 PostgreSQL、事件回放 | python -B -m unittest test_reading_aggregate test_reading_coverage test_reading_events -q 共 60 项通过。验证跨孩子和来源拒绝、重复会话去重、有效时长累计及段落覆盖合并。 |
 | 2026-12-27 | P01-02 | Windows、FastAPI、临时 PostgreSQL | PLAN-01 与 PLAN-02 的 26 项测试通过，核对监护、书包、页段、日期及幂等创建接口。 |
 
 ## 首次推送的提交编号对照
