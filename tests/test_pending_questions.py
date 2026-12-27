@@ -20,6 +20,7 @@ from device.reader.dialogue.pending_questions import (  # noqa: E402
     STATUS_PENDING,
 )
 from device.reader.dialogue import pending_questions
+from device.reader.dialogue.pending_questions import GrantBoundPendingStore
 
 
 class PendingQuestionStoreTests(unittest.TestCase):
@@ -91,6 +92,14 @@ class PendingQuestionStoreTests(unittest.TestCase):
         reopened = PendingQuestionStore(legacy)
         self.addCleanup(reopened.close)
         self.assertEqual(reopened.get_upload_context("evt-1")["family_delivery_id"], "delivery")
+
+    def test_local_grant_is_immutable_for_a_pending_event(self):
+        context = {"profile_id": "profile", "pack_id": "pack"}
+        bound = GrantBoundPendingStore(self.store, "grant-a")
+        self._enqueue(store=bound, upload_context=context)
+        self.assertEqual(self.store.get_upload_context("evt-1")["local_grant_id"], "grant-a")
+        with self.assertRaises(PendingQuestionConflictError):
+            self._enqueue(store=GrantBoundPendingStore(self.store, "grant-b"), upload_context=context)
 
     # ------------------------------------------------------------ basic flows
     def test_enqueue_and_list_pending_round_trip(self):

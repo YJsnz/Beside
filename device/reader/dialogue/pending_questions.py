@@ -61,25 +61,26 @@ CREATE TABLE IF NOT EXISTS pending_question_upload_contexts (
     pack_id TEXT NOT NULL,
     assignment_id TEXT,
     family_delivery_id TEXT,
+    local_grant_id TEXT,
     FOREIGN KEY (event_id) REFERENCES pending_questions (event_id)
 )
 """
 
 _SELECT_CONTEXT_SQL = (
-    "SELECT profile_id, pack_id, assignment_id, family_delivery_id "
+    "SELECT profile_id, pack_id, assignment_id, family_delivery_id, local_grant_id "
     "FROM pending_question_upload_contexts WHERE event_id = ?"
 )
 
 _SELECT_UPLOAD_CONTEXT_SQL = (
     "SELECT q.child_id, q.book_id, q.edition_id, q.segment_id, "
-    "c.profile_id, c.pack_id, c.assignment_id, c.family_delivery_id "
+    "c.profile_id, c.pack_id, c.assignment_id, c.family_delivery_id, c.local_grant_id "
     "FROM pending_questions AS q "
     "JOIN pending_question_upload_contexts AS c ON c.event_id = q.event_id "
     "WHERE q.event_id = ?"
 )
 
 _UPLOAD_CONTEXT_FIELDS = frozenset(
-    ("profile_id", "pack_id", "assignment_id", "family_delivery_id")
+    ("profile_id", "pack_id", "assignment_id", "family_delivery_id", "local_grant_id")
 )
 
 
@@ -150,7 +151,7 @@ def _validate_required_text(field_name: str, value: object) -> str:
 
 def _validate_upload_context(
     upload_context: object,
-) -> Optional[tuple[str, str, Optional[str], Optional[str]]]:
+) -> Optional[tuple[str, str, Optional[str], Optional[str], Optional[str]]]:
     """Validate and normalize an upload context, preserving ``None``."""
 
     if upload_context is None:
@@ -190,13 +191,19 @@ def _validate_upload_context(
         )
     if assignment_id is not None and family_delivery_id is not None:
         raise InvalidPendingQuestionError("reading sources are mutually exclusive")
-    return profile_id, pack_id, assignment_id, family_delivery_id
+    local_grant_id = upload_context.get("local_grant_id")
+    if local_grant_id is not None:
+        local_grant_id = _validate_required_text("upload_context.local_grant_id", local_grant_id)
+        if len(local_grant_id) > 128 or any(not 0x21 <= ord(c) <= 0x7e for c in local_grant_id):
+            raise InvalidPendingQuestionError("invalid local_grant_id")
+    return profile_id, pack_id, assignment_id, family_delivery_id, local_grant_id
 
 
-def _context_tuple(row: Optional[sqlite3.Row]) -> Optional[tuple[str, str, Optional[str], Optional[str]]]:
+def _context_tuple(row: Optional[sqlite3.Row]) -> Optional[tuple]:
     if row is None:
         return None
-    return row["profile_id"], row["pack_id"], row["assignment_id"], row["family_delivery_id"]
+    return (row["profile_id"], row["pack_id"], row["assignment_id"],
+            row["family_delivery_id"], row["local_grant_id"])
 
 
 def _utc_now() -> str:
@@ -215,6 +222,22 @@ def _row_to_question(row: sqlite3.Row) -> PendingQuestion:
         created_at=row["created_at"],
         confirmed_at=row["confirmed_at"],
     )
+
+
+class GrantBoundPendingStore:
+    """Attach the current local grant to every question from one reading session."""
+
+    def __init__(self, store, grant_id):
+        self.store = store
+        self.grant_id = _validate_required_text("local_grant_id", grant_id)
+
+    def enqueue(self, *args, **kwargs):
+        context = dict(kwargs.get("upload_context") or {})
+        if "local_grant_id" in context and context["local_grant_id"] != self.grant_id:
+            raise InvalidPendingQuestionError("conflicting local grant")
+        context["local_grant_id"] = self.grant_id
+        kwargs["upload_context"] = context
+        return self.store.enqueue(*args, **kwargs)
 
 
 class PendingQuestionStore:
@@ -288,6 +311,8 @@ class PendingQuestionStore:
                 "PRAGMA table_info(pending_question_upload_contexts)")}
             if "family_delivery_id" not in columns:
                 connection.execute("ALTER TABLE pending_question_upload_contexts ADD COLUMN family_delivery_id TEXT")
+            if "local_grant_id" not in columns:
+                connection.execute("ALTER TABLE pending_question_upload_contexts ADD COLUMN local_grant_id TEXT")
             connection.commit()
         except BaseException:
             if connection.in_transaction:
@@ -390,12 +415,12 @@ class PendingQuestionStore:
                     ),
                 )
                 if validated_context is not None:
-                    profile_id, pack_id, assignment_id, family_delivery_id = validated_context
+                    profile_id, pack_id, assignment_id, family_delivery_id, local_grant_id = validated_context
                     connection.execute(
                         "INSERT INTO pending_question_upload_contexts ("
-                        "event_id, profile_id, pack_id, assignment_id, family_delivery_id"
-                        ") VALUES (?, ?, ?, ?, ?)",
-                        (event_id, profile_id, pack_id, assignment_id, family_delivery_id),
+                        "event_id, profile_id, pack_id, assignment_id, family_delivery_id, local_grant_id"
+                        ") VALUES (?, ?, ?, ?, ?, ?)",
+                        (event_id, profile_id, pack_id, assignment_id, family_delivery_id, local_grant_id),
                     )
                 inserted_row = connection.execute(
                     _SELECT_COLUMNS + " WHERE event_id = ?", (event_id,)
@@ -538,6 +563,8 @@ class PendingQuestionStore:
                 }
                 if row["family_delivery_id"] is not None:
                     context["family_delivery_id"] = row["family_delivery_id"]
+                if row["local_grant_id"] is not None:
+                    context["local_grant_id"] = row["local_grant_id"]
                 return context
             finally:
                 if owns_connection:

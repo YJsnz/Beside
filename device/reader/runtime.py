@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from .dialogue.question_flow import UploadBinding
+from .dialogue.pending_questions import GrantBoundPendingStore
 from .dialogue.prepared_voice import make_hybrid_answer_player
 from .dialogue.spoken_question import handle_spoken_question
 from .planner.source import ReadingSourceKind
@@ -256,8 +257,10 @@ class ReaderRuntime:
 
         if not callable(play_answer):
             raise TypeError("synchronous answer player required")
+        pending = (GrantBoundPendingStore(self.pending_store, access.grant_id)
+                   if access.grant_id is not None else self.pending_store)
         result = handle_spoken_question(modes, GuardedRecognizer(), microphone, event_id=event_id,
-            pending_store=self.pending_store, upload_binding=self.access.binding,
+            pending_store=pending, upload_binding=self.access.binding,
             knowledge_entries=(self.knowledge_cache.get(self.access.binding, authorized=True,
                 delivery_id=self.knowledge_delivery_id) if self.knowledge_cache is not None
                 else self.access.knowledge_entries), play_answer=guarded_play,

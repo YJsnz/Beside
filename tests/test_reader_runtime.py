@@ -102,6 +102,10 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(runtime.source_confirm(), "opened")
         self.assertEqual(runtime.access.binding.family_delivery_id, "delivery")
         runtime.step()
+        result = runtime.ask(Recognizer("火星上有几颗星星"), Microphone(), event_id="scoped-question",
+                             endpoint_factory=endpoint, play_answer=lambda _: self.fail("unexpected answer"))
+        self.assertTrue(result.flow.is_pending)
+        self.assertEqual(self.pending.get_upload_context("scoped-question")["local_grant_id"], "family")
         apply("1", "2", [{"kind": "grant", "id": "family", "value": None}])
         with self.assertRaises(PermissionError):
             runtime.step()
