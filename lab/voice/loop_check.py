@@ -1,0 +1,102 @@
+"""Explicit K1 Mini live check with the original synthetic pond story.
+
+Run with --run and a local Zipformer model. The microphone is opened only
+after the body audio is drained and a cue is played. No PCM is saved.
+"""
+
+import argparse
+from contextlib import closing
+import json
+import math
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import wave
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from content.storypack.compiler.build_sample import build_sample
+from device.reader.adapters.alsa_output import AlsaPcmOutput
+from device.reader.adapters.alsa_stream import AlsaStreamingInput
+from device.reader.dialogue.pending_questions import PendingQuestionStore
+from device.reader.dialogue.question_flow import UploadBinding
+from device.reader.library.installer import PackInstaller
+from device.reader.session.offline_reader import OfflineReader
+from device.reader.speech.zipformer_stream import ZipformerStream
+
+
+def run(model, device):
+    script = json.loads((ROOT / "content/storypack/compiler/sample.json").read_text(encoding="utf-8"))
+    answer = script["segments"][1]["text"]
+    answer_wav = ROOT / "content/storypack/compiler/resources/audio/seg-002.wav"
+    # These alternatives are reviewed only for this synthetic, single-question test.
+    knowledge = [{"id": "pond-where", "segmentId": "seg-002",
+                  "questions": ["纸船漂向哪里", "纸船飘向哪里", "纸船漂到哪里了",
+                                "只船飘向哪里"],
+                  "answer": answer, "quote": answer}]
+    binding = UploadBinding("test-child", script["bookId"], script["editionId"],
+                            script["packRevision"], "test-profile", "test-pack")
+
+    class PromptedMicrophone:
+        def chunks(self, *, cancel=None):
+            tone = b"".join(struct.pack("<h", int(1500 * math.sin(2 * math.pi * 650 * i / 16000)))
+                            for i in range(3200))
+            with AlsaPcmOutput(sample_rate=16000, device=device) as cue:
+                cue.write(tone)
+            with closing(AlsaStreamingInput(device).chunks(cancel=cancel)) as chunks:
+                yield from chunks
+
+    played = []
+    def play_answer(flow):
+        if flow.answer != answer:
+            raise ValueError("answer does not match the reviewed audio")
+        with wave.open(str(answer_wav), "rb") as wav:
+            with AlsaPcmOutput(sample_rate=wav.getframerate(), device=device) as output:
+                output.write(wav.readframes(wav.getnframes()))
+        played.append(True)
+
+    with tempfile.TemporaryDirectory(prefix="beside-voice-loop-") as directory:
+        temp = Path(directory)
+        pack = temp / "story.zip"
+        build_sample(output_path=pack)
+        PackInstaller(temp / "library").install(pack)
+        with closing(PendingQuestionStore(str(temp / "pending.sqlite3"))) as pending:
+            with ZipformerStream(model) as recognizer, AlsaPcmOutput(sample_rate=22050, device=device) as body:
+                with OfflineReader(library_root=temp / "library", book_id=script["bookId"],
+                        edition_id=script["editionId"], pack_revision=script["packRevision"],
+                        child_id="test-child", session_id="test-session", sqlite_path=temp / "progress.sqlite3",
+                        sink=body) as reader:
+                    while reader.position_frames < 17640 and reader.step():
+                        pass
+                    before = (reader.current_segment_id, reader.position_frames)
+                    result = reader.handle_spoken_question(recognizer, PromptedMicrophone(),
+                        event_id="live-loop", pending_store=pending, upload_binding=binding,
+                        knowledge_entries=knowledge, play_answer=play_answer)
+                    resumed = (reader.current_segment_id, reader.position_frames)
+                    if reader.is_playing:
+                        target = resumed[1] + 11025
+                        while reader.position_frames < target and reader.step():
+                            pass
+                    after = (reader.current_segment_id, reader.position_frames)
+                    return {"endpoint": result.capture.endpoint.value,
+                            "transcript": result.capture.question.text,
+                            "flow": result.flow.status.value if result.flow else None,
+                            "answer_played": bool(played), "before": before,
+                            "resumed": resumed, "after": after}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run", action="store_true", help="explicitly enable speaker and microphone")
+    parser.add_argument("--model", type=Path, required=True)
+    parser.add_argument("--device", default="plughw:CARD=Device,DEV=0")
+    args = parser.parse_args()
+    if not args.run:
+        parser.error("--run is required to open audio devices")
+    print(json.dumps(run(args.model, args.device), ensure_ascii=True), flush=True)
+
+
+if __name__ == "__main__":
+    main()

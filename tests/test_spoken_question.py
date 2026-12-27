@@ -110,6 +110,42 @@ class SpokenQuestionTests(unittest.TestCase):
             self.ask("question", mic)
         self.assertFalse(mic.opened)
 
+    def test_answer_playback_holds_body_until_drained(self):
+        calls = []
+        def play(flow):
+            calls.append(flow.answer)
+            self.assertTrue(self.reader.is_paused)
+            self.assertFalse(self.reader.is_playing)
+        result = self.ask("What color is the apple?", play_answer=play)
+        self.assertEqual(calls, [result.flow.answer])
+        self.assertTrue(self.reader.is_playing)
+        self.ask("Where is the moon?", event_id="missing", play_answer=play)
+        self.assertEqual(len(calls), 1)
+
+    def test_answer_failure_restores_and_switch_does_not_resume(self):
+        def fail(flow):
+            raise RuntimeError("audio failed")
+        with self.assertRaisesRegex(RuntimeError, "audio failed"):
+            self.ask("What color is the apple?", play_answer=fail)
+        self.assertTrue(self.reader.is_playing)
+        def switch(flow):
+            self.reader._child_id = "other"
+        with self.assertRaises(QuestionFlowStateError):
+            self.ask("What color is the apple?", play_answer=switch)
+        self.assertTrue(self.reader.is_paused)
+
+    def test_originally_paused_remains_paused_after_answer(self):
+        self.reader.pause()
+        self.ask("What color is the apple?", play_answer=lambda flow: self.assertTrue(self.reader.is_paused))
+        self.assertTrue(self.reader.is_paused)
+
+    def test_async_playback_is_rejected_and_body_restored(self):
+        async def play(flow):
+            pass
+        with self.assertRaisesRegex(TypeError, "synchronously"):
+            self.ask("What color is the apple?", play_answer=play)
+        self.assertTrue(self.reader.is_playing)
+
     def test_real_offline_reader_entry(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
