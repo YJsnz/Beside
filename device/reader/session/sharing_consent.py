@@ -70,3 +70,24 @@ class SharingConsent:
             self._decisions[request] = False
             send()
             return True
+
+    def attempt_delivery(self, request, send):
+        """Keep consent for a retry only when delivery fails with a network error.
+
+        The sender must use action_id as an idempotency key and return that
+        exact key only after the service acknowledges it. Use a bounded timeout.
+        """
+        if not callable(send):
+            raise TypeError("sender must be callable")
+        with self._lock:
+            if not self.allowed(request):
+                return "denied"
+            try:
+                acknowledgement = send()
+            except OSError:
+                return "retry"
+            except BaseException:
+                self._decisions[request] = False
+                raise
+            self._decisions[request] = False
+            return "delivered" if acknowledgement == request.action_id else "invalid_ack"
