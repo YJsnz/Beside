@@ -37,3 +37,9 @@
 `host.make_alsa_reader_factory()` 创建可传给 `ReaderRuntime.reader_factory` 的工厂。它按书包验证 S16_LE 格式，为每次阅读创建独立会话和 ALSA 输出，关闭阅读器时释放输出。每包各段须使用相同采样率和声道。暂停会排空 ALSA 缓冲，实际暂停延迟需用扬声器测量。
 
 逐句跟读时可为 `ReaderLoop` 传入 `follow_microphone`。每句播完后先排空正文，再异步采集跟读；只在规范化文本完全一致时自动进入下一句。识别器未提供置信度时不生成发音评分。超时、换书和切换模式会取消旧采集。未传麦克风时仍可由宿主调用 `submit_follow()` 提交带置信度的结果。
+
+## 可选的同步回声处理
+
+`audio_pipeline.EchoAudioPipeline` 将带时间戳的 ALSA 播放、采集、SpeexDSP 和 `SpeechMonitor` 装配在一起。宿主测得偏移后，创建 `EchoAudioPipeline(capture_device=..., capture_offset=..., output_offset=...)`。将其 `output_factory` 传给 `make_alsa_reader_factory` 和 `make_hybrid_answer_player`，将 `monitor_factory` 传给 `ReaderLoop`。答案播放也须使用同一输出工厂。默认运行路径保持原有音频设备配置。
+
+偏移单位为秒，使用单调时钟。K1 Mini 已验证合成回声的时间轴到 SpeexDSP 的衰减。实际 USB 设备的漂移、回声路径、双讲、漏检和误触发需现场测量后启用。缺少参考时采集直通，不能据此认定现场回声验收通过。
