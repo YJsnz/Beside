@@ -612,6 +612,7 @@ def handle_reading_question(
     pending_store: Any = _UNSET,
     upload_binding: Any = _UNSET,
     knowledge_entries: Any = _UNSET,
+    spoken: bool = False,
     **aliases: Any,
 ) -> QuestionFlowResult:
     """Run one synchronous, audio-free question against the current reader.
@@ -652,12 +653,14 @@ def handle_reading_question(
     )
     _assert_state_unchanged(reader, snapshot)
 
-    retrieval = index.retrieve(
-        query=question_value,
-        current_segment_id=snapshot.current_segment_id,
-        book_id=snapshot.book_id,
-        edition_id=snapshot.edition_id,
-    )
+    if spoken:
+        coverage = _get_attribute(reader, ("coverage",), {})
+        visible = {sid for sid, ranges in coverage.items() if ranges} if isinstance(coverage, Mapping) else set()
+        retrieval = index.retrieve_spoken(query=question_value, current_segment_id=snapshot.current_segment_id,
+            book_id=snapshot.book_id, edition_id=snapshot.edition_id, visible_segment_ids=visible)
+    else:
+        retrieval = index.retrieve(query=question_value, current_segment_id=snapshot.current_segment_id,
+            book_id=snapshot.book_id, edition_id=snapshot.edition_id)
     _assert_state_unchanged(reader, snapshot)
 
     if retrieval.status is RetrievalStatus.ANSWERED:

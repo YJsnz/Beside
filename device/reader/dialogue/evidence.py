@@ -52,6 +52,8 @@ from enum import Enum
 import unicodedata
 from typing import Any, Optional
 
+from .spoken_matching import select_spoken_alias
+
 
 __all__ = [
     "DuplicateIdError",
@@ -759,6 +761,35 @@ class EvidenceIndex:
                 )
             )
         return matches
+
+    def retrieve_spoken(self, *, query, current_segment_id, book_id, edition_id, visible_segment_ids):
+        """Search only the current and actually read segments for a final ASR result."""
+        version = (book_id, edition_id)
+        segments = self._segments_by_version.get(version, ())
+        allowed = {segment.id for segment in segments}
+        visible = set(visible_segment_ids) | {current_segment_id}
+        if current_segment_id not in allowed or not visible <= allowed:
+            raise EvidenceValidationError("spoken search contains an unknown segment")
+        if not isinstance(query, str):
+            raise EvidenceValidationError("retrieve: query must be a string")
+        ordered = [current_segment_id] + [s.id for s in segments if s.id in visible and s.id != current_segment_id]
+
+        def matches_for(text, ids):
+            return [match for sid in ids for match in self._matches_for(
+                version, sid, normalize_question(text), in_current_segment=sid == current_segment_id)]
+
+        selected = matches_for(query, ordered[:1]) or matches_for(query, ordered[1:])
+        if not selected:
+            aliases = [(item.entry.answer, question) for sid in ordered
+                       for item in self._entries_by_segment.get((*version, sid), ())
+                       for question in item.entry.questions]
+            alias = select_spoken_alias(query, aliases)
+            if alias is not None:
+                selected = matches_for(alias, ordered)
+        answers = tuple(dict.fromkeys(match.answer for match in selected))
+        status = (RetrievalStatus.PENDING if not answers else RetrievalStatus.ANSWERED
+                  if len(answers) == 1 else RetrievalStatus.NEEDS_CLARIFICATION)
+        return RetrievalResult(status, answers[0] if len(answers) == 1 else None, tuple(selected), answers)
 
     def retrieve(
         self,

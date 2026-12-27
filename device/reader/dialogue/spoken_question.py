@@ -94,7 +94,7 @@ def handle_spoken_question(reader, recognizer, microphone, *, event_id, pending_
             return SpokenQuestionResult(capture, None)
         flow = handle_reading_question(reader, event_id=event_id, question=capture.question.text,
                                       pending_store=pending_store, upload_binding=binding,
-                                      knowledge_entries=knowledge_entries)
+                                      knowledge_entries=knowledge_entries, spoken=True)
         if play_answer is not None and flow.is_answered:
             _assert_state_unchanged(reader, snapshot)
             playback = play_answer(flow)

@@ -1,0 +1,63 @@
+"""Conservative matching of final ASR text against reviewed question phrasings."""
+
+import re
+import unicodedata
+
+_INTENTS = (("为什么", "为啥", "为何"), ("哪里", "哪儿", "什么地方"),
+            ("什么时候", "何时", "几点"), ("怎么", "怎样", "如何"),
+            ("多少", "几"), ("谁", "哪个人"), ("是否", "是不是", "会不会", "能不能"))
+_NEGATION = re.compile(r"不|没|无|别|未|不能|不要|禁止")
+_NUMBERS = re.compile(r"[0-9一二三四五六七八九十百千万两零〇]+")
+_HAN = re.compile(r"[\u4e00-\u9fff]")
+
+
+def _key(text):
+    text = unicodedata.normalize("NFKC", text)
+    text = re.sub(r"(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])", "", text)
+    return text.strip().strip("？?。！! ")
+
+
+def _intent(text):
+    return tuple(any(word in text for word in group) for group in _INTENTS)
+
+
+def _distance(a, b):
+    row = list(range(len(b) + 1))
+    for i, left in enumerate(a, 1):
+        next_row = [i]
+        for j, right in enumerate(b, 1):
+            next_row.append(min(next_row[-1] + 1, row[j] + 1, row[j - 1] + (left != right)))
+        row = next_row
+    return row[-1]
+
+
+def select_spoken_alias(query, reviewed):
+    """Return a reviewed alias only when the best answer is unambiguous.
+
+    `reviewed` contains (answer, alias) pairs already scoped to the active reading.
+    This handles small transcription errors without inventing an answer.
+    """
+    query = _key(query)
+    if not 5 <= len(query) <= 40 or not _HAN.search(query):
+        return None
+    candidates = []
+    for answer, alias in reviewed:
+        key = _key(alias)
+        if (not 5 <= len(key) <= 40 or abs(len(query) - len(key)) > 2
+                or _intent(query) != _intent(key)
+                or _NEGATION.findall(query) != _NEGATION.findall(key)
+                or _NUMBERS.findall(query) != _NUMBERS.findall(key)):
+            continue
+        distance = _distance(query, key)
+        limit = 2 if min(len(query), len(key)) >= 10 else 1
+        if distance <= limit:
+            candidates.append((distance, answer, alias))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0])
+    best_distance, best_answer, alias = candidates[0]
+    # A nearby competing answer is unsafe even when it is one edit farther away.
+    if any(answer != best_answer and distance <= best_distance + 1
+           for distance, answer, _ in candidates[1:]):
+        return None
+    return alias
