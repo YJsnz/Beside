@@ -146,6 +146,12 @@ class AlsaPcmOutput:
             self._closed = True
             self._drain()
 
+    def abort(self) -> None:
+        """Discard queued audio and close the output without draining."""
+        if not self._closed:
+            self._closed = True
+            self._abort()
+
     # Optional navigation lifecycle protocol. The caller owns final close().
     pause_output = pause
     resume_output = resume

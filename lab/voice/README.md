@@ -24,3 +24,13 @@ python3 -B lab/voice/loop_check.py --run --model .models/zipformer-rk3568-v1
 ```
 
 需在有完整项目和 USB 声卡的 K1 Mini 上运行。先播放原创测试故事，听到短提示音后说“纸船漂向哪里”，保持安静等待答案和正文续读。录音只在内存处理。答案使用测试书包中与审核文本一致的预录音频，未命中时不播答案。运行结束输出端点、识别文本、检索状态和续读位置。临时书包与数据库在退出时清理。
+
+要验证动态答案，先按[部署说明](../../ops/device/tts/README.md)安装本地合成模型，再增加参数。
+
+```sh
+python3 -B lab/voice/loop_check.py --run \
+  --model .models/zipformer-rk3568-v1 \
+  --tts-root .models/sherpa-tts-aishell3 --speaker 10
+```
+
+合成期间正文保持暂停。切换阅读身份或段落时丢弃答案，播放期间检测到变化会停止输出。试听音色只针对当前候选说话人。

@@ -27,3 +27,5 @@
 ## 离线动态合成
 
 `SherpaTts` 在独立 Linux 工作进程中常驻加载 AISHELL-3，按标点分段生成单声道 S16_LE 内存 PCM。调用方负责关闭进程，限制语速为 0.7 至 1.3。超时、无效响应和模型错误会抛出 `TtsError`，不保存音频。单次输入最多 600 字符，输出最多 90 秒。安装和板端验证见[部署说明](../../../ops/device/tts/README.md)。
+
+审核答案通过 `TtsAnswerPlayer` 播报。调用前用 `current_answer_guard(reader)` 绑定当前阅读上下文，合成后及写入音频时复核，失效时停止输出。完整实测入口见[语音探针](../../../lab/voice/README.md)。

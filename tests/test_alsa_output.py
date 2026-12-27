@@ -57,6 +57,17 @@ class FakeProcess:
 
 
 class AlsaOutputTests(unittest.TestCase):
+    def test_abort_discards_output_and_closes(self):
+        process = FakeProcess()
+        out = AlsaPcmOutput(process_factory=Mock(return_value=process))
+        out.write(b"ab")
+        out.abort()
+        self.assertTrue(process.terminated)
+        out.abort()
+        out.close()
+        with self.assertRaises(AlsaOutputError):
+            out.write(b"cd")
+
     def test_lazy_open_and_command(self):
         process = FakeProcess()
         factory = Mock(return_value=process)
