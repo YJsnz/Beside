@@ -27,6 +27,17 @@ class StoryKnowledgeTests(unittest.TestCase):
                     self.assertEqual(result.answer, entry["answer"])
                     self.assertIn(result.matches[0].quote, segment["text"])
 
+    def test_colloquial_bank_is_broad_and_future_aliases_stay_hidden(self):
+        self.assertGreaterEqual(sum(len(e["questions"]) for e in self.data["entries"]), 100)
+        pages = [s["segmentId"] for s in self.data["segments"]]
+        for entry in self.data["entries"]:
+            page = pages.index(entry["segmentId"])
+            if page == 0:
+                continue
+            for question in entry["questions"]:
+                result = self.retrieve(question, pages[page - 1], pages[:page - 1])
+                self.assertEqual(result.status, RetrievalStatus.PENDING, question)
+
     def test_cause_prior_page_future_and_unknown(self):
         result = self.retrieve("纸船为什么停下来", "pond-3", ["pond-1", "pond-2"])
         self.assertIn("荷叶挡住", result.answer)
