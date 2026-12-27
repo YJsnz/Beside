@@ -5,7 +5,8 @@ import unittest
 from dataclasses import replace
 from unittest.mock import Mock
 
-from device.reader.host import NarrationOutput, make_alsa_reader_factory
+from device.reader.host import NarrationOutput, make_alsa_reader_factory, play_source_prompt
+from device.reader.speech.sherpa_tts import PcmSpeech
 import test_reader_runtime
 from test_reading_question_flow import PackInstaller, build_pack_zip, make_pcm_and_wav, segment
 
@@ -77,6 +78,20 @@ class NarrationHostTests(unittest.TestCase):
         reader = factory(family)
         self.assertTrue(reader.awaiting_choice)
         reader.close()
+
+    def test_source_prompt_uses_configured_voice_and_releases_output(self):
+        tts, output = Mock(), Mock()
+        tts.synthesize.return_value = PcmSpeech(16000, b"\x01\x00" * 3000)
+        factory = Mock(return_value=output)
+        play_source_prompt(tts, "家庭计划", device="test", output_factory=factory)
+        tts.synthesize.assert_called_once_with("家庭计划")
+        factory.assert_called_once_with(sample_rate=16000, channels=1, device="test")
+        output.close.assert_called_once()
+        output.reset_mock()
+        output.write.side_effect = OSError("device disconnected")
+        with self.assertRaises(OSError):
+            play_source_prompt(tts, "家庭计划", device="test", output_factory=factory)
+        output.abort.assert_called_once()
 
     @unittest.skipUnless(os.environ.get("BESIDE_ALSA_NULL") == "1", "ALSA null required")
     def test_alsa_null(self):

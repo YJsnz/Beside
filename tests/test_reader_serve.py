@@ -1,9 +1,11 @@
 from contextlib import nullcontext, redirect_stdout
+from dataclasses import replace
 import io
 import json
 import os
 from pathlib import Path
 import queue
+import sys
 import tempfile
 import threading
 import time
@@ -134,14 +136,17 @@ class ServeTests(unittest.TestCase):
         self.assertEqual(kinds[-1], "ended")
 
     def test_assembled_host_selects_family_source_and_journals_it(self):
-        settings = Settings.load(self.config)
+        for name in ("model.onnx", "lexicon.txt", "tokens.txt", "phone.fst", "date.fst", "number.fst"):
+            (self.model / name).touch()
+        settings = replace(Settings.load(self.config),
+            tts={"python": Path(sys.executable), "model_dir": self.model, "speaker": 0})
         binding = {"child_id": "child", "book_id": self.fixture.sample["bookId"],
                    "edition_id": self.fixture.sample["editionId"], "pack_revision": 1,
                    "profile_id": "profile", "pack_id": "pack", "family_delivery_id": "delivery"}
         self.replica.apply({"version": 1, "scope": "device", "mode": "delta", "fromCursor": "1",
             "nextCursor": "2", "changes": [{"kind": "grant", "id": "family", "value": {
                 "binding": binding, "expiresAtMs": int((time.time() + 3600) * 1000), "knowledge": []}}]})
-        commands, stop, statuses = queue.Queue(), threading.Event(), []
+        commands, stop, statuses, prompts = queue.Queue(), threading.Event(), [], []
         class Nfc:
             scanned = False
             def poll(inner):
@@ -161,6 +166,8 @@ class ServeTests(unittest.TestCase):
         timer.start()
         try:
             with patch("device.reader.serve.ZipformerStream", return_value=nullcontext(object())), \
+                 patch("device.reader.serve.SherpaTts", return_value=nullcontext(object())), \
+                 patch("device.reader.serve.play_source_prompt", side_effect=lambda tts, text, **kw: prompts.append(text)), \
                  patch("device.reader.serve.Pn532Reader", return_value=Nfc()), \
                  patch("device.reader.serve.make_alsa_reader_factory", return_value=self.fixture.runtime.reader_factory):
                 run(settings, self.replica, stop, commands=commands, on_status=observe)
@@ -168,6 +175,7 @@ class ServeTests(unittest.TestCase):
             timer.cancel()
         self.assertIn(("source", "家庭计划，第 2 项，共 2 项"), statuses)
         self.assertIn(("source", "opened"), statuses)
+        self.assertEqual(prompts, ["请选择阅读来源。自由阅读，第 1 项，共 2 项", "家庭计划，第 2 项，共 2 项"])
         journal = ReadingJournal(settings.state_dir / "reading-journal.sqlite3")
         try:
             started = journal.pending()[0]

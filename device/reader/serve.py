@@ -20,7 +20,7 @@ from .dialogue.dynamic_client import DynamicAnswerClient
 from .dialogue.evidence import EvidenceIndex
 from .dialogue.pending_questions import PendingQuestionStore
 from .dialogue.prepared_voice import DEFAULT_PREPARED_VOICE_ID, make_hybrid_answer_player
-from .host import make_alsa_reader_factory
+from .host import make_alsa_reader_factory, play_source_prompt
 from .library.installer import PackInstaller
 from .library.installer import PackInstallError
 from .library.pack_client import PackManifestClient, PackClientError
@@ -220,15 +220,21 @@ def prepare_authorized_packs(settings, token_provider):
 
 
 def run_session(runtime, nfc, recognizer, monitor_factory, stop, *, child_id=None,
-                dynamic_client=None, follow_microphone=None, commands=None, on_status=lambda *_: None):
+                dynamic_client=None, follow_microphone=None, commands=None, speak_source=None,
+                on_status=lambda *_: None):
     """Own the reader loop. Only status codes, never questions or UIDs, leave it."""
+    def announce_source(label, *, initial=False):
+        on_status("source", label)
+        if speak_source is not None:
+            speak_source(("请选择阅读来源。" if initial else "") + label)
+
     def event(item):
         kind, value = item
         if kind == "scan":
             if value == "choice_required":
                 runtime.choose("continue")
             if value == "source_choice_required":
-                on_status("source", runtime.source_label)
+                announce_source(runtime.source_label, initial=True)
             on_status("scan", value if isinstance(value, str) else "handled")
         elif kind == "question":
             flow = value.flow
@@ -255,7 +261,7 @@ def run_session(runtime, nfc, recognizer, monitor_factory, stop, *, child_id=Non
                         if runtime.source_label is None:
                             on_status("source", "no_selection")
                         elif command in ("source_next", "source_previous"):
-                            on_status("source", runtime.source_move(1 if command == "source_next" else -1))
+                            announce_source(runtime.source_move(1 if command == "source_next" else -1))
                         elif command == "source_cancel":
                             runtime.source_cancel()
                             on_status("source", "cancelled")
@@ -367,6 +373,8 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
             stack.callback(stop_sync)
         run_session(runtime, nfc, recognizer, monitor_factory, stop, child_id=settings.child_id,
             dynamic_client=dynamic, follow_microphone=AlsaStreamingInput(settings.audio_input),
+            speak_source=(lambda text: play_source_prompt(tts, text, device=settings.audio_output,
+                           output_factory=output_factory)) if tts is not None else None,
             commands=commands, on_status=on_status)
 
 

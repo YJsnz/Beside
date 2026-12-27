@@ -47,6 +47,21 @@ class NarrationOutput:
             self.output.abort()
 
 
+def play_source_prompt(tts, text, *, device, output_factory=AlsaPcmOutput):
+    """Play a short source-selection prompt with the configured local voice."""
+    speech = tts.synthesize(text)
+    if not speech.pcm:
+        raise ValueError("empty source prompt")
+    output = output_factory(sample_rate=speech.sample_rate, channels=1, device=device)
+    try:
+        for offset in range(0, len(speech.pcm), 4096):
+            output.write(speech.pcm[offset:offset + 4096])
+        output.close()
+    except BaseException:
+        output.abort()
+        raise
+
+
 class AlsaOfflineReader(OfflineReader):
     """Own the narration sink for exactly the lifetime of this reader."""
 
