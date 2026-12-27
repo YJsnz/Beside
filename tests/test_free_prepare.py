@@ -40,7 +40,7 @@ class FreePrepareTests(unittest.TestCase):
                     raise PermissionError("revoked")
                 return owner.raw
         class Assets:
-            def download_asset(self, pack, profile, assignment, digest, size, cache):
+            def download_asset(self, pack, profile, assignment, digest, size, cache, **options):
                 owner.downloads.append(digest)
                 data = owner.blobs[digest]
                 assert len(data) == size
@@ -68,8 +68,8 @@ class FreePrepareTests(unittest.TestCase):
         self.assertEqual(self.downloads, [])
         preparer.voice_id = self.voice
         original = preparer.assets.download_asset
-        def revoke(*args):
-            original(*args)
+        def revoke(*args, **kwargs):
+            original(*args, **kwargs)
             self.revoked = True
         preparer.assets.download_asset = revoke
         with self.assertRaises(PermissionError):

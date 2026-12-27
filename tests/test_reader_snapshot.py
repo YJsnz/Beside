@@ -1,11 +1,23 @@
 """Exercise authenticated free-reading snapshots against isolated PostgreSQL."""
 
 import unittest
+import json
+import os
+from pathlib import Path
+import tempfile
+from unittest.mock import patch
+from urllib.parse import urlsplit
+import zipfile
 
 import test_published_manifest_access as manifest_tests
 from device.reader.sync.change_pull import ChangePullClient
 from device.reader.sync.reader_access import ReplicaReaderAccess
 from device.reader.sync.replica import SyncReplica
+from device.reader.library.asset_download import AssetDownloader
+from device.reader.library.free_prepare import FreePackPreparer
+from device.reader.library.installer import PackInstaller
+from device.reader.library.pack_client import PackManifestClient
+from content.storypack.compiler.build_sample import build_sample
 from test_question_sync import FakeResponse
 
 
@@ -64,6 +76,44 @@ class ReaderSnapshotDatabaseTests(unittest.TestCase):
         self.assertIsNone(access.resolve_access(first["child_id"], "book"))
         f.conn.execute("UPDATE device_credentials SET revoked_at=now() WHERE id=%s", (first["credential_id"],))
         self.assertEqual(f.client.get("/v1/changes", headers={"Authorization": "Bearer " + first["token"]}).status_code, 401)
+
+    def test_authorized_download_install_and_revocation(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        store = root / "store"
+        store.mkdir()
+        env = patch.dict(os.environ, {"BESIDE_ASSET_STORE": str(store)})
+        env.start()
+        self.addCleanup(env.stop)
+        archive = root / "sample.zip"
+        build_sample(output_path=archive)
+        with zipfile.ZipFile(archive) as z:
+            manifest = json.loads(z.read("manifest.json"))
+            for asset in manifest["assets"]:
+                (store / asset["sha256"]).write_bytes(z.read(asset["path"]))
+        f = self.fixture
+        context = f._setup_context()
+        pack_id, _ = f._insert_pack(manifest=manifest)
+        grant = f._insert_grant(context["profile_id"], pack_id)
+        def transport(method, url, headers, body, timeout):
+            parts = urlsplit(url)
+            response = f.client.get(parts.path + ("?" + parts.query if parts.query else ""), headers=headers)
+            return FakeResponse(response.status_code, response.content, response.headers)
+        replica = SyncReplica(":memory:", scope=context["binding_id"])
+        self.addCleanup(replica.close)
+        ChangePullClient("https://example.invalid", lambda: context["token"], transport=transport).pull_once(replica)
+        binding = ReplicaReaderAccess(replica).resolve_access(context["child_id"], manifest["bookId"]).binding
+        installer = PackInstaller(root / "library")
+        preparer = FreePackPreparer(PackManifestClient("https://example.invalid", lambda: context["token"],
+                transport=transport), AssetDownloader("https://example.invalid", lambda: context["token"],
+                transport=transport), installer, root / "cache", voice_id=manifest["narrationId"], temp_dir=root)
+        installed = preparer.prepare(binding)
+        self.assertEqual(installed.manifest, manifest)
+        f.conn.execute("UPDATE device_pack_grants SET revoked_at=now() WHERE id=%s", (grant,))
+        from device.reader.library.pack_client import HttpStatusError
+        with self.assertRaises(HttpStatusError):
+            preparer.prepare(binding)
 
 
 if __name__ == "__main__":

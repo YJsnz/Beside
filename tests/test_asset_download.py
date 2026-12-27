@@ -327,6 +327,18 @@ class AssetDownloaderTestCase(unittest.TestCase):
         self.assertEqual(result.read_bytes(), PAYLOAD)
         self.assertEqual(len(transport.calls), 1)
 
+    def test_free_reading_requires_explicit_source_selection(self):
+        transport = RecordingTransport(responses=[self.response_200()])
+        downloader = make_downloader(transport, TokenProvider())
+        with self.assertRaises(ad.AssetIdentifierError):
+            downloader.download_asset(PACK_ID, PROFILE_ID, None, DIGEST, SIZE, self.cache)
+        with self.assertRaises(ad.AssetIdentifierError):
+            downloader.download_asset(PACK_ID, PROFILE_ID, ASSIGNMENT_ID, DIGEST, SIZE,
+                                      self.cache, free_reading=True)
+        self.assertEqual(len(transport.calls), 0)
+        downloader.download_asset(PACK_ID, PROFILE_ID, None, DIGEST, SIZE, self.cache, free_reading=True)
+        self.assertEqual(transport.calls[0]["url"], expected_url(assignment_id=None))
+
     def test_family_delivery_download_uses_delivery_id_without_assignment_id(
         self,
     ):

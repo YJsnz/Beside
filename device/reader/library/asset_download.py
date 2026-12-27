@@ -765,6 +765,7 @@ class AssetDownloader:
         cache_dir: Any,
         *,
         delivery_id: Optional[str] = None,
+        free_reading: bool = False,
     ) -> Path:
         """Download or reuse one verified asset and return its ``.asset`` path.
 
@@ -773,8 +774,8 @@ class AssetDownloader:
         string, before any token is requested or network request is sent.  For
         a family delivery, pass ``assignment_id`` as ``None`` and a valid
         ``delivery_id`` as a keyword argument.  The original class assignment
-        call with a non-empty ``assignment_id`` remains compatible; omitting
-        both is still rejected as before.
+        call with a non-empty ``assignment_id`` remains compatible. Free
+        reading requires explicit ``free_reading=True`` with both IDs absent.
 
         ``sha256`` and ``size`` must come from a trusted, already-validated
         manifest.  The call performs at most one HTTPS request, never follows
@@ -785,6 +786,9 @@ class AssetDownloader:
 
         See the module docstring for the single-writer concurrency constraint.
         """
+        if type(free_reading) is not bool or (free_reading and
+                (assignment_id is not None or delivery_id is not None)):
+            raise _MutuallyExclusiveIdentifierError("free reading cannot specify a source ID")
         if assignment_id is not None and delivery_id is not None:
             raise _MutuallyExclusiveIdentifierError(
                 "assignment_id and delivery_id are mutually exclusive"
@@ -800,7 +804,7 @@ class AssetDownloader:
                 validated_delivery_id = _pc._validate_identifier(
                     delivery_id, "delivery_id"
                 )
-            else:
+            elif not free_reading:
                 validated_assignment_id = _pc._validate_identifier(
                     assignment_id, "assignment_id"
                 )

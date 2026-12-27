@@ -32,7 +32,8 @@ class FreePackPreparer:
         for asset in manifest["assets"]:
             digest = asset["sha256"]
             if digest not in seen:
-                self.assets.download_asset(*args, digest, asset["size"], self.cache_dir)
+                self.assets.download_asset(*args, digest, asset["size"], self.cache_dir,
+                                           free_reading=binding.assignment_id is None)
                 seen.add(digest)
         # Reauthorize after a potentially long download and before publication.
         if self.manifests.fetch_manifest_bytes(*args) != raw:
