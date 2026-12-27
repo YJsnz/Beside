@@ -227,6 +227,8 @@ def run_session(runtime, nfc, recognizer, monitor_factory, stop, *, child_id=Non
         if kind == "scan":
             if value == "choice_required":
                 runtime.choose("continue")
+            if value == "source_choice_required":
+                on_status("source", runtime.source_label)
             on_status("scan", value if isinstance(value, str) else "handled")
         elif kind == "question":
             flow = value.flow
@@ -249,7 +251,24 @@ def run_session(runtime, nfc, recognizer, monitor_factory, stop, *, child_id=Non
                     if command == "stop":
                         stop.set()
                         break
-                    if runtime.modes is None:
+                    if command in ("source_next", "source_previous", "source_confirm", "source_cancel"):
+                        if runtime.source_label is None:
+                            on_status("source", "no_selection")
+                        elif command in ("source_next", "source_previous"):
+                            on_status("source", runtime.source_move(1 if command == "source_next" else -1))
+                        elif command == "source_cancel":
+                            runtime.source_cancel()
+                            on_status("source", "cancelled")
+                        else:
+                            try:
+                                result = runtime.source_confirm()
+                            except PermissionError:
+                                runtime.close_book()
+                                result = "denied"
+                            if result == "choice_required":
+                                runtime.choose("continue")
+                            on_status("source", result)
+                    elif runtime.modes is None:
                         on_status("control", "no_book")
                     elif command in ("listen", "follow"):
                         try:
@@ -292,9 +311,12 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
         output_factory=output_factory)
 
     def open_reader(binding):
-        grant = access.resolve_access(binding.child_id, binding.book_id)
-        if grant is None or grant.binding != binding or grant.grant_id is None:
+        matches = [access.access_for_grant(binding.child_id, binding.book_id, source.grant_id)
+                   for source in access.source_grants(binding.child_id, binding.book_id)]
+        matches = [grant for grant in matches if grant is not None and grant.binding == binding]
+        if len(matches) != 1:
             raise PermissionError("reading grant changed")
+        grant = matches[0]
         reader = reader_factory(binding)
         if reader.manifest.get("narrationId") != settings.voice_id:
             reader.close()
@@ -330,7 +352,7 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
         recognizer = stack.enter_context(ZipformerStream(settings.model_root))
         runtime = ReaderRuntime(settings.registry, authorize_child=access.authorize_child,
             resolve_access=access.resolve_access, reader_factory=open_reader, pending_store=pending,
-            answer_player_factory=answer_player)
+            answer_player_factory=answer_player, source_access=access)
         nfc = RetryingNfc(Pn532Reader(device=settings.i2c_device, addr=settings.i2c_address), on_status=on_status)
         if settings.sync_interval_seconds is not None:
             sync_stop = threading.Event()
@@ -356,7 +378,7 @@ def main(argv=None):
     mode.add_argument("--run", action="store_true", help="open NFC and audio devices")
     mode.add_argument("--sync", action="store_true", help="refresh authorized reading grants without opening devices")
     mode.add_argument("--upload", action="store_true", help="refresh rights and upload one reading batch")
-    mode.add_argument("--prepare", action="store_true", help="download and install authorized free-reading packs")
+    mode.add_argument("--prepare", action="store_true", help="download and install authorized reading packs")
     parser.add_argument("--control-stdin", action="store_true", help="enable local reading controls on stdin")
     args = parser.parse_args(argv)
     try:
@@ -389,7 +411,8 @@ def main(argv=None):
                 def read_commands():
                     for line in sys.stdin:
                         command = line.strip()
-                        if command in ("listen", "follow", "pause", "resume", "stop"):
+                        if command in ("listen", "follow", "pause", "resume", "stop", "source_next",
+                                       "source_previous", "source_confirm", "source_cancel"):
                             try:
                                 commands.put_nowait(command)
                             except queue.Full:

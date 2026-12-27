@@ -133,6 +133,48 @@ class ServeTests(unittest.TestCase):
         self.assertIn("coverage", kinds)
         self.assertEqual(kinds[-1], "ended")
 
+    def test_assembled_host_selects_family_source_and_journals_it(self):
+        settings = Settings.load(self.config)
+        binding = {"child_id": "child", "book_id": self.fixture.sample["bookId"],
+                   "edition_id": self.fixture.sample["editionId"], "pack_revision": 1,
+                   "profile_id": "profile", "pack_id": "pack", "family_delivery_id": "delivery"}
+        self.replica.apply({"version": 1, "scope": "device", "mode": "delta", "fromCursor": "1",
+            "nextCursor": "2", "changes": [{"kind": "grant", "id": "family", "value": {
+                "binding": binding, "expiresAtMs": int((time.time() + 3600) * 1000), "knowledge": []}}]})
+        commands, stop, statuses = queue.Queue(), threading.Event(), []
+        class Nfc:
+            scanned = False
+            def poll(inner):
+                if not inner.scanned:
+                    inner.scanned = True
+                    return self.fixture.uids[0]
+            def close(inner):
+                pass
+        def observe(kind, value):
+            statuses.append((kind, value))
+            if kind == "source" and value and "自由阅读" in value:
+                commands.put("source_next")
+                commands.put("source_confirm")
+            if (kind, value) == ("source", "opened"):
+                stop.set()
+        timer = threading.Timer(5, stop.set)
+        timer.start()
+        try:
+            with patch("device.reader.serve.ZipformerStream", return_value=nullcontext(object())), \
+                 patch("device.reader.serve.Pn532Reader", return_value=Nfc()), \
+                 patch("device.reader.serve.make_alsa_reader_factory", return_value=self.fixture.runtime.reader_factory):
+                run(settings, self.replica, stop, commands=commands, on_status=observe)
+        finally:
+            timer.cancel()
+        self.assertIn(("source", "家庭计划，第 2 项，共 2 项"), statuses)
+        self.assertIn(("source", "opened"), statuses)
+        journal = ReadingJournal(settings.state_dir / "reading-journal.sqlite3")
+        try:
+            started = journal.pending()[0]
+            self.assertEqual(started["payload"]["family_delivery_id"], "delivery")
+        finally:
+            journal.close()
+
     def test_nfc_retries_without_interrupting_the_host(self):
         now, events = [0.0], []
 
