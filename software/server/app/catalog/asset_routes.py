@@ -1,9 +1,11 @@
 """PACK-03 authenticated published StoryPack asset download HTTP endpoint.
 
 ``GET /v1/packs/{pack_id}/assets/{sha256}?profile_id=...`` (with optional
-``assignment_id``) reuses the existing published-manifest authorization and
-serves only digests explicitly listed in that authorized canonical manifest.
-The asset comes from the trusted content-addressed store directory named by
+``assignment_id`` or ``delivery_id``, which are mutually exclusive) reuses the
+existing published-manifest authorization and serves only digests explicitly
+listed in that authorized canonical manifest.  Duplicate, unknown or malformed
+query parameters are rejected before any database access.  The asset comes
+from the trusted content-addressed store directory named by
 ``BESIDE_ASSET_STORE``.  Every response is ``no-store`` and all failures are
 sanitized.
 """
@@ -58,7 +60,7 @@ def _valid_id(value) -> bool:
 def _parse_query(request: Request):
     values = {}
     for key, value in request.query_params.multi_items():
-        if key not in ("profile_id", "assignment_id"):
+        if key not in ("profile_id", "assignment_id", "delivery_id"):
             raise _InvalidRequest()
         if key in values:
             raise _InvalidRequest()
@@ -69,11 +71,16 @@ def _parse_query(request: Request):
 
     profile_id = values["profile_id"]
     assignment_id = values.get("assignment_id")
+    delivery_id = values.get("delivery_id")
+    if assignment_id is not None and delivery_id is not None:
+        raise _InvalidRequest()
     if not _valid_id(profile_id):
         raise _InvalidRequest()
     if assignment_id is not None and not _valid_id(assignment_id):
         raise _InvalidRequest()
-    return profile_id, assignment_id
+    if delivery_id is not None and not _valid_id(delivery_id):
+        raise _InvalidRequest()
+    return profile_id, assignment_id, delivery_id
 
 
 def _no_store(**extra: str) -> dict[str, str]:
@@ -172,6 +179,7 @@ def _get_asset_sync(
     assignment_id,
     range_headers,
     opened_handles=None,
+    delivery_id=None,
 ):
     try:
         status, content, headers = manifest_routes._get_manifest_sync(
@@ -179,6 +187,7 @@ def _get_asset_sync(
             pack_id,
             profile_id,
             assignment_id,
+            delivery_id,
         )
     except Exception:
         return _json_response(503, {"detail": "service unavailable"})
@@ -299,6 +308,12 @@ def _get_asset_sync(
                 "required": False,
                 "schema": {"type": "string"},
             },
+            {
+                "name": "delivery_id",
+                "in": "query",
+                "required": False,
+                "schema": {"type": "string"},
+            },
         ]
     },
 )
@@ -312,7 +327,7 @@ async def get_pack_asset(pack_id: str, sha256: str, request: Request) -> Respons
         return _json_response(400, {"detail": "invalid request"})
 
     try:
-        profile_id, assignment_id = _parse_query(request)
+        profile_id, assignment_id, delivery_id = _parse_query(request)
     except _InvalidRequest:
         return _json_response(400, {"detail": "invalid request"})
 
@@ -336,6 +351,7 @@ async def get_pack_asset(pack_id: str, sha256: str, request: Request) -> Respons
             assignment_id,
             range_headers,
             opened_handles,
+            delivery_id,
         )
     except BaseException:
         for handle in opened_handles:

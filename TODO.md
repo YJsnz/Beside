@@ -150,7 +150,7 @@
 - [x] DL-01 设备 · 获取授权书包清单 → HTTPS 校验身份、拒绝重定向和畸形清单。
 - [x] DL-02 设备 · 下载并续传校验资源 → 校验范围和摘要，失败保留可重试数据。
 - [x] DL-03 设备 · 安装下载的书包 → 校验全部资源后原子安装，旧版保持可用。
-- [ ] FD-01 服务 · 独立授权家庭计划投递书包 → 当前设备档案仅能获取有效计划当前修订的对应书包，撤销或换版后拒绝。
+- [x] FD-01 服务 · 独立授权家庭计划投递书包 → 当前设备档案仅能获取有效计划当前修订的对应书包，撤销或换版后拒绝。
 - [ ] FD-02 设备 · 支持家庭投递标识获取清单和资源 → 家庭投递与班级分配标识互斥，失败不回退自由阅读。
 - [ ] FD-03 服务 · 接收家庭投递就绪回执 → 每个投递独立幂等确认，撤销和跨设备回执被拒绝。
 - [ ] FD-04 设备 · 编排投递下载与就绪回执 → 授权后复用或下载并安装，成功才确认，失败保留重试。
@@ -599,6 +599,7 @@
 | 2026-12-27 | DL-01 | Windows、模拟 HTTPS | python -B -m unittest test_pack_client -q 共 45 项通过。验证授权清单、严格结构、路径、重定向、超限与错误脱敏。 |
 | 2026-12-27 | DL-02 | Windows、模拟 HTTPS 和本地缓存 | python -B -m unittest test_asset_download test_pack_client -q 共 90 项，4 项因系统不允许创建符号链接跳过，其余通过。验证严格范围、断流和提前 EOF 续传、摘要及越界清理。 |
 | 2026-12-27 | DL-03 | Windows、本地临时书库 | python -B -m unittest test_download_install test_pack_installer test_asset_download test_pack_client -q 共 122 项，6 项因符号链接权限跳过，其余通过。验证真实格式清单安装、损坏和冲突回退。 |
+| 2026-12-27 | FD-01 | Windows、FastAPI、临时 PostgreSQL | python -B -m unittest test_family_delivery_manifest test_published_manifest_access test_pack_asset_downloads -q 共 53 项，1 项跳过，其余通过。验证家庭投递鉴权、并发取消换版与等待过期。 |
 | 2026-12-27 | P01-02 | Windows、FastAPI、临时 PostgreSQL | PLAN-01 与 PLAN-02 的 26 项测试通过，核对监护、书包、页段、日期及幂等创建接口。 |
 
 ## 首次推送的提交编号对照

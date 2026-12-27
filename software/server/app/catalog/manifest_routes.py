@@ -4,7 +4,10 @@
 device bearer credential with the existing device-credential authenticator,
 strictly validates the path and query parameters, and delegates the in-
 transaction credential revalidation, authorization and integrity verification
-to :mod:`app.catalog.manifest_access`.  Every response is ``no-store`` and
+to :mod:`app.catalog.manifest_access`.  The optional ``assignment_id`` and
+``delivery_id`` query parameters select exactly one authorization path and are
+strictly mutually exclusive; duplicate, unknown or malformed query parameters
+are rejected before any database access.  Every response is ``no-store`` and
 failures are sanitized.
 """
 
@@ -45,6 +48,7 @@ def read_published_manifest(
     pack_id,
     profile_id,
     assignment_id=None,
+    delivery_id=None,
 ):
     """Indirection around the published-manifest access operation."""
     return manifest_access.read_published_manifest(
@@ -53,6 +57,7 @@ def read_published_manifest(
         pack_id=pack_id,
         profile_id=profile_id,
         assignment_id=assignment_id,
+        delivery_id=delivery_id,
     )
 
 
@@ -81,7 +86,7 @@ def _valid_id(value) -> bool:
 def _parse_query(request: Request):
     values = {}
     for key, value in request.query_params.multi_items():
-        if key not in ("profile_id", "assignment_id"):
+        if key not in ("profile_id", "assignment_id", "delivery_id"):
             raise _InvalidRequest()
         if key in values:
             raise _InvalidRequest()
@@ -92,11 +97,16 @@ def _parse_query(request: Request):
 
     profile_id = values["profile_id"]
     assignment_id = values.get("assignment_id")
+    delivery_id = values.get("delivery_id")
+    if assignment_id is not None and delivery_id is not None:
+        raise _InvalidRequest()
     if not _valid_id(profile_id):
         raise _InvalidRequest()
     if assignment_id is not None and not _valid_id(assignment_id):
         raise _InvalidRequest()
-    return profile_id, assignment_id
+    if delivery_id is not None and not _valid_id(delivery_id):
+        raise _InvalidRequest()
+    return profile_id, assignment_id, delivery_id
 
 
 def _no_store(**extra: str) -> dict[str, str]:
@@ -139,7 +149,13 @@ def _close_quietly(connection) -> None:
         pass
 
 
-def _get_manifest_sync(token, pack_id, profile_id, assignment_id):
+def _get_manifest_sync(
+    token,
+    pack_id,
+    profile_id,
+    assignment_id,
+    delivery_id=None,
+):
     connection = _open_connection()
     if connection is None:
         return 503, {"detail": "service unavailable"}, _no_store()
@@ -169,6 +185,7 @@ def _get_manifest_sync(token, pack_id, profile_id, assignment_id):
                 pack_id=pack_id,
                 profile_id=profile_id,
                 assignment_id=assignment_id,
+                delivery_id=delivery_id,
             )
         except manifest_access.InvalidManifestInput:
             return 400, {"detail": "invalid request"}, _no_store()
@@ -210,6 +227,12 @@ def _get_manifest_sync(token, pack_id, profile_id, assignment_id):
                 "required": False,
                 "schema": {"type": "string"},
             },
+            {
+                "name": "delivery_id",
+                "in": "query",
+                "required": False,
+                "schema": {"type": "string"},
+            },
         ]
     },
 )
@@ -231,7 +254,7 @@ async def get_pack_manifest(pack_id: str, request: Request) -> Response:
         )
 
     try:
-        profile_id, assignment_id = _parse_query(request)
+        profile_id, assignment_id, delivery_id = _parse_query(request)
     except _InvalidRequest:
         return JSONResponse(
             status_code=400,
@@ -245,6 +268,7 @@ async def get_pack_manifest(pack_id: str, request: Request) -> Response:
         pack_id,
         profile_id,
         assignment_id,
+        delivery_id,
     )
     if status_code == 200:
         return Response(

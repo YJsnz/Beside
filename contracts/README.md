@@ -77,8 +77,8 @@ sequenceDiagram
 | POST /v1/children/{id}/family-plans，GET /children/{id}/family-plans | 监护人创建、获准家人查看 | 无需班级，核验孩子、书包许可、页段和日期。带幂等标识，返回计划 ID 及修订。 |
 | PATCH /v1/family-plans/{id}，DELETE /family-plans/{id} | 监护人 | 按当前修订更新或取消，历史会话保留原修订，变更经游标同步。 |
 | GET /changes?cursor=… | 设备、应用 | 分页获取权限变更、任务、书目版本、答复及撤销标记。本地事务完成才推进游标。游标过期重新拉快照，保留未确认事件。 |
-| GET /v1/packs/{pack_id}/assets/{sha256}?profile_id=… | 设备 | 仅下载授权清单内的摘要资源，支持单段 Range 续传，校验文件后返回。可带 assignment_id 限定任务。 |
-| GET /v1/packs/{pack_id}/manifest?profile_id=… | 设备 | 返回已审核且未过期的清单。自由阅读须有该档案的精确书包授权；带 assignment_id 时核对该个人任务，失败不回退自由阅读。家庭私有书包须匹配绑定家庭。 |
+| GET /v1/packs/{pack_id}/assets/{sha256}?profile_id=… | 设备 | 仅下载授权清单内的摘要资源，支持单段 Range 续传，校验文件后返回。可带 assignment_id 限定班级任务，或 delivery_id 限定家庭投递，两者互斥。 |
+| GET /v1/packs/{pack_id}/manifest?profile_id=… | 设备 | 返回已审核且未过期的清单。自由阅读须有该档案的精确书包授权；带 assignment_id 核对班级任务，带 delivery_id 核对家庭计划的当前有效投递，两者互斥，失败不回退自由阅读。家庭私有书包须匹配绑定家庭。 |
 | POST /events/batches | 设备 | 逐条返回已接收、已重复、可重试、禁止或格式错误。前两种才视为同步成功。 |
 | POST /v1/questions | 设备 | Bearer 设备凭据。JSON 包含 source_event_id、profile_id、pack_id、segment_id、question_text，可选 assignment_id。成功返回 question_id 和 created；同内容重传返回原 ID，冲突 409。权限失效 401 或 404，失败不确认出队。 |
 | WSS /realtime，POST /deliveries/{id}/ack | 设备、应用 | 心跳、变更提示和临时会话；资源准备回执走 HTTPS，重复回执不回退状态。 |

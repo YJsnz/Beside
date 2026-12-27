@@ -130,16 +130,37 @@ def read_published_manifest(
     pack_id,
     profile_id,
     assignment_id=None,
+    delivery_id=None,
 ) -> bytes:
     """Return verified canonical manifest bytes for one authorized request.
 
     The caller must already have authenticated ``principal`` with the device
     credential.  This operation opens a transaction (or a savepoint when the
-    caller already has one), locks the active device/binding/profile context
-    and credential consistently with reading-event ingestion, revalidates the
-    credential including expiry against ``clock_timestamp()`` after locks, and
-    authorizes either the exact assignment path or the explicit free-reading
-    grant path without any fallback from an invalid assignment.
+    caller already has one), takes shared row locks on the active
+    device/binding/profile context and credential consistent with
+    reading-event ingestion, revalidates the credential including expiry
+    against ``clock_timestamp()`` after locks, and authorizes exactly one of
+    three mutually exclusive paths: the exact class assignment, an explicit
+    family plan delivery, or the explicit free-reading grant.
+    ``assignment_id`` and ``delivery_id`` cannot be supplied together, and a
+    failed or invalid path never falls back to another authorization.
+
+    The context rows are locked ``FOR SHARE`` rather than ``FOR UPDATE`` so
+    that revocation/update protection is preserved (row updates, including
+    ended/revoked fields, still conflict with the shared lock) while remaining
+    compatible with the family-plan services, which lock the plan row first
+    and then take ``FOR SHARE`` locks on the same device/binding/profile rows.
+    This avoids a lock-order cycle between manifest reads and plan revision or
+    cancellation transactions.
+
+    The family delivery path matches the delivery exactly against the active
+    profile, child, family and requested pack, then requires a non-cancelled
+    delivery on an active family plan whose revision is still the plan's
+    latest revision.  Following the family-plan service lock order, the plan
+    row is locked ``FOR SHARE`` before the delivery/revision rows are locked,
+    and the plan status, delivery status and current revision are re-confirmed
+    after acquiring that lock so concurrent cancellation or plan revision
+    updates cannot authorize stale access.
     """
     device_id = getattr(principal, "device_id", None)
     credential_id = getattr(principal, "credential_id", None)
@@ -155,11 +176,21 @@ def read_published_manifest(
     profile_id = _validate_id(profile_id, "profile_id")
     if assignment_id is not None:
         assignment_id = _validate_id(assignment_id, "assignment_id")
+    if delivery_id is not None:
+        delivery_id = _validate_id(delivery_id, "delivery_id")
+    if assignment_id is not None and delivery_id is not None:
+        raise InvalidManifestInput(
+            "assignment_id and delivery_id are mutually exclusive"
+        )
 
     with conn.transaction():
         with conn.cursor(row_factory=dict_row) as cur:
             # Lock the active device/binding/profile context in the same order
-            # and with the same predicates as reading-event ingestion.
+            # and with the same predicates as reading-event ingestion.  Use
+            # shared locks: they still block revocation/context updates but
+            # are compatible with the family-plan services' shared profile
+            # locks, so reading a delivery while a plan is revised/cancelled
+            # cannot deadlock on the plan-versus-device lock order.
             cur.execute(
                 """
                 SELECT d.id AS device_id,
@@ -178,7 +209,7 @@ def read_published_manifest(
                  WHERE d.id = %s
                    AND p.id = %s
                    AND d.state = 'ready'
-                 FOR UPDATE OF d, b, p
+                 FOR SHARE OF d, b, p
                 """,
                 (device_id, profile_id),
             )
@@ -258,8 +289,8 @@ def read_published_manifest(
             else:
                 raise ManifestNotFound("invalid publication scope")
 
-            # Authorize exactly one access path.  An invalid assignment never
-            # falls back to a free-reading grant.
+            # Authorize exactly one access path.  An invalid assignment or
+            # delivery never falls back to another grant path.
             if assignment_id is not None:
                 cur.execute(
                     """
@@ -299,6 +330,104 @@ def read_published_manifest(
                 expires_at = assignment["grant_expires_at"]
                 if expires_at is not None and not _is_after(expires_at, db_now):
                     raise ManifestNotFound("assignment grant is expired")
+            elif delivery_id is not None:
+                # Follow the family-plan service lock order: lock the plan
+                # row FOR SHARE first, then re-read and lock the delivery and
+                # its immutable revision after that lock.  This blocks
+                # concurrent cancellation/revision insertion from committing
+                # between the plan lock and the final version check.
+                cur.execute(
+                    """
+                    SELECT p.id AS family_plan_id
+                      FROM family_plan_deliveries AS d
+                      JOIN family_plans AS p
+                        ON p.id = d.family_plan_id
+                       AND p.family_id = d.family_id
+                       AND p.child_id = d.child_id
+                     WHERE d.id = %s
+                       AND d.profile_id = %s
+                       AND d.child_id = %s
+                       AND d.family_id = %s
+                       AND d.pack_id = %s
+                     FOR SHARE OF p
+                    """,
+                    (
+                        delivery_id,
+                        profile_id,
+                        context["child_id"],
+                        context["family_id"],
+                        pack_id,
+                    ),
+                )
+                locked_plan = cur.fetchone()
+                if locked_plan is None:
+                    raise ManifestNotFound(
+                        "authorized family delivery not found"
+                    )
+
+                cur.execute(
+                    """
+                    SELECT p.id AS family_plan_id,
+                           p.status AS plan_status,
+                           d.status AS delivery_status,
+                           d.revision AS delivery_revision
+                      FROM family_plan_deliveries AS d
+                      JOIN family_plans AS p
+                        ON p.id = d.family_plan_id
+                       AND p.family_id = d.family_id
+                       AND p.child_id = d.child_id
+                      JOIN family_plan_revisions AS r
+                        ON r.family_plan_id = d.family_plan_id
+                       AND r.revision = d.revision
+                       AND r.family_id = d.family_id
+                       AND r.child_id = d.child_id
+                       AND r.pack_id = d.pack_id
+                     WHERE d.id = %s
+                       AND p.id = %s
+                       AND d.profile_id = %s
+                       AND d.child_id = %s
+                       AND d.family_id = %s
+                       AND d.pack_id = %s
+                     FOR SHARE OF p, d, r
+                    """,
+                    (
+                        delivery_id,
+                        locked_plan["family_plan_id"],
+                        profile_id,
+                        context["child_id"],
+                        context["family_id"],
+                        pack_id,
+                    ),
+                )
+                delivery = cur.fetchone()
+                if delivery is None:
+                    raise ManifestNotFound(
+                        "authorized family delivery not found"
+                    )
+                if delivery["plan_status"] != "active":
+                    raise ManifestNotFound("family plan is not active")
+                if delivery["delivery_status"] == "cancelled":
+                    raise ManifestNotFound("family delivery is cancelled")
+
+                # Re-confirm the plan's current revision only after the plan
+                # row shared lock is held, so a concurrent revision insert
+                # ordered after the plan lock is observed here.
+                cur.execute(
+                    """
+                    SELECT max(r2.revision) AS latest_revision
+                      FROM family_plan_revisions AS r2
+                     WHERE r2.family_plan_id = %s
+                    """,
+                    (delivery["family_plan_id"],),
+                )
+                latest_revision = cur.fetchone()["latest_revision"]
+                if delivery["delivery_revision"] != latest_revision:
+                    raise ManifestNotFound(
+                        "family delivery is not the latest revision"
+                    )
+
+                cur.execute("SELECT clock_timestamp() AS db_now")
+                db_now = cur.fetchone()["db_now"]
             else:
                 cur.execute(
                     """
@@ -322,6 +451,13 @@ def read_published_manifest(
                     free_grant["grant_granted_at"], db_now
                 ):
                     raise ManifestNotFound("free-reading grant is not active")
+
+            # Re-check the credential against the final wall clock after all
+            # authorization locks, including any wait for the family plan
+            # lock, so a credential that expires while waiting cannot grant
+            # access on any of the three authorization paths.
+            if not _is_after(credential["expires_at"], db_now):
+                raise ManifestCredentialInvalid("credential is expired")
 
             if not _is_after(publication["expires_at"], db_now):
                 raise ManifestNotFound("publication rights are expired")
