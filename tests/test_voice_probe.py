@@ -14,6 +14,10 @@ class VoiceProbeTests(unittest.TestCase):
         result = ask_sample_question("月亮上有几只大象")
         self.assertEqual(result, {"status": "pending", "answer": None, "enqueued": True})
 
+    def test_homophone_error_does_not_invent_an_answer(self):
+        result = ask_sample_question("小川为什么停下来")
+        self.assertEqual(result, {"status": "pending", "answer": None, "enqueued": True})
+
     def test_empty_transcript_never_creates_a_question(self):
         self.assertEqual(ask_sample_question("  "), {
             "status": "no_speech", "answer": None, "enqueued": False,
