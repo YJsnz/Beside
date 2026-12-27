@@ -1,4 +1,4 @@
-"""Build an authenticated, bounded snapshot of free-reading grants."""
+"""Build a bounded snapshot of independently authorized reading sources."""
 
 from datetime import timedelta
 import json
@@ -25,15 +25,50 @@ def reader_snapshot(connection, token, cursor=None):
             raise manifest_access.ManifestCredentialInvalid("invalid credential")
         with connection.cursor() as cur:
             cur.execute("""
-                SELECT g.id, p.id, p.child_id, g.pack_id, pub.expires_at
+                SELECT g.id, p.id, p.child_id, g.pack_id, pub.expires_at,
+                       NULL::text, NULL::text, NULL::timestamptz
                   FROM device_pack_grants g
                   JOIN device_profiles p ON p.id=g.profile_id
                   JOIN device_bindings b ON b.id=p.binding_id AND b.family_id=p.family_id
                   JOIN story_pack_publications pub ON pub.pack_id=g.pack_id
                  WHERE b.id=%s AND b.device_id=%s AND b.ended_at IS NULL
                    AND p.ended_at IS NULL AND g.revoked_at IS NULL AND g.granted_at <= now()
-                 ORDER BY g.id LIMIT %s
-            """, (principal.binding_id, principal.device_id, MAX_GRANTS + 1))
+                UNION ALL
+                SELECT a.id, p.id, p.child_id, a.pack_id, pub.expires_at,
+                       a.id, NULL::text, g.expires_at
+                  FROM assignments a
+                  JOIN device_profiles p ON p.child_id=a.child_id
+                  JOIN device_bindings b ON b.id=p.binding_id AND b.family_id=p.family_id
+                  JOIN tasks t ON t.id=a.task_id AND t.class_id=a.class_id
+                  JOIN enrollments e ON e.id=a.enrollment_id AND e.child_id=a.child_id
+                    AND e.class_id=a.class_id
+                  JOIN class_grants g ON g.id=a.feedback_grant_id
+                    AND g.enrollment_id=e.id AND g.child_id=a.child_id
+                    AND g.class_id=a.class_id AND g.purpose='task_feedback'
+                  JOIN story_pack_publications pub ON pub.pack_id=a.pack_id
+                 WHERE b.id=%s AND b.device_id=%s AND b.ended_at IS NULL
+                   AND p.ended_at IS NULL AND t.cancelled_at IS NULL
+                   AND e.status='active' AND a.status IN ('pending','reading')
+                   AND g.revoked_at IS NULL AND g.granted_at <= now()
+                   AND (g.expires_at IS NULL OR g.expires_at > now())
+                UNION ALL
+                SELECT d.id, p.id, p.child_id, d.pack_id, pub.expires_at,
+                       NULL::text, d.id, NULL::timestamptz
+                  FROM family_plan_deliveries d
+                  JOIN device_profiles p ON p.id=d.profile_id AND p.child_id=d.child_id
+                    AND p.family_id=d.family_id
+                  JOIN device_bindings b ON b.id=p.binding_id AND b.family_id=p.family_id
+                  JOIN family_plans fp ON fp.id=d.family_plan_id AND fp.family_id=d.family_id
+                    AND fp.child_id=d.child_id
+                  JOIN story_pack_publications pub ON pub.pack_id=d.pack_id
+                 WHERE b.id=%s AND b.device_id=%s AND b.ended_at IS NULL
+                   AND p.ended_at IS NULL AND fp.status='active' AND d.status <> 'cancelled'
+                   AND d.revision=(SELECT max(r.revision) FROM family_plan_revisions r
+                                    WHERE r.family_plan_id=d.family_plan_id)
+                 ORDER BY 1, 2 LIMIT %s
+            """, (principal.binding_id, principal.device_id,
+                  principal.binding_id, principal.device_id,
+                  principal.binding_id, principal.device_id, MAX_GRANTS + 1))
             candidates = cur.fetchall()
             cur.execute("SELECT expires_at, clock_timestamp() FROM device_credentials WHERE id=%s",
                         (principal.credential_id,))
@@ -42,18 +77,20 @@ def reader_snapshot(connection, token, cursor=None):
             raise ValueError("snapshot unavailable")
         credential_expiry, now = credential
         changes, identities = [], set()
-        for grant_id, profile_id, child_id, pack_id, publication_expiry in candidates:
+        for (grant_id, profile_id, child_id, pack_id, publication_expiry,
+             assignment_id, delivery_id, grant_expiry) in candidates:
             try:
                 raw = manifest_access.read_published_manifest(connection, principal,
-                    pack_id=pack_id, profile_id=profile_id)
+                    pack_id=pack_id, profile_id=profile_id,
+                    assignment_id=assignment_id, delivery_id=delivery_id)
             except manifest_access.ManifestNotFound:
                 continue
             manifest = json.loads(raw)
-            identity = (child_id, manifest["bookId"])
-            if identity in identities:
-                raise ValueError("ambiguous reading grant")
-            identities.add(identity)
-            expiry = min(now + OFFLINE_LEASE, credential_expiry, publication_expiry)
+            if grant_id in identities:
+                raise ValueError("duplicate reading grant identity")
+            identities.add(grant_id)
+            expiry = min(t for t in (now + OFFLINE_LEASE, credential_expiry,
+                                     publication_expiry, grant_expiry) if t is not None)
             if expiry <= now:
                 continue
             knowledge = export_knowledge(connection, pack_id, manifest)["entries"]
@@ -61,6 +98,10 @@ def reader_snapshot(connection, token, cursor=None):
                 "edition_id": manifest["editionId"], "pack_revision": manifest["packRevision"],
                 "profile_id": profile_id, "pack_id": pack_id, "assignment_id": None},
                 "expiresAtMs": int(expiry.timestamp() * 1000), "knowledge": knowledge}
+            if delivery_id is not None:
+                value["binding"]["family_delivery_id"] = delivery_id
+            if assignment_id is not None:
+                value["binding"]["assignment_id"] = assignment_id
             if len(json.dumps(value, ensure_ascii=False).encode("utf-8")) > 65536:
                 raise ValueError("grant exceeds device limit")
             changes.append({"kind": "grant", "id": grant_id, "value": value})

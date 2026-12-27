@@ -42,6 +42,9 @@ class ReaderSnapshotDatabaseTests(unittest.TestCase):
             "test_public_manifest_requires_active_grant_and_returns_bytes")
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
+        # The published-manifest fixture predates family plans.
+        for name in ("012_question_requests.sql", "013_family_plans.sql", "014_family_plan_requests.sql"):
+            self.fixture.conn.execute((manifest_tests.DB_DIR / name).read_text(encoding="utf-8"))
 
     def test_pull_scopes_grants_and_removes_revoked_access(self):
         f = self.fixture
@@ -76,6 +79,36 @@ class ReaderSnapshotDatabaseTests(unittest.TestCase):
         self.assertIsNone(access.resolve_access(first["child_id"], "book"))
         f.conn.execute("UPDATE device_credentials SET revoked_at=now() WHERE id=%s", (first["credential_id"],))
         self.assertEqual(f.client.get("/v1/changes", headers={"Authorization": "Bearer " + first["token"]}).status_code, 401)
+
+    def test_same_book_sources_are_independent_and_revoked_sources_disappear(self):
+        from test_family_delivery_list import FamilyDeliveryListIntegrationTests
+        f = self.fixture
+        family = FamilyDeliveryListIntegrationTests()
+        family.conn = f.conn
+        context, other = f._setup_context(), f._setup_context()
+        manifest = {"bookId": "book", "editionId": "edition", "packRevision": 1,
+                    "segments": [{"segmentId": "seg", "text": "纸船停在荷叶旁。"}]}
+        pack, _ = f._insert_pack(manifest=manifest)
+        free = f._insert_grant(context["profile_id"], pack)
+        assignment, grant = f._insert_assignment(context["child_id"], pack)
+        plan, delivery = family._create_family_delivery(context, pack)
+        family._create_family_delivery(other, pack)
+
+        def snapshot():
+            response = f.client.get("/v1/changes", headers={"Authorization": "Bearer " + context["token"]})
+            self.assertEqual(response.status_code, 200, response.text)
+            return {item["id"]: item["value"] for item in response.json()["changes"]}
+
+        values = snapshot()
+        self.assertEqual(set(values), {free, assignment, delivery})
+        self.assertIsNone(values[free]["binding"]["assignment_id"])
+        self.assertEqual(values[assignment]["binding"]["assignment_id"], assignment)
+        self.assertEqual(values[delivery]["binding"]["family_delivery_id"], delivery)
+        expiry = f.conn.execute("SELECT expires_at FROM class_grants WHERE id=%s", (grant,)).fetchone()[0]
+        self.assertLessEqual(values[assignment]["expiresAtMs"], int(expiry.timestamp() * 1000))
+        f.conn.execute("UPDATE class_grants SET revoked_at=now() WHERE id=%s", (grant,))
+        f.conn.execute("UPDATE family_plans SET status='cancelled' WHERE id=%s", (plan,))
+        self.assertEqual(set(snapshot()), {free})
 
     def test_authorized_download_install_and_revocation(self):
         temp = tempfile.TemporaryDirectory()
