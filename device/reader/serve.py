@@ -29,6 +29,8 @@ from .speech.monitor import SpeechMonitor
 from .speech.sherpa_tts import SherpaTts
 from .speech.zipformer_stream import ZipformerStream
 from .sync.reader_access import ReplicaReaderAccess
+from .sync.change_pull import ChangePullClient
+from .sync.https_client import ReadingSyncError
 from .sync.journaled_reader import JournaledReader
 from .sync.reading_journal import ReadingJournal
 from .sync.replica import SyncReplica
@@ -161,6 +163,19 @@ def check_local(settings, access):
     return len(grants)
 
 
+def sync_authorizations(settings, token_provider):
+    """Pull one authenticated snapshot without opening hardware."""
+    if not settings.api_url:
+        raise ValueError("api_url is required for synchronization")
+    client = ChangePullClient(settings.api_url, token_provider)
+    settings.replica_path.parent.mkdir(parents=True, exist_ok=True)
+    replica = SyncReplica(settings.replica_path, scope=settings.scope)
+    try:
+        client.pull_once(replica)
+    finally:
+        replica.close()
+
+
 def run_session(runtime, nfc, recognizer, monitor_factory, stop, *, child_id=None,
                 dynamic_client=None, follow_microphone=None, commands=None, on_status=lambda *_: None):
     """Own the reader loop. Only status codes, never questions or UIDs, leave it."""
@@ -283,10 +298,15 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check", action="store_true", help="validate local files without opening devices")
     mode.add_argument("--run", action="store_true", help="open NFC and audio devices")
+    mode.add_argument("--sync", action="store_true", help="refresh authorized reading grants without opening devices")
     parser.add_argument("--control-stdin", action="store_true", help="enable local reading controls on stdin")
     args = parser.parse_args(argv)
     try:
         settings = Settings.load(args.config)
+        if args.sync:
+            sync_authorizations(settings, lambda: os.environ.get("BESIDE_DEVICE_TOKEN", ""))
+            print("authorization sync completed", flush=True)
+            return 0
         if not settings.replica_path.is_file():
             raise ValueError("synchronized replica is missing")
         with ExitStack() as stack:
@@ -316,7 +336,7 @@ def main(argv=None):
             run(settings, replica, stop, commands=commands,
                 on_status=lambda kind, status: print(f"{kind}: {status}", flush=True))
             return 0
-    except (OSError, ValueError, RuntimeError) as error:
+    except (OSError, ValueError, RuntimeError, ReadingSyncError) as error:
         # Avoid printing configuration, credentials, transcripts or card IDs.
         print(f"reader stopped: {type(error).__name__}", flush=True)
         return 1

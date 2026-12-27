@@ -1,6 +1,7 @@
 from contextlib import redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import queue
 import tempfile
@@ -148,6 +149,24 @@ class ServeTests(unittest.TestCase):
         self.assertEqual(events, [("nfc", "offline"), ("nfc", "recovered")])
         nfc.close()
         self.assertEqual(reader.closes, 3)
+
+    def test_sync_entrypoint_refreshes_without_opening_devices(self):
+        self.data["api_url"] = "https://example.invalid"
+        self.config.write_text(json.dumps(self.data), encoding="utf-8")
+        from device.reader.sync.https_client import NetworkError
+        def pull(replica):
+            replica.apply({"version": 1, "scope": "device", "mode": "snapshot", "fromCursor": "1",
+                "nextCursor": "2", "changes": []})
+        with patch.dict(os.environ, {"BESIDE_DEVICE_TOKEN": "test-token"}), \
+             patch("device.reader.serve.ChangePullClient") as client, \
+             patch("device.reader.serve.Pn532Reader", side_effect=AssertionError("hardware opened")), \
+             redirect_stdout(io.StringIO()):
+            client.return_value.pull_once.side_effect = pull
+            self.assertEqual(main(["--config", str(self.config), "--sync"]), 0)
+            self.assertEqual(self.replica.cursor, "2")
+            client.return_value.pull_once.side_effect = NetworkError("offline")
+            self.assertEqual(main(["--config", str(self.config), "--sync"]), 1)
+            self.assertEqual(self.replica.cursor, "2")
 
 
 if __name__ == "__main__":
