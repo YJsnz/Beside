@@ -37,5 +37,22 @@ bash ops/device/zipformer/build.sh /path/to/zoo /path/to/build
 
 `ZipformerRecognizer(root).transcribe(pcm)` 接受最多 30 秒、16 kHz 单声道
 S16_LE PCM。WAV 通过 Linux 内存文件描述符交给示例程序，不写入录音文件。超时或缺少
-结果标记时抛出异常。模型每次调用重新加载，适合验证和短句批处理。常驻流式识别、
-端点检测、播放互斥和阅读会话接入仍待实现。识别文本可能有同音字错误，需经过证据检索。
+结果标记时抛出异常。批处理适配器每次调用重新加载模型，适合验证和短句批处理。
+常驻增量接口见下节。识别文本可能有同音字错误，需经过证据检索。
+
+## 常驻增量识别
+
+构建脚本同时生成 `rknn_zipformer_stream`。将它放到模型目录根部并赋予执行权限。
+程序复用上游 RKNN 缓存和贪心解码函数，因此构建时须使用上面固定的上游提交。
+Python 调用 `ZipformerStream(root)` 后用 `start()` 开始一轮，按顺序
+`feed(pcm)`，最后 `finish()`。每次 feed 返回累计候选文本，结束时补齐尾块。
+`cancel()` 丢弃本轮状态。使用上下文管理器或调用 `close()` 释放模型进程。
+
+输入为 16 kHz 单声道 S16_LE PCM，单轮最长 30 秒。模型只在工作进程启动时加载。
+超时或协议错误会关闭工作进程，调用方需重新创建实例。接口同步串行执行，取消不能
+打断正在执行的 feed。端点检测、会话轮次校验和播放互斥由会话层负责。
+
+在 K1 Mini 上设置 `BESIDE_ZIPFORMER_ROOT` 为模型目录，然后运行
+`python3 -B -m unittest discover -s tests -p test_zipformer_stream.py -v`。
+未设置环境变量时跳过 NPU 样音测试。测试使用上游样音，验证取消后重开、不同分块和
+批处理结果一致。

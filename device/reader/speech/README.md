@@ -14,4 +14,6 @@
 
 ## Zipformer 本地识别
 
-[部署说明](../../../ops/device/zipformer/README.md)记录 K1 Mini 的 RKNN 模型转换和验证。`ZipformerRecognizer` 接受 16 kHz 单声道 S16_LE PCM，每次调用重新加载模型。音频通过 Linux 内存文件传递。当前为短句批处理，尚未接入常驻流式阅读会话。
+[部署说明](../../../ops/device/zipformer/README.md)记录 K1 Mini 的 RKNN 模型转换和验证。`ZipformerRecognizer` 接受 16 kHz 单声道 S16_LE PCM，每次调用重新加载模型。音频通过 Linux 内存文件传递。
+
+`ZipformerStream` 在 Linux 工作进程中常驻模型，支持逐块输入、结束和取消。每轮重置编码状态，输入仅在内存中传递。调用需串行执行，最长 30 秒。端点检测和阅读会话互斥由上层负责。

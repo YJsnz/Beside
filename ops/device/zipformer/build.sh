@@ -18,3 +18,8 @@ compiler=${CROSS_PREFIX:-aarch64-linux-gnu-}
   "$t/kaldi_native_fbank/Linux/aarch64/libkaldi-native-fbank-core.a" \
   "$t/libsndfile/Linux/aarch64/libsndfile.a" \
   -L"$t/rknpu2/Linux/aarch64" -lrknnrt -lpthread -lm -o "$b/rknn_zipformer_demo"
+script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+"${compiler}g++" -no-pie -O2 -std=c++17 "${inc[@]}" \
+  "$script_dir/stream.cc" "$p/process.cc" \
+  "$t/kaldi_native_fbank/Linux/aarch64/libkaldi-native-fbank-core.a" \
+  -L"$t/rknpu2/Linux/aarch64" -lrknnrt -lpthread -lm -o "$b/rknn_zipformer_stream"
