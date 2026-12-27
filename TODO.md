@@ -53,6 +53,7 @@
 - [x] SSH-03 运维 · 在隔离目录传输测试文件 → 两端校验值相同，清理后既有板端文件不变。
 - [x] SSH-04 运维 · 远程启动指定版本的阅读程序 → 日志可识别构建版本，正常退出后没有残留进程。
 - [x] SSH-06 运维 · 迁移当前版本至独立发布目录 → 核对板卡身份和传输摘要，保留旧目录并在板端运行设备回归。
+- [x] SSH-07 设备 · 在 K1 Mini 验证家庭阅读来源 → 校验版本传输并运行事件、日志恢复和桥接回归。
 - [x] SSH-05 运维 · 同步完整项目至板端开发目录 → 逐文件核对受版本控制的路径和 SHA-256，确认无旧部署残留，板端两项项目检查通过。
 
 ### HW 外设与整机
@@ -510,6 +511,7 @@
 | 2026-12-25 | SYS-05 | Windows | 两次运行 `python device/reader/main.py lab/storypack/boat/boat.storypack.zip --simulate --segment s2` 均读取 103104 帧并正常退出，未知段返回 2。 |
 | 2026-12-25 | SSH-04 | K1 Mini、Ubuntu 24.04.5 | SCP 校验 cbee4f0 入口和样包，运行 `python3 -B main.py boat.storypack.zip --simulate --segment s2`，构建 d16b5a5762cd 读取 103104 帧，退出码 0，无残留程序，已清理。未测试扬声器。 |
 | 2026-12-27 | SSH-06 | K1 Mini、Ubuntu 24.04.5、Python 3.12.3 | 严格主机密钥检查后核对 RK3568 K1 Mini；Git d0e1771 归档双端 SHA-256 一致，解压至 ~/Code/BesideReader/.releases 下独立版本目录。板端运行书包、下载、投递相关 unittest 共 240 项通过。保留原目录，未接音频外设。 |
+| 2026-12-27 | SSH-07 | K1 Mini、Ubuntu 24.04.5、Python 3.12.3 | Git 403f38d 归档 SHA-256 双端一致，隔离发布目录运行 test_device_reading_events、test_reading_journal、test_reader_bridge 共 65 项通过。未使用音频外设。 |
 | 2026-12-25 | HW-09 | K1 Mini、Ubuntu | 在约定开发目录运行 `python3 -Bu tests/hardware/baseline.py`，两轮完成，CPU 负载采样最高 68.8°C，OpenCL 回读一致，复测 MobileNet 100 次 P95 为 5.07 ms。见 [真机记录](tests/hardware/README.md)。 |
 | 2026-12-25 | SSH-05 | K1 Mini、Ubuntu | 清点后的三个旧副本由完整项目覆盖，SSH 传输后核对 134 个受控文件路径和 SHA-256，无额外文件。板端运行 check_todo.py、check_layout.py 及模拟阅读 s2 通过。 |
 | 2026-12-26 | BASE-06 | Windows | 核对 AGENTS.md 的隔离派工、代码与测试归属、独立验收、返工及 Git 权限，dsh headless --help 确认支持 workspace-write。 |
