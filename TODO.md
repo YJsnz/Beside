@@ -73,6 +73,7 @@
 - [x] AUD-03 HW-04 设备子项 · 实现有界 ALSA 麦克风采集 → 取消、超时和设备故障释放资源，PCM 不落盘；单测及 K1 Mini 采集验证通过。
 - [x] ASR-01 HW-07 设备子项 · 部署 RK3568 Zipformer 并提供本地 PCM 识别 → 官方样音在 K1 Mini NPU 运行，现场短句和失败路径有记录，录音不落盘。
 - [x] ASR-02 HW-07 设备子项 · 实现 Zipformer 常驻增量识别 → 模型只加载一次，分块输入保留编码状态，结束补齐尾块，取消和新轮清空状态；模拟协议及 K1 样音重复识别通过。
+- [x] ASR-03 HW-04 设备子项 · 接入语音提问轮次与播放互斥 → 收音前暂停，结束或失败后恢复原状态，切书退出不恢复旧播放，迟到分块和结果被丢弃；模拟及 K1 样音验证通过。
 - [ ] HW-05 真机 · 验证单路灯光控制 → 关灯、低亮与渐变可重复，切换时按键不误触。
 - [ ] HW-06 真机 · 验证相机视野 → 实际跨页四角可见，记录俯角、距离、遮挡和光照条件。
 - [ ] HW-07 真机 · 比较板端与获准云端语音识别 → 同一测试集记录转写正确率、末字至首声延迟、超时与回退，单列样本来源。
@@ -540,6 +541,7 @@
 | 2026-12-27 | AUD-03 | Windows、K1 Mini Ubuntu 24.04.5、USB PnP Audio | 两端 test_alsa_input.py 各 6 项通过，覆盖取消、超时、设备失败和帧长度。K1 实采 1 秒 16 kHz 单声道，得到 32000 字节，峰值 1685、RMS 316.0。取消后进程退出，错误设备报错。PCM 仅驻内存并丢弃，未验证语音识别和回声。 |
 | 2026-12-27 | ASR-01 | K1 Mini Ubuntu 24.04.5、RK3568、RKNN Runtime/Toolkit 2.3.2、WSL ARM64 交叉编译 | 三个 FP16 RKNN 模型转换成功，传输 SHA-256 一致。官方样音报告 RTF 0.200，推理 1.165/5.841 秒。内存 PCM 包装实测成功。现场采集 5.06 秒，随后识别 1.71 秒，转写“小川为什么停下来”，预期为“小船为什么停下来”。合成静音输出为空，错字进入待答且不生成答案。板端 3 项适配测试通过。未测常驻流式、端点与端到端语音回复，HW-07 云端对测仍待完成。 |
 | 2026-12-27 | ASR-02 | WSL ARM64 交叉编译、K1 Mini Ubuntu 24.04.5、RK3568 NPU | 构建常驻工作进程并校验传输 SHA-256。板端运行 `python3 -B -m unittest discover -s .models/zipformer-rk3568-v1/checks -p test_zipformer_stream.py -v`，4 项通过。官方样音先推理后取消，再分别以 100ms 和 500ms 分块重识别，结果与批处理一致。实时时序回放 5.612 秒样音，首个候选约 1.379 秒，音频结束后收尾约 0.249 秒。未验证现场端点检测和完整语音问答。 |
+| 2026-12-27 | ASR-03 | Windows、K1 Mini Ubuntu 24.04.5、RK3568 NPU | Windows 运行 `python -B -m unittest discover -s tests -p test_voice_question_session.py -v`，6 项通过、1 项跳过。板端从隔离 checks 目录运行同一测试，7 项通过。模拟验证播放暂停顺序、原暂停状态、失败恢复、切书退出和迟到回调。板端用官方样音取消后重开并识别。阅读状态为模拟，未验证现场收音和声学回声。 |
 | 2026-12-26 | SIM-01 | Windows Python | python -B -m unittest discover -s tests -p test_sim_scan.py 通过 16 项。注入同一书号两次仅开启一次，换书和移卡后再刷可重新开启。CLI 实际入口通过。PN532 回归 3 项通过。 |
 | 2026-12-26 | SIM-02 | Windows Python | python -B -m unittest discover -s tests -p test_sim_buttons.py 通过 31 项，覆盖五键、599/600ms 边界、抖动、连按、同时按键和非法时间。SIM-01 回归 16 项、PN532 回归 3 项通过。 |
 | 2026-12-26 | SIM-03 | Windows Python | python -B -m unittest discover -s tests -p test_sim_replay.py 通过 30 项。验证相同输入重复运行输出一致、同页切段、重复识别、切书后迟到结果及低置信过滤、JSON 命令行和非法输入。SIM-01、SIM-02、PN532 分别回归 16、31、3 项通过。 |
