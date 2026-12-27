@@ -87,6 +87,7 @@
 - [x] TTS-07 TTS-05 设备子项 · 用已确认的童声制作离线测试书包 → 正文与固定答案引用同一连续原声，校验来源摘要、文本和索引，安装后验证问答播放与续读；记录合成参考的限制。
 - [x] TTS-08 TTS-07 设备子项 · 在 K1 Mini 实播选定童声测试包 → 使用真实声卡播放正文、收音识别、播放匹配答案并续读，记录现场听感及失败回退。
 - [x] TTS-09 TTS-05 设备子项 · 提供选定童声的正式播放装配入口 → 默认选用已确认音色，从当前阅读器加载书包索引并绑定会话守卫，音色或索引不匹配时拒绝装配；验证调用与切换保护。
+- [x] FLOW-01 真机 · 串联 NFC 开书与朗读中主动提问 → 实卡临时绑定打开测试书，朗读时检测人声并暂停收音，播放匹配答案后续读，未命中保留待答；记录现场听感和限制。
 - [ ] HW-05 真机 · 验证单路灯光控制 → 关灯、低亮与渐变可重复，切换时按键不误触。
 - [ ] HW-06 真机 · 验证相机视野 → 实际跨页四角可见，记录俯角、距离、遮挡和光照条件。
 - [ ] HW-07 真机 · 比较板端与获准云端语音识别 → 同一测试集记录转写正确率、末字至首声延迟、超时与回退，单列样本来源。
@@ -570,6 +571,7 @@
 | 2026-12-27 | TTS-07 | Windows、K1 Mini Ubuntu 24.04.5 | 两端 `test_prepared_voice_demo.py` 各 2 项通过。核对原声摘要、连续截取 PCM 和书包安装，使用模拟收音与音频输出验证真实阅读器暂停、回答及续读。现场实播留待 TTS-08。 |
 | 2026-12-27 | TTS-08 | K1 Mini Ubuntu 24.04.5、USB 声卡和麦克风 | 运行 `python3 -B lab/voice/loop_check.py --run --approved-voice --model .models/zipformer-rk3568-v1`。首次转写带额外前缀，未命中待答且续读；补充该实测问法后复测转写“小船在哪里”，答案播放成功，原段从 151552 帧恢复至 347040 帧。用户确认开场、提示音、答案与续读全部听到，音色正常。两端 `test_prepared_voice_demo.py` 各 3 项通过。仅验证固定合成参考片段。 |
 | 2026-12-27 | TTS-09 | Windows、K1 Mini Ubuntu 24.04.5 | `test_prepared_voice_demo.py` 本机 4 项通过、1 项跳过，K1 设置 `BESIDE_PREPARED_ALSA_NULL=1` 后 5 项通过。验证默认音色、实际阅读器装配、错误身份拒播及模拟问答续读；K1 通过 ALSA null 输出。真实声卡试听见 TTS-08。 |
+| 2026-12-27 | FLOW-01 | K1 Mini Ubuntu 24.04.5、PN532 I²C、USB 声卡与麦克风 | 运行 `python3 -B lab/voice/full_reading_check.py --run --model .models/zipformer-rk3568-v1`。实卡临时绑定后开读，现场主动说“今天我们要做什么”，识别完成、命中答案并从原帧续读，用户确认暂停、童声回答和续读全部正常。两端 `test_full_reading_check.py` 各 6 项通过。实验采用约 1.2 秒泄漏校准和能量门限，无提示音，无完整回声消除。测试书重复两句，仅两类预录答案；未验证复杂噪声或任意问题。 |
 | 2026-12-26 | SIM-01 | Windows Python | python -B -m unittest discover -s tests -p test_sim_scan.py 通过 16 项。注入同一书号两次仅开启一次，换书和移卡后再刷可重新开启。CLI 实际入口通过。PN532 回归 3 项通过。 |
 | 2026-12-26 | SIM-02 | Windows Python | python -B -m unittest discover -s tests -p test_sim_buttons.py 通过 31 项，覆盖五键、599/600ms 边界、抖动、连按、同时按键和非法时间。SIM-01 回归 16 项、PN532 回归 3 项通过。 |
 | 2026-12-26 | SIM-03 | Windows Python | python -B -m unittest discover -s tests -p test_sim_replay.py 通过 30 项。验证相同输入重复运行输出一致、同页切段、重复识别、切书后迟到结果及低置信过滤、JSON 命令行和非法输入。SIM-01、SIM-02、PN532 分别回归 16、31、3 项通过。 |
