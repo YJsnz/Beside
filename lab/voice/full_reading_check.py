@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT))
 
 from lab.voice.build_prepared_demo import ANSWER, BOOK_ID, EDITION_ID, INTRO_ANSWER, build_demo
 from lab.voice.loop_check import approved_knowledge
+from lab.voice import pond_story
 from device.reader.adapters.alsa_output import AlsaPcmOutput
 from lab.voice.barge_in import BargeInMonitor
 from device.reader.adapters.alsa_stream import AlsaStreamingInput
@@ -26,7 +27,7 @@ from device.reader.session.offline_reader import OfflineReader
 from device.reader.speech.zipformer_stream import ZipformerStream
 
 
-def wait_for_book(reader, *, timeout=180, clock=time.monotonic, sleep=time.sleep, report=print):
+def wait_for_book(reader, *, book_id=BOOK_ID, timeout=180, clock=time.monotonic, sleep=time.sleep, report=print):
     """Bind the first physical sticker to the test book for this process."""
     registry = CardRegistry()
     deadline = clock() + timeout
@@ -46,9 +47,9 @@ def wait_for_book(reader, *, timeout=180, clock=time.monotonic, sleep=time.sleep
             report("PN532 已恢复。")
             offline = False
         if uid is not None:
-            registry.register(uid, "book", BOOK_ID)
+            registry.register(uid, "book", book_id)
             binding = registry.resolve(uid)
-            if binding is not None and binding.kind == "book" and binding.object_id == BOOK_ID:
+            if binding is not None and binding.kind == "book" and binding.object_id == book_id:
                 report("NFC 已临时绑定并打开测试书，开始朗读。")
                 return binding.object_id
         sleep(0.05)
@@ -62,22 +63,32 @@ def full_knowledge(segment_id="seg-001"):
     return [{**entry, "segmentId": segment_id} for entry in entries]
 
 
-def run(model, device):
+def run(model, device, story="pond"):
+    if story == "pond":
+        book_id, edition_id, voice_id = pond_story.BOOK_ID, pond_story.EDITION_ID, pond_story.VOICE_ID
+        rate, channels = 22050, 1
+    elif story == "reference":
+        book_id, edition_id, voice_id = BOOK_ID, EDITION_ID, "approved-storyteller-reference-v1"
+        rate, channels = 48000, 2
+    else:
+        raise ValueError("unknown story")
     nfc = NfcReader()
     try:
-        book = wait_for_book(nfc, report=lambda message: print(message, flush=True))
+        book = wait_for_book(nfc, book_id=book_id, report=lambda message: print(message, flush=True))
     finally:
         nfc.close()
     with tempfile.TemporaryDirectory(prefix="beside-full-check-") as directory:
         temp = Path(directory)
-        # Repeated reference passages give the tester time to speak without a cue.
-        package = build_demo(temp / "demo.zip", include_intro_answer=True, repeat_count=3)
+        if story == "pond":
+            package = pond_story.build_pond_story(temp / "demo.zip")
+        else:
+            package = build_demo(temp / "demo.zip", include_intro_answer=True, repeat_count=3)
         PackInstaller(temp / "library").install(package)
-        binding = UploadBinding("test-child", book, EDITION_ID, 1, "test-profile", "test-pack")
+        binding = UploadBinding("test-child", book, edition_id, 1, "test-profile", "test-pack")
         with closing(PendingQuestionStore(str(temp / "pending.sqlite3"))) as pending:
             with ZipformerStream(model) as recognizer, AlsaPcmOutput(
-                    sample_rate=48000, channels=2, device=device) as body:
-                with OfflineReader(library_root=temp / "library", book_id=book, edition_id=EDITION_ID,
+                    sample_rate=rate, channels=channels, device=device) as body:
+                with OfflineReader(library_root=temp / "library", book_id=book, edition_id=edition_id,
                         pack_revision=1, child_id="test-child", session_id="test-session",
                         sqlite_path=temp / "progress.sqlite3", sink=body) as reader:
                     turns = []
@@ -95,7 +106,7 @@ def run(model, device):
                                 if not count:
                                     break
                                 emitted += count
-                                delay = start + emitted / 48000 - time.monotonic()
+                                delay = start + emitted / rate - time.monotonic()
                                 if delay > 0:
                                     time.sleep(delay)
                             if monitor.error is not None:
@@ -103,10 +114,12 @@ def run(model, device):
                             if not monitor.triggered.is_set() or not reader.is_playing:
                                 continue
                             before = (reader.current_segment_id, reader.position_frames)
-                            player = make_prepared_answer_player(reader, device=device)
+                            player = make_prepared_answer_player(reader, voice_id=voice_id, device=device)
+                            knowledge = (pond_story.pond_knowledge(before[0]) if story == "pond"
+                                         else full_knowledge(before[0]))
                             result = reader.handle_spoken_question(recognizer, monitor,
                                 event_id=f"full-check-{len(turns) + 1}", pending_store=pending,
-                                upload_binding=binding, knowledge_entries=full_knowledge(before[0]),
+                                upload_binding=binding, knowledge_entries=knowledge,
                                 play_answer=player)
                             turns.append({"before": before, "resumed": (reader.current_segment_id, reader.position_frames),
                                 "endpoint": result.capture.endpoint.value, "transcript": result.capture.question.text,
@@ -118,7 +131,8 @@ def run(model, device):
                                 monitor = BargeInMonitor(AlsaStreamingInput(device)).start()
                     finally:
                         monitor.stop()
-                    return {"nfc": "book-opened", "turns": turns, "after": reader.position_frames}
+                    return {"nfc": "book-opened", "story": story, "turns": turns,
+                            "final_segment": reader.current_segment_id, "after": reader.position_frames}
 
 
 def main():
@@ -126,10 +140,12 @@ def main():
     parser.add_argument("--run", action="store_true", help="enable NFC and audio devices")
     parser.add_argument("--model", type=Path, required=True)
     parser.add_argument("--device", default="plughw:CARD=Device,DEV=0")
+    parser.add_argument("--story", choices=("pond", "reference"), default="pond",
+                        help="pond plays the complete existing three-page story")
     args = parser.parse_args()
     if not args.run:
         parser.error("--run is required for hardware access")
-    print(json.dumps(run(args.model, args.device), ensure_ascii=True), flush=True)
+    print(json.dumps(run(args.model, args.device, args.story), ensure_ascii=True), flush=True)
 
 
 if __name__ == "__main__":
