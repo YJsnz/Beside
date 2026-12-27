@@ -10,6 +10,8 @@
 
 `dynamic_answer.answer_with_context` 使用配置的文本适配器，在限定时间内从当前及已读原文中选择完整句子。模型返回的句子和引用须与上下文一致，越界、格式错误或缺少依据时转待答。服务端须先重新鉴权并从可信书包构建上下文。自由改写仍需独立事实审核，当前入口不会自动播报未经审核的改写。
 
+设备通过 `POST /v1/reader/answer` 发送 Bearer 设备凭据和 JSON。必填字段为 `profile_id`、`pack_id`、`segment_id`、`read_segment_ids`、`question_text`，可选 `assignment_id` 或 `delivery_id`，两者互斥。最多 64 个已读段编号、500 字问题和 8192 字节请求体。服务端从授权清单重建原文，在回答后再次检查权限。返回 `answered`、`pending` 或 `unavailable`，以及文本、引用编号和模型耗时。设备仍须核对当前会话后播报。接口不接收录音，已读编号来自设备报告。
+
 
 ## 审核知识存取
 

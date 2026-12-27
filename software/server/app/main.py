@@ -8,6 +8,8 @@ import psycopg
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
+from .ai.reader_qa.routes import router as reader_answer_router
+
 from .auth.routes import router as auth_router
 from .catalog.asset_routes import router as asset_router
 from .catalog.manifest_routes import router as manifest_router
@@ -22,6 +24,7 @@ from .questions.routes import router as questions_router
 from .reading.routes import router as reading_router
 
 app = FastAPI(title="SYS-01")
+app.include_router(reader_answer_router)
 app.include_router(auth_router)
 app.include_router(asset_router)
 app.include_router(manifest_router)
