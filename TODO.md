@@ -515,6 +515,7 @@
 ## 待验证
 
 - TTS-03（2026-12-27，部分完成）现场确认 Sound 原始童声经连续收尾后自然可用，参考音频见 TTS-04。AISHELL-3 的三个候选音色均未选用，Sound 参考无法直接作为 K1 的离线合成模型。需要验证具有相同音色和使用授权的设备端模型，或另行确认预生成音频方案后完成默认配置和长句试听。
+- 同日评估 [Qwen3-TTS 0.6B Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base) 支持参考音频，仓库两份 safetensors 共约 2.51 GB。K1 Mini 实测总内存 3.8 GiB、当时可用约 3.2 GiB。官方示例使用 PyTorch CUDA，尚无本项目 RK3568 NPU 适配或实测性能。用户暂缓开发机安装，未完成模型推理验证。优先保留 TTS-05 预生成音频路径。
 
 
 - HW-01（2026-12-26，部分通过）K1 Mini Ubuntu 24.04.5，工程基线 fe0a63d，SSH 临时 Python 探针经 I²C-3 地址 0x24 读取 PN532 固件 1.6。初始化 SAM 后用 InListPassiveTarget 轮询 106 kbps Type A，连续两次无卡后重置去重状态。放 A、移开、放 B、移开、放回 A，依次识别 A/B/A，持续放置未重复触发。两贴均为 4 字节 UID、ATQA 0004、SAK 08，型号待核，未写卡。HW-10 正式驱动单卡复测通过。同日用正式驱动 daed44e 执行 python3 -Bu device/reader/adapters/pn532.py --seconds 100。首轮编号 2、3 快速交替约 4 秒，原因待核。第二轮逐张换卡，板端 UTC 06:59:57、07:00:36、07:00:44 依次上报 1、2、1，至结束无重复事件。断电重接已通过，见验证记录。
