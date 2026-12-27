@@ -14,6 +14,7 @@ Public API::
     journal.started(profile_id, session_id, pack_id, assignment_id=None,
                     family_delivery_id=None)
     journal.progress(session_id, segment_id, offset_ms, effective_ms)
+    journal.coverage(session_id, segment_id, start_ms, end_ms)
     journal.question(session_id)
     journal.ended(session_id, segment_id, offset_ms, effective_ms)
     journal.pending(limit=100)
@@ -104,7 +105,7 @@ _SCHEMA_STATEMENTS = (
         profile_id      TEXT NOT NULL,
         seq             INTEGER NOT NULL CHECK (seq > 0),
         kind            TEXT NOT NULL CHECK (
-            kind IN ('started', 'progress', 'question', 'ended')
+            kind IN ('started', 'progress', 'question', 'ended', 'coverage')
         ),
         occurred_at     TEXT NOT NULL,
         payload_json    TEXT NOT NULL,
@@ -122,6 +123,26 @@ _SCHEMA_STATEMENTS = (
         ON reading_event_journal (session_id, seq)
     """,
 )
+
+_MIGRATION_TABLE = "reading_event_journal_migrating"
+
+_MIGRATION_CREATE_TABLE = f"""
+    CREATE TABLE {_MIGRATION_TABLE} (
+        insertion_id    INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_id        TEXT NOT NULL UNIQUE,
+        session_id      TEXT NOT NULL,
+        profile_id      TEXT NOT NULL,
+        seq             INTEGER NOT NULL CHECK (seq > 0),
+        kind            TEXT NOT NULL CHECK (
+            kind IN ('started', 'progress', 'question', 'ended', 'coverage')
+        ),
+        occurred_at     TEXT NOT NULL,
+        payload_json    TEXT NOT NULL,
+        envelope_json   TEXT NOT NULL,
+        acknowledged    INTEGER NOT NULL DEFAULT 0 CHECK (acknowledged IN (0, 1)),
+        UNIQUE (session_id, seq)
+    )
+"""
 
 _BUSY_TIMEOUT_MS = 30000
 
@@ -160,9 +181,71 @@ def _envelope_json(envelope: Dict[str, Any]) -> str:
     )
 
 
+def _migrate_legacy_schema(connection: sqlite3.Connection) -> None:
+    """Rebuild a pre-COV-02 journal table with the expanded kind CHECK.
+
+    SQLite cannot alter a CHECK constraint in place, so the table is rebuilt
+    inside the caller's transaction.  Every row (including acknowledged flags,
+    insertion order, payload and envelope snapshots) is copied unchanged before
+    the old table is replaced and the standard indexes are recreated.
+    """
+    old_sequence: Optional[int] = None
+    try:
+        sequence_row = connection.execute(
+            "SELECT seq FROM sqlite_sequence WHERE name = 'reading_event_journal'"
+        ).fetchone()
+        if sequence_row is not None:
+            old_sequence = int(sequence_row[0])
+    except (sqlite3.Error, TypeError, ValueError):
+        old_sequence = None
+
+    connection.execute(f"DROP TABLE IF EXISTS {_MIGRATION_TABLE}")
+    connection.execute(_MIGRATION_CREATE_TABLE)
+    connection.execute(
+        f"""
+        INSERT INTO {_MIGRATION_TABLE}
+            (insertion_id, event_id, session_id, profile_id, seq, kind,
+             occurred_at, payload_json, envelope_json, acknowledged)
+        SELECT insertion_id, event_id, session_id, profile_id, seq, kind,
+               occurred_at, payload_json, envelope_json, acknowledged
+          FROM reading_event_journal
+        ORDER BY insertion_id ASC
+        """
+    )
+    connection.execute("DROP TABLE reading_event_journal")
+    connection.execute(
+        f"ALTER TABLE {_MIGRATION_TABLE} RENAME TO reading_event_journal"
+    )
+    if old_sequence is not None:
+        try:
+            updated = connection.execute(
+                "UPDATE sqlite_sequence SET seq = ? "
+                "WHERE name = 'reading_event_journal' AND seq < ?",
+                (old_sequence, old_sequence),
+            )
+            if updated.rowcount == 0:
+                exists = connection.execute(
+                    "SELECT 1 FROM sqlite_sequence "
+                    "WHERE name = 'reading_event_journal'"
+                ).fetchone()
+                if exists is None:
+                    connection.execute(
+                        "INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)",
+                        ("reading_event_journal", old_sequence),
+                    )
+        except sqlite3.Error:
+            pass
+
+
 def _initialize_schema(connection: sqlite3.Connection) -> None:
     connection.execute("BEGIN IMMEDIATE")
     try:
+        row = connection.execute(
+            "SELECT sql FROM sqlite_master "
+            "WHERE type = 'table' AND name = 'reading_event_journal'"
+        ).fetchone()
+        if row is not None and "coverage" not in (row["sql"] or "").lower():
+            _migrate_legacy_schema(connection)
         for statement in _SCHEMA_STATEMENTS:
             connection.execute(statement)
         connection.execute("COMMIT")
@@ -384,6 +467,12 @@ class ReadingJournal:
                     payload["offset_ms"],
                     payload["effective_ms"],
                 )
+            elif kind == "coverage":
+                builder.coverage(
+                    payload["segment_id"],
+                    payload["start_ms"],
+                    payload["end_ms"],
+                )
             elif kind == "question":
                 builder.question()
             elif kind == "ended":
@@ -507,6 +596,21 @@ class ReadingJournal:
             session_id,
             lambda builder: builder.progress(
                 segment_id, offset_ms, effective_ms
+            ),
+        )
+
+    def coverage(
+        self,
+        session_id: str,
+        segment_id: str,
+        start_ms: int,
+        end_ms: int,
+    ) -> Dict[str, Any]:
+        """Append a segment-relative ``coverage`` interval for a session."""
+        return self._append(
+            session_id,
+            lambda builder: builder.coverage(
+                segment_id, start_ms, end_ms
             ),
         )
 

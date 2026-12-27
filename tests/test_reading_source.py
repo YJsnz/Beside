@@ -387,7 +387,19 @@ class ReadingSourceBridgeTests(unittest.TestCase):
                 self.assertTrue(bridge.finish())
                 self.assertEqual(
                     [event["kind"] for event in journal.pending()],
-                    ["started", "ended"],
+                    ["started", "coverage", "ended"],
+                )
+                coverage_event = journal.pending()[1]
+                self.assertEqual(
+                    set(coverage_event["payload"]),
+                    {"segment_id", "start_ms", "end_ms"},
+                )
+                self.assertEqual(
+                    coverage_event["payload"]["segment_id"], "s1"
+                )
+                self.assertLess(
+                    coverage_event["payload"]["start_ms"],
+                    coverage_event["payload"]["end_ms"],
                 )
 
     def test_bridge_can_be_created_from_resolved_choice(self):

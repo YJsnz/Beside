@@ -11,6 +11,8 @@ external network service is used.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import shutil
 import sys
@@ -48,6 +50,13 @@ MIGRATION_FILES = (
     "002_reading_summary.sql",
     "003_device_credentials.sql",
     "004_device_pack_grants.sql",
+    "005_reviewed_reader_knowledge.sql",
+    "006_app_sessions.sql",
+    "007_family_creation.sql",
+    "008_pairing_challenges.sql",
+    "009_pairing_confirmation.sql",
+    "010_device_wipe_requests.sql",
+    "011_story_pack_publications.sql",
 )
 
 READING_URL = "https://reading.test"
@@ -68,10 +77,14 @@ QUESTION_EVENT_ID = "question-e2e-1"
 
 EXPECTED_EVENT_KINDS = [
     "started",
+    "coverage",
     "progress",
+    "coverage",
     "progress",
     "question",
+    "coverage",
     "progress",
+    "coverage",
     "progress",
     "ended",
 ]
@@ -267,6 +280,36 @@ class ReadingEndToEndTests(unittest.TestCase):
                 "VALUES (%s, %s, %s, %s)",
                 (PROFILE_ID, BINDING_ID, CHILD_ID, FAMILY_ID),
             )
+            manifest = {
+                "manifestVersion": 1,
+                "assets": [
+                    {
+                        "path": "audio/e2e.wav",
+                        "size": 1,
+                        "sha256": "0" * 64,
+                        "durationMs": 1000,
+                    }
+                ],
+                "segments": [
+                    {
+                        "segmentId": SEGMENT_ID,
+                        "page": 1,
+                        "audio": {
+                            "asset": "audio/e2e.wav",
+                            "startMs": 0,
+                            "endMs": EXPECTED_EFFECTIVE_MS,
+                        },
+                    }
+                ],
+            }
+            manifest_bytes = json.dumps(
+                manifest,
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+                allow_nan=False,
+            ).encode("utf-8")
+            manifest_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
             cur.execute(
                 "INSERT INTO story_packs "
                 "(id, book_id, edition_id, revision, manifest_key) "
@@ -276,7 +319,21 @@ class ReadingEndToEndTests(unittest.TestCase):
                     BOOK_ID,
                     EDITION_ID,
                     PACK_REVISION,
-                    "synthetic/e2e/manifest.json",
+                    manifest_sha256,
+                ),
+            )
+            cur.execute(
+                """
+                INSERT INTO story_pack_publications
+                    (pack_id, manifest_bytes, manifest_sha256, visibility,
+                     family_id, review_reference, expires_at)
+                VALUES (%s, %s, %s, 'public', NULL, 'e2e', %s)
+                """,
+                (
+                    PACK_ID,
+                    manifest_bytes,
+                    manifest_sha256,
+                    datetime.now(timezone.utc) + timedelta(days=30),
                 ),
             )
 
@@ -383,23 +440,39 @@ class ReadingEndToEndTests(unittest.TestCase):
         self.assertEqual(events[0]["payload"], {"pack_id": PACK_ID})
         self.assertEqual(
             events[1]["payload"],
-            {"segment_id": SEGMENT_ID, "offset_ms": 100, "effective_ms": 100},
+            {"segment_id": SEGMENT_ID, "start_ms": 0, "end_ms": 100},
         )
         self.assertEqual(
             events[2]["payload"],
-            {"segment_id": SEGMENT_ID, "offset_ms": 200, "effective_ms": 200},
+            {"segment_id": SEGMENT_ID, "offset_ms": 100, "effective_ms": 100},
         )
-        self.assertEqual(events[3]["payload"], {})
+        self.assertEqual(
+            events[3]["payload"],
+            {"segment_id": SEGMENT_ID, "start_ms": 100, "end_ms": 200},
+        )
         self.assertEqual(
             events[4]["payload"],
+            {"segment_id": SEGMENT_ID, "offset_ms": 200, "effective_ms": 200},
+        )
+        self.assertEqual(events[5]["payload"], {})
+        self.assertEqual(
+            events[6]["payload"],
+            {"segment_id": SEGMENT_ID, "start_ms": 200, "end_ms": 300},
+        )
+        self.assertEqual(
+            events[7]["payload"],
             {"segment_id": SEGMENT_ID, "offset_ms": 300, "effective_ms": 300},
         )
         self.assertEqual(
-            events[5]["payload"],
+            events[8]["payload"],
+            {"segment_id": SEGMENT_ID, "start_ms": 300, "end_ms": 400},
+        )
+        self.assertEqual(
+            events[9]["payload"],
             {"segment_id": SEGMENT_ID, "offset_ms": 400, "effective_ms": 400},
         )
         self.assertEqual(
-            events[6]["payload"],
+            events[10]["payload"],
             {"segment_id": SEGMENT_ID, "offset_ms": 400, "effective_ms": 400},
         )
         return reader, journal, events
@@ -609,17 +682,21 @@ class ReadingEndToEndTests(unittest.TestCase):
         self.assertEqual(bridge.step(), 100)
         progress_events = journal.pending()
         self.assertEqual(
-            [event["kind"] for event in progress_events], ["progress"]
+            [event["kind"] for event in progress_events],
+            ["coverage", "progress"],
         )
-        progress_id = progress_events[0]["event_id"]
+        progress_ids = [event["event_id"] for event in progress_events]
 
         self.assertTrue(revoke_device_pack(self._conn, GRANT_ID))
 
         blocked = self._sync_once(client, journal)
 
-        self.assertEqual(blocked.outcomes, {progress_id: "forbidden"})
+        self.assertEqual(
+            blocked.outcomes,
+            {event_id: "forbidden" for event_id in progress_ids},
+        )
         self.assertEqual(blocked.acknowledged, [])
-        self.assertEqual(blocked.preserved, [progress_id])
+        self.assertEqual(blocked.preserved, progress_ids)
         self.assertFalse(blocked.all_acknowledged)
         self.assertEqual(journal.pending(), progress_events)
         self.assertEqual(self._event_count(session_id), 1)
@@ -653,7 +730,8 @@ class ReadingEndToEndTests(unittest.TestCase):
         self.assertEqual(bridge.step(), 100)
         progress_events = journal.pending()
         self.assertEqual(
-            [event["kind"] for event in progress_events], ["progress"]
+            [event["kind"] for event in progress_events],
+            ["coverage", "progress"],
         )
 
         self.assertTrue(

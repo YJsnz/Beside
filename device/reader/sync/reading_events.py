@@ -253,6 +253,36 @@ class ReadingEventBuilder:
         self._last_effective_ms = valid_effective_ms
         return event
 
+    def coverage(
+        self,
+        segment_id: str,
+        start_ms: int,
+        end_ms: int,
+    ) -> Dict[str, Any]:
+        """Emit a ``coverage`` interval for a started, open reading.
+
+        Coverage is segment-relative and half-open ``[start_ms, end_ms)``.
+        It never changes the cumulative ``effective_ms`` baseline or latest
+        progress position, so it may be interleaved with progress and question
+        events in any order before ``ended``.
+        """
+        self._ensure_open("coverage")
+        valid_segment_id = _validate_id(segment_id, "segment_id")
+        valid_start_ms = _validate_milliseconds(start_ms, "start_ms")
+        valid_end_ms = _validate_milliseconds(end_ms, "end_ms")
+        if valid_start_ms >= valid_end_ms:
+            raise ReadingEventValidationError(
+                "end_ms must be greater than start_ms"
+            )
+
+        seq, event_id, occurred_at = self._make_metadata()
+        payload: Dict[str, Any] = {
+            "segment_id": valid_segment_id,
+            "start_ms": valid_start_ms,
+            "end_ms": valid_end_ms,
+        }
+        return self._commit(seq, event_id, "coverage", occurred_at, payload)
+
     def question(self) -> Dict[str, Any]:
         """Emit a ``question`` marker with an empty payload and no raw text."""
         self._ensure_open("question")

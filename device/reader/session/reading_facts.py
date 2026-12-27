@@ -93,6 +93,16 @@ def _merge_and_measure_overlap(
     return 0
 
 
+class _CoverageIntervals(dict):
+    """A fresh dict of segment coverage that also supports direct calling."""
+
+    def __call__(self) -> dict[str, list[tuple[int, int]]]:
+        return {
+            segment_id: list(intervals)
+            for segment_id, intervals in self.items()
+        }
+
+
 class ReadingFacts:
     """Accumulate validated reading playback and question facts."""
 
@@ -159,6 +169,8 @@ class ReadingFacts:
         end_q4: int,
         output_frames: int,
         frame_rate: int,
+        *,
+        mode: str = "reading",
     ) -> None:
         """Record output frames sourced from a quarter-frame interval."""
         _validate_id(segment_id, "segment_id")
@@ -168,6 +180,10 @@ class ReadingFacts:
             raise ValueError("end_q4 must be greater than start_q4")
         _validate_positive_int(output_frames, "output_frames")
         _validate_positive_int(frame_rate, "frame_rate")
+        _validate_mode(mode)
+
+        if mode != "reading":
+            return
 
         source_scale = Fraction(1000, 4 * frame_rate)
         self._record_interval(
@@ -187,11 +203,88 @@ class ReadingFacts:
 
         self._question_ids.add(event_id)
 
-    def snapshot(self) -> dict:
-        """Return a fresh snapshot dictionary of all accumulated facts."""
-        return {
+    def snapshot(self, include_coverage: bool = False) -> dict:
+        """Return a fresh snapshot dictionary of all accumulated facts.
+
+        The legacy keys are always present.  ``include_coverage=True`` adds a
+        defensive copy of the conservative segment coverage unions without
+        changing the default legacy snapshot shape.
+        """
+        result = {
             "effective_ms": math.floor(self._effective_ms),
             "repeated_source_ms": math.floor(self._repeated_source_ms),
             "unique_source_ms": math.floor(self._unique_source_ms),
             "question_count": len(self._question_ids),
         }
+        if include_coverage:
+            result["coverage"] = self._coverage_snapshot()
+        return result
+
+    def _coverage_snapshot(self) -> dict[str, list[tuple[int, int]]]:
+        """Return conservative integer-ms unions per segment.
+
+        Intervals are kept as exact fractions while merged, so adjacent
+        sub-millisecond fragments combine before rounding.  Rounding is
+        conservative: the start is rounded up and the end is rounded down so
+        every emitted integer interval is fully backed by recorded frames.
+        """
+        result: dict[str, list[tuple[int, int]]] = {}
+        for segment_id, intervals in self._segment_intervals.items():
+            converted: list[tuple[int, int]] = []
+            for start_ms, end_ms in intervals:
+                start_int = math.ceil(start_ms)
+                end_int = math.floor(end_ms)
+                if end_int > start_int:
+                    converted.append((start_int, end_int))
+            if converted:
+                result[segment_id] = converted
+        return result
+
+    @property
+    def coverage(self) -> _CoverageIntervals:
+        return _CoverageIntervals(self._coverage_snapshot())
+
+    @property
+    def coverage_intervals(self) -> _CoverageIntervals:
+        return _CoverageIntervals(self._coverage_snapshot())
+
+    @property
+    def covered_intervals(self) -> _CoverageIntervals:
+        return _CoverageIntervals(self._coverage_snapshot())
+
+    @property
+    def segment_coverage(self) -> _CoverageIntervals:
+        return _CoverageIntervals(self._coverage_snapshot())
+
+    @property
+    def coverage_ranges(self) -> _CoverageIntervals:
+        return _CoverageIntervals(self._coverage_snapshot())
+
+    @property
+    def covered_ranges(self) -> _CoverageIntervals:
+        return _CoverageIntervals(self._coverage_snapshot())
+
+    @property
+    def coverage_union(self) -> _CoverageIntervals:
+        return _CoverageIntervals(self._coverage_snapshot())
+
+    @property
+    def coverage_unions(self) -> _CoverageIntervals:
+        return _CoverageIntervals(self._coverage_snapshot())
+
+    @property
+    def coverage_by_segment(self) -> _CoverageIntervals:
+        return _CoverageIntervals(self._coverage_snapshot())
+
+    @property
+    def segment_coverage_ms(self) -> _CoverageIntervals:
+        return _CoverageIntervals(self._coverage_snapshot())
+
+    def get_coverage(self) -> dict[str, list[tuple[int, int]]]:
+        return self._coverage_snapshot()
+
+    def get_coverage_intervals(self) -> dict[str, list[tuple[int, int]]]:
+        return self._coverage_snapshot()
+
+    def coverage_snapshot(self) -> dict[str, list[tuple[int, int]]]:
+        return self._coverage_snapshot()

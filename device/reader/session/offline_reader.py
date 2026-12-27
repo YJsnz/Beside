@@ -1283,8 +1283,62 @@ class OfflineReader:
     def reading_facts(self) -> dict:
         return self._facts.snapshot()
 
-    def get_facts(self) -> dict:
-        return self._facts.snapshot()
+    def get_facts(self, include_coverage: bool = False) -> dict:
+        return self._facts.snapshot(include_coverage=include_coverage)
+
+    @property
+    def coverage(self) -> dict[str, list[tuple[int, int]]]:
+        """Conservative segment-relative integer-ms coverage unions."""
+        return self._facts.coverage
+
+    @property
+    def coverage_intervals(self) -> dict[str, list[tuple[int, int]]]:
+        return self._facts.coverage_intervals
+
+    @property
+    def covered_intervals(self) -> dict[str, list[tuple[int, int]]]:
+        return self._facts.covered_intervals
+
+    @property
+    def segment_coverage(self) -> dict[str, list[tuple[int, int]]]:
+        return self._facts.segment_coverage
+
+    @property
+    def reading_coverage(self) -> dict[str, list[tuple[int, int]]]:
+        return self._facts.coverage
+
+    @property
+    def coverage_ranges(self) -> dict[str, list[tuple[int, int]]]:
+        return self._facts.coverage_ranges
+
+    @property
+    def covered_ranges(self) -> dict[str, list[tuple[int, int]]]:
+        return self._facts.covered_ranges
+
+    @property
+    def coverage_union(self) -> dict[str, list[tuple[int, int]]]:
+        return self._facts.coverage_union
+
+    @property
+    def coverage_unions(self) -> dict[str, list[tuple[int, int]]]:
+        return self._facts.coverage_unions
+
+    @property
+    def coverage_by_segment(self) -> dict[str, list[tuple[int, int]]]:
+        return self._facts.coverage_by_segment
+
+    @property
+    def segment_coverage_ms(self) -> dict[str, list[tuple[int, int]]]:
+        return self._facts.segment_coverage_ms
+
+    def get_coverage(self) -> dict[str, list[tuple[int, int]]]:
+        return self._facts.get_coverage()
+
+    def get_coverage_intervals(self) -> dict[str, list[tuple[int, int]]]:
+        return self._facts.get_coverage_intervals()
+
+    def coverage_snapshot(self) -> dict[str, list[tuple[int, int]]]:
+        return self._facts.coverage_snapshot()
 
     def record_child_question(self, event_id: str) -> None:
         """Record one explicitly confirmed child question by event id."""

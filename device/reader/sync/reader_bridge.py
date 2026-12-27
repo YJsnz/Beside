@@ -35,7 +35,7 @@ change and a fresh bridge must be created for the new identity.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any, Optional
 
 try:  # Prefer a package import, but tolerate loading this file standalone.
@@ -144,6 +144,11 @@ class ReaderBridge:
         for method_name in ("started", "progress", "question", "ended"):
             if not callable(getattr(journal, method_name, None)):
                 raise TypeError(f"journal must provide {method_name}()")
+        # Coverage is emitted only when the journal supports it, so legacy
+        # journal-compatible stubs keep working unchanged.
+        self._journal_supports_coverage = callable(
+            getattr(journal, "coverage", None)
+        )
 
         if (
             isinstance(progress_interval_ms, bool)
@@ -199,6 +204,12 @@ class ReaderBridge:
         # A progress snapshot that could not be journaled yet, so it is not
         # silently lost.  A later successful cumulative snapshot supersedes it.
         self._pending_progress: Optional[tuple[str, int, int]] = None
+
+        # Segment-relative coverage intervals already committed to the journal
+        # as merged integer-ms unions.  Uncovered deltas from reader facts are
+        # emitted in batches on progress flushes; failed writes stay pending.
+        self._journaled_coverage: dict[str, list[tuple[int, int]]] = {}
+        self._coverage_needs_retry = False
 
         # Child-question event ids are deduplicated locally; reader facts are
         # also updated through reader.record_child_question().  Ids whose
@@ -468,6 +479,187 @@ class ReaderBridge:
         return segment_id, offset_ms, effective_ms
 
     # ------------------------------------------------------------------
+    # Coverage observation and coalescing
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _merge_coverage_intervals(
+        intervals: Iterable[tuple[int, int]],
+    ) -> list[tuple[int, int]]:
+        ordered = sorted(intervals)
+        merged: list[tuple[int, int]] = []
+        for start_ms, end_ms in ordered:
+            if merged and start_ms <= merged[-1][1]:
+                if end_ms > merged[-1][1]:
+                    merged[-1] = (merged[-1][0], end_ms)
+            else:
+                merged.append((start_ms, end_ms))
+        return merged
+
+    @staticmethod
+    def _uncovered_coverage(
+        current: list[tuple[int, int]],
+        emitted: list[tuple[int, int]],
+    ) -> list[tuple[int, int]]:
+        """Return intervals in ``current`` not already present in ``emitted``."""
+        result: list[tuple[int, int]] = []
+        for start_ms, end_ms in current:
+            cursor = start_ms
+            for emitted_start, emitted_end in emitted:
+                if emitted_end <= cursor:
+                    continue
+                if emitted_start >= end_ms:
+                    break
+                if emitted_start > cursor:
+                    result.append((cursor, min(emitted_start, end_ms)))
+                if emitted_end > cursor:
+                    cursor = emitted_end
+                if cursor >= end_ms:
+                    break
+            if cursor < end_ms:
+                result.append((cursor, end_ms))
+        return result
+
+    def _coverage_snapshot(self) -> dict[str, list[tuple[int, int]]]:
+        """Read and normalize conservative coverage unions from the reader."""
+        reader = self._reader
+        value: Any = None
+        found = False
+        for name in (
+            "coverage_intervals",
+            "coverage",
+            "reading_coverage",
+            "covered_intervals",
+            "segment_coverage",
+        ):
+            try:
+                candidate = getattr(reader, name)
+            except Exception:
+                continue
+            if candidate is not None:
+                value = candidate
+                found = True
+                break
+        if not found:
+            try:
+                facts = getattr(reader, "facts", None)
+            except Exception:
+                facts = None
+            if isinstance(facts, Mapping):
+                for key in (
+                    "coverage",
+                    "coverage_intervals",
+                    "covered_intervals",
+                ):
+                    if key in facts:
+                        value = facts[key]
+                        found = True
+                        break
+        if not found or value is None:
+            return {}
+        if callable(value):
+            try:
+                value = value()
+            except Exception as exc:
+                raise ReaderBridgeStateError(
+                    f"reader coverage is unavailable: {exc}"
+                ) from exc
+        if not isinstance(value, Mapping):
+            raise ReaderBridgeStateError(
+                "reader coverage must be a mapping of segment intervals"
+            )
+
+        normalized: dict[str, list[tuple[int, int]]] = {}
+        for segment_id, raw_intervals in value.items():
+            if not isinstance(segment_id, str) or not segment_id.strip():
+                raise ReaderBridgeStateError(
+                    "reader coverage segment_id must be a non-empty string"
+                )
+            if isinstance(
+                raw_intervals, (str, bytes, bytearray, Mapping)
+            ) or not isinstance(raw_intervals, Iterable):
+                raise ReaderBridgeStateError(
+                    "reader coverage intervals must be an iterable"
+                )
+            converted: list[tuple[int, int]] = []
+            for item in raw_intervals:
+                if isinstance(item, Mapping):
+                    start_ms = item.get("start_ms")
+                    end_ms = item.get("end_ms")
+                else:
+                    try:
+                        start_ms, end_ms = item
+                    except (TypeError, ValueError) as exc:
+                        raise ReaderBridgeStateError(
+                            "reader coverage interval must be (start, end)"
+                        ) from exc
+                if (
+                    isinstance(start_ms, bool)
+                    or not isinstance(start_ms, int)
+                    or isinstance(end_ms, bool)
+                    or not isinstance(end_ms, int)
+                ):
+                    raise ReaderBridgeStateError(
+                        "reader coverage endpoints must be integers"
+                    )
+                if start_ms < 0 or end_ms <= start_ms:
+                    raise ReaderBridgeStateError(
+                        "reader coverage interval must satisfy "
+                        "0 <= start_ms < end_ms"
+                    )
+                converted.append((start_ms, end_ms))
+            if converted:
+                normalized[segment_id] = self._merge_coverage_intervals(
+                    converted
+                )
+        return normalized
+
+    def _record_journaled_coverage(
+        self, segment_id: str, interval: tuple[int, int]
+    ) -> None:
+        existing = self._journaled_coverage.get(segment_id, [])
+        self._journaled_coverage[segment_id] = self._merge_coverage_intervals(
+            [*existing, interval]
+        )
+
+    def _coverage_changed(self) -> bool:
+        if not self._journal_supports_coverage:
+            return False
+        current = self._coverage_snapshot()
+        for segment_id, intervals in current.items():
+            emitted = self._journaled_coverage.get(segment_id, [])
+            if self._uncovered_coverage(intervals, emitted):
+                return True
+        return False
+
+    def _flush_coverage(self) -> list[dict[str, Any]]:
+        """Journal uncovered coverage deltas, safely retryable on failure."""
+        if not self._journal_supports_coverage:
+            return []
+        current = self._coverage_snapshot()
+        events: list[dict[str, Any]] = []
+        for segment_id, intervals in current.items():
+            emitted = self._journaled_coverage.get(segment_id, [])
+            for start_ms, end_ms in self._uncovered_coverage(
+                intervals, emitted
+            ):
+                try:
+                    event = self._journal.coverage(
+                        self._session_id,
+                        segment_id,
+                        start_ms,
+                        end_ms,
+                    )
+                except BaseException:
+                    self._coverage_needs_retry = True
+                    raise
+                self._record_journaled_coverage(
+                    segment_id, (start_ms, end_ms)
+                )
+                events.append(event)
+        self._coverage_needs_retry = False
+        return events
+
+    # ------------------------------------------------------------------
     # Journal writes (explicit failure propagation)
     # ------------------------------------------------------------------
     def _write_progress(self, snapshot: tuple[str, int, int]) -> dict[str, Any]:
@@ -484,13 +676,33 @@ class ReaderBridge:
         self._last_progress = snapshot
         return event
 
+    def _flush_playback(
+        self,
+        snapshot: tuple[str, int, int],
+        *,
+        progress_needed: bool,
+    ) -> None:
+        """Flush coverage deltas then progress, keeping failures retryable."""
+        if self._journal_supports_coverage:
+            try:
+                self._flush_coverage()
+            except BaseException:
+                if progress_needed:
+                    self._pending_progress = snapshot
+                raise
+        if progress_needed:
+            self._write_progress(snapshot)
+
     def _progress_changed(self, snapshot: tuple[str, int, int]) -> bool:
         return self._last_progress is None or snapshot != self._last_progress
 
     def _flush_progress_if_changed(self) -> None:
         snapshot = self._progress_snapshot()
-        if self._pending_progress is not None or self._progress_changed(snapshot):
-            self._write_progress(snapshot)
+        progress_needed = (
+            self._pending_progress is not None
+            or self._progress_changed(snapshot)
+        )
+        self._flush_playback(snapshot, progress_needed=progress_needed)
 
     def _flush_pending_question(self, event_id: Optional[str] = None) -> None:
         if event_id is None:
@@ -636,12 +848,18 @@ class ReaderBridge:
         """
         self._require_started("step")
 
+        coverage_retry = (
+            self._journal_supports_coverage and self._coverage_needs_retry
+        )
         if (
-            self._pending_progress is not None
+            (self._pending_progress is not None or coverage_retry)
             and self._reader_is_playing()
             and not self._question_active()
         ):
-            self._write_progress(self._pending_progress)
+            if coverage_retry:
+                self._flush_coverage()
+            if self._pending_progress is not None:
+                self._write_progress(self._pending_progress)
 
         emitted = self._reader.step()
         if emitted <= 0:
@@ -655,37 +873,50 @@ class ReaderBridge:
         segment_changed = snapshot[0] != self._last_progress[0]
         effective_elapsed = snapshot[2] - self._last_progress[2]
         interval_reached = effective_elapsed >= self._progress_interval_ms
+        coverage_retry = (
+            self._journal_supports_coverage and self._coverage_needs_retry
+        )
         if (
             segment_changed
             or interval_reached
             or self._pending_progress is not None
+            or coverage_retry
         ):
-            self._write_progress(snapshot)
+            progress_needed = (
+                segment_changed
+                or interval_reached
+                or self._pending_progress is not None
+            )
+            self._flush_playback(snapshot, progress_needed=progress_needed)
         return emitted
 
     def pause(self) -> bool:
-        """Delegate ``reader.pause`` and flush changed progress."""
+        """Delegate ``reader.pause`` and flush changed progress/coverage."""
         self._require_started("pause")
         result = self._reader.pause()
         if not self._question_active():
+            coverage_retry = (
+                self._journal_supports_coverage and self._coverage_needs_retry
+            )
+            coverage_changed = self._coverage_changed()
             if (
                 self._pending_progress is not None
+                or coverage_retry
+                or coverage_changed
                 or self._progress_changed(self._progress_snapshot())
             ):
                 self._flush_progress_if_changed()
         return result
 
     def resume(self) -> bool:
-        """Delegate ``reader.resume``; retry any pending progress failure."""
+        """Delegate ``reader.resume``; retry pending progress/coverage."""
         self._require_started("resume")
         result = self._reader.resume()
-        if (
-            result
-            and self._pending_progress is not None
-            and not self._question_active()
-            and not self._reader_is_paused()
-        ):
-            self._write_progress(self._pending_progress)
+        if result and not self._question_active() and not self._reader_is_paused():
+            if self._journal_supports_coverage and self._coverage_needs_retry:
+                self._flush_coverage()
+            if self._pending_progress is not None:
+                self._write_progress(self._pending_progress)
         return result
 
     # ------------------------------------------------------------------
@@ -738,10 +969,13 @@ class ReaderBridge:
             return False
 
         if not self._ended_written:
-            # Pending question markers must precede the terminal event.
+            # Pending question markers and all remaining coverage must precede
+            # the terminal event.
             while self._pending_question_ids:
                 self._flush_pending_question()
             snapshot = self._progress_snapshot()
+            if self._journal_supports_coverage:
+                self._flush_coverage()
             event = self._journal.ended(
                 self._session_id,
                 snapshot[0],
