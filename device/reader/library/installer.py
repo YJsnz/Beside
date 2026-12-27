@@ -28,6 +28,8 @@ import os
 import re
 import shutil
 import stat
+import sys
+import time
 import unicodedata
 import uuid
 import zipfile
@@ -172,6 +174,28 @@ class InstalledPack:
 
 
 _WINDOWS_DISK_FULL_ERROR_CODES = frozenset({39, 112})
+# Windows rename can transiently fail with access-denied or sharing/lock
+# violations while another process briefly holds a directory handle.
+_WINDOWS_TRANSIENT_RENAME_ERROR_CODES = frozenset({5, 32, 33})
+_PUBLISH_RENAME_MAX_ATTEMPTS = 5
+_PUBLISH_RENAME_INITIAL_DELAY = 0.05
+_PUBLISH_RENAME_MAX_DELAY = 0.4
+
+
+def _is_windows_platform():
+    return os.name == "nt" or sys.platform.startswith("win")
+
+
+def _is_transient_publish_error(exc):
+    """Return True for transient Windows directory rename errors."""
+    if not isinstance(exc, OSError):
+        return False
+    if not _is_windows_platform():
+        return False
+    return (
+        getattr(exc, "winerror", None)
+        in _WINDOWS_TRANSIENT_RENAME_ERROR_CODES
+    )
 
 
 def _is_no_space_error(exc):
@@ -1004,11 +1028,30 @@ class PackInstaller:
             reused_existing=True,
         )
 
+    def _rename_stage_dir(self, stage_dir, final_dir):
+        delay = _PUBLISH_RENAME_INITIAL_DELAY
+        for attempt in range(1, _PUBLISH_RENAME_MAX_ATTEMPTS + 1):
+            try:
+                os.rename(stage_dir, final_dir)
+                return
+            except OSError as exc:
+                if (
+                    attempt >= _PUBLISH_RENAME_MAX_ATTEMPTS
+                    or final_dir.exists()
+                    or final_dir.is_symlink()
+                    or not _is_transient_publish_error(exc)
+                ):
+                    raise
+                time.sleep(delay)
+                delay = min(delay * 2, _PUBLISH_RENAME_MAX_DELAY)
+                if final_dir.exists() or final_dir.is_symlink():
+                    raise
+
     def _publish(self, stage_dir, final_dir, manifest, digest):
         parent = final_dir.parent
         try:
             parent.mkdir(parents=True, exist_ok=True)
-            os.rename(stage_dir, final_dir)
+            self._rename_stage_dir(stage_dir, final_dir)
         except OSError as exc:
             if final_dir.is_dir():
                 return self._existing_result(final_dir, manifest, digest)

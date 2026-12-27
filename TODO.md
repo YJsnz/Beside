@@ -161,7 +161,7 @@
 - [ ] R25-02 设备 · 收到分配后自动预下载 → 已有同版资源时复用，每个投递独立回执。
 - [ ] R25-03 设备 · 断点续传 → 中断下载后恢复已验证部分，校验成功才报告就绪。
 - [x] R25-04 设备 · 损坏包回退 → 任一资源校验失败时保留可用旧版。
-- [ ] FIX-01 设备 · 处理 Windows 原子发布瞬时拒绝访问 → 短时重试后成功，持续失败保留旧版并明确报错。
+- [x] FIX-01 设备 · 处理 Windows 原子发布瞬时拒绝访问 → 短时重试后成功，持续失败保留旧版并明确报错。
 - [x] R25-05 设备 · 处理存储不足 → 明确报错，当前书及在用任务资源不被误删。
 - [ ] R25-06 真机 · 断网冷启动 → 已安装绘本可从头播放、跳段和继续，无网络请求阻塞。
 
@@ -612,6 +612,7 @@
 | 2026-12-27 | FD-06 | Windows、FastAPI、临时 PostgreSQL | python -B -m unittest test_family_delivery_list test_family_delivery_ack test_family_delivery_manifest -q 共 52 项通过。验证分页、隔离、并发撤销换版及有界锁。 |
 | 2026-12-27 | FD-07 | Windows、模拟 HTTPS | python -B -m unittest test_delivery_list test_delivery_ack test_pack_client -q 共 141 项通过。验证分页结构、游标、路径标识和失败脱敏。 |
 | 2026-12-27 | FD-08 | Windows、模拟投递、本地临时书库 | python -B -m unittest test_delivery_worker test_delivery_list test_delivery_prepare -q 共 89 项通过。验证分页、重试、缓存复核、停止与命令行入口。 |
+| 2026-12-27 | FIX-01 | Windows、本地临时书库 | 书包安装及发布重试测试通过，存储与重试测试连续运行 50 轮通过。覆盖瞬时错误、重试耗尽、版本冲突和清理。 |
 | 2026-12-27 | P01-02 | Windows、FastAPI、临时 PostgreSQL | PLAN-01 与 PLAN-02 的 26 项测试通过，核对监护、书包、页段、日期及幂等创建接口。 |
 
 ## 首次推送的提交编号对照
