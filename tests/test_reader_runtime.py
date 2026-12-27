@@ -12,6 +12,8 @@ from device.reader.dialogue.question_flow import UploadBinding
 from device.reader.runtime import BookAccess, ReaderRuntime
 from device.reader.session.card_registry import CardRegistry
 from device.reader.session.reading_game import ReadingGame
+from device.reader.sync.reader_access import ReplicaReaderAccess
+from device.reader.sync.replica import SyncReplica
 from test_reading_question_flow import OfflineReader, PackInstaller, build_pack_zip, make_pcm_and_wav, segment
 from test_spoken_question import Recognizer, Microphone, endpoint
 
@@ -77,6 +79,53 @@ class RuntimeTests(unittest.TestCase):
             self.runtime.step()
         self.assertEqual(set(self.runtime.modes.coverage), {s["segmentId"] for s in self.sample["segments"]})
         self.assertTrue(self.frames)
+
+    def test_explicit_source_selection_and_revocation(self):
+        replica = SyncReplica(":memory:", scope="device")
+        self.addCleanup(replica.close)
+        binding = {"child_id": "child", "book_id": self.books[0], "edition_id": self.sample["editionId"],
+                   "pack_revision": 1, "profile_id": "profile", "pack_id": "pack"}
+        def change(key, **source):
+            return {"kind": "grant", "id": key, "value": {"binding": dict(binding, **source),
+                    "expiresAtMs": 9999999999999, "knowledge": []}}
+        def apply(old, new, changes):
+            replica.apply({"version": 1, "scope": "device", "mode": "delta", "fromCursor": old,
+                           "nextCursor": new, "changes": changes})
+        apply(None, "1", [change("free"), change("family", family_delivery_id="delivery"),
+                          change("class", assignment_id="assignment")])
+        access = ReplicaReaderAccess(replica)
+        runtime = self.runtime
+        runtime.source_access, runtime.authorize_child = access, access.authorize_child
+        self.assertEqual(runtime.scan(self.uids[0]), "source_choice_required")
+        self.assertIsNone(runtime.modes)
+        self.assertIn("家庭计划", runtime.source_move(1))
+        self.assertEqual(runtime.source_confirm(), "opened")
+        self.assertEqual(runtime.access.binding.family_delivery_id, "delivery")
+        runtime.step()
+        apply("1", "2", [{"kind": "grant", "id": "family", "value": None}])
+        with self.assertRaises(PermissionError):
+            runtime.step()
+        self.assertIsNone(runtime.modes)
+        self.assertEqual(runtime.scan(self.uids[0]), "source_choice_required")
+        runtime.source_move(1)
+        apply("2", "3", [{"kind": "grant", "id": "class", "value": None}])
+        self.assertEqual(runtime.source_confirm(), "denied")
+        self.assertIsNone(runtime.modes)
+        self.assertEqual(runtime.scan(self.uids[0]), "choice_required")
+        runtime.close_book()
+        apply("3", "4", [change("class", assignment_id="assignment")])
+        self.assertEqual(runtime.scan(self.uids[0]), "source_choice_required")
+        original = runtime.reader_factory
+        opened = []
+        def revoke_while_opening(binding):
+            reader = original(binding)
+            opened.append(reader)
+            apply("4", "5", [{"kind": "grant", "id": "free", "value": None}])
+            return reader
+        runtime.reader_factory = revoke_while_opening
+        self.assertEqual(runtime.source_confirm(), "denied")
+        self.assertTrue(opened[0].is_closed)
+        self.assertIsNone(runtime.modes)
 
     def test_switch_saves_and_denies_revoked_access(self):
         self.assertEqual(self.runtime.scan(b"nope"), "unregistered")

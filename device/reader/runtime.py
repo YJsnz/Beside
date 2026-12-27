@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from .dialogue.question_flow import UploadBinding
 from .dialogue.prepared_voice import make_hybrid_answer_player
 from .dialogue.spoken_question import handle_spoken_question
+from .planner.source import ReadingSourceKind
 from .session.reading_modes import ReadingModes
 from .session.reading_game import GameContext
 
@@ -27,7 +28,7 @@ class ReaderRuntime:
     def __init__(self, registry, *, authorize_child, resolve_access, reader_factory,
                  pending_store, cancel_capture=lambda: None, game=None,
                  answer_player_factory=make_hybrid_answer_player, knowledge_cache=None,
-                 knowledge_delivery_id=None):
+                 knowledge_delivery_id=None, source_access=None):
         if not all(callable(f) for f in (authorize_child, resolve_access, reader_factory,
                                         cancel_capture, answer_player_factory)):
             raise TypeError("device callbacks required")
@@ -41,6 +42,10 @@ class ReaderRuntime:
         self.answer_player_factory = answer_player_factory
         self.knowledge_cache = knowledge_cache
         self.knowledge_delivery_id = knowledge_delivery_id
+        self.source_access = source_access
+        self._source_menu = ()
+        self._source_index = 0
+        self._source_book = self._selected_grant = None
         self.child_id = None
         self.access = None
         self.modes = None
@@ -57,7 +62,10 @@ class ReaderRuntime:
     def _access_for(self, book_id):
         if self.child_id is None or self.authorize_child(self.child_id) is not True:
             return None
-        access = self.resolve_access(self.child_id, book_id)
+        if self.source_access is not None and self._selected_grant is not None:
+            access = self.source_access.access_for_grant(self.child_id, book_id, self._selected_grant)
+        else:
+            access = self.resolve_access(self.child_id, book_id)
         if (not isinstance(access, BookAccess) or not isinstance(access.binding, UploadBinding)
                 or access.binding.child_id != self.child_id or access.binding.book_id != book_id):
             return None
@@ -78,20 +86,88 @@ class ReaderRuntime:
             return "child_selected" if changed else "already_child"
         if card.kind != "book":
             return "unregistered"
+        if self.source_access is not None:
+            return self._scan_sources(card.object_id)
         access = self._access_for(card.object_id)
         if access is None:
             return "denied"
+        return self._open_access(access)
+
+    def _scan_sources(self, book_id):
+        if self.child_id is None or self.authorize_child(self.child_id) is not True:
+            return "denied"
+        if self._source_book == book_id and self._source_menu:
+            return "source_choice_required"
+        grants = self.source_access.source_grants(self.child_id, book_id)
+        offered = []
+        for grant in grants:
+            access = self.source_access.access_for_grant(self.child_id, book_id, grant.grant_id)
+            if access is None or access.binding.child_id != self.child_id or access.binding.book_id != book_id:
+                return "denied"
+            offered.append((grant, access.binding))
+        if not offered:
+            return "denied"
+        order = {ReadingSourceKind.FREE: 0, ReadingSourceKind.FAMILY_DELIVERY: 1,
+                 ReadingSourceKind.CLASS_ASSIGNMENT: 2}
+        offered.sort(key=lambda item: (order[item[0].candidate.kind], item[0].grant_id))
+        if len(offered) == 1:
+            grant, binding = offered[0]
+            access = self.source_access.access_for_grant(self.child_id, book_id, grant.grant_id)
+            if access is None or access.binding != binding:
+                return "denied"
+            return self._open_access(access, grant.grant_id)
+        self.close_book()
+        self._source_menu, self._source_book, self._source_index = tuple(offered), book_id, 0
+        return "source_choice_required"
+
+    @property
+    def source_label(self):
+        if not self._source_menu:
+            return None
+        kind = self._source_menu[self._source_index][0].candidate.kind
+        name = {ReadingSourceKind.FREE: "自由阅读", ReadingSourceKind.FAMILY_DELIVERY: "家庭计划",
+                ReadingSourceKind.CLASS_ASSIGNMENT: "班级任务"}[kind]
+        return f"{name}，第 {self._source_index + 1} 项，共 {len(self._source_menu)} 项"
+
+    def source_move(self, direction):
+        if not self._source_menu or direction not in (-1, 1):
+            raise ValueError("no source selection or invalid direction")
+        self._source_index = (self._source_index + direction) % len(self._source_menu)
+        return self.source_label
+
+    def source_confirm(self):
+        if not self._source_menu or self.child_id is None:
+            raise ValueError("no source selection")
+        grant, binding = self._source_menu[self._source_index]
+        access = self.source_access.access_for_grant(self.child_id, self._source_book, grant.grant_id)
+        if (self.authorize_child(self.child_id) is not True or access is None
+                or access.binding != binding or access.grant_id != grant.grant_id):
+            self.close_book()
+            return "denied"
+        return self._open_access(access, grant.grant_id)
+
+    def source_cancel(self):
+        self._source_menu, self._source_book, self._source_index = (), None, 0
+
+    def _open_access(self, access, grant_id=None):
         if self.access and self.access.binding == access.binding and self.access.grant_id == access.grant_id:
             return "already_open"
         self.close_book()
         reader = self.reader_factory(access.binding)
         try:
             b = access.binding
+            if grant_id is not None:
+                current = self.source_access.access_for_grant(b.child_id, b.book_id, grant_id)
+                if (self.authorize_child(b.child_id) is not True or current is None
+                        or current.binding != b):
+                    reader.close()
+                    return "denied"
             if (reader.child_id, reader.book_id, reader.edition_id, reader.pack_revision) != (
                     b.child_id, b.book_id, b.edition_id, b.pack_revision):
                 raise ValueError("reader binding mismatch")
             self.modes = ReadingModes(reader, cancel_capture=self.cancel_capture)
             self.access = access
+            self._selected_grant = grant_id
         except BaseException:
             reader.close()
             raise
@@ -190,6 +266,8 @@ class ReaderRuntime:
         return result
 
     def close_book(self):
+        self.source_cancel()
+        self._selected_grant = None
         if self.game is not None:
             self.game.cancel()
         modes = self.modes
