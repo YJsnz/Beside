@@ -38,6 +38,14 @@ class StableLocator:
     def _reset(self):
         self._candidate, self._count = None, 0
 
+    def set_current(self, reference):
+        """Set an explicitly confirmed position after manual correction."""
+        if reference not in self.references:
+            raise ValueError("reference is outside this version")
+        self.current = reference
+        self._reset()
+        self._last_time = None
+
     def observe(self, fingerprint, *, visibility, timestamp):
         if (type(fingerprint) is not int or not 0 <= fingerprint < 2**64
                 or isinstance(visibility, bool) or not isinstance(visibility, (int, float))
