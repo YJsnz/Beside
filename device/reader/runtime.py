@@ -67,7 +67,15 @@ class ReaderRuntime:
             context = self.game_context() if self.modes is not None else None
             return self.game.scan(uid, context)
         card = self.registry.resolve(uid)
-        if card is None or card.kind != "book":
+        if card is None:
+            return "unregistered"
+        if card.kind == "child":
+            try:
+                changed = self.select_child(card.object_id)
+            except PermissionError:
+                return "denied"
+            return "child_selected" if changed else "already_child"
+        if card.kind != "book":
             return "unregistered"
         access = self._access_for(card.object_id)
         if access is None:

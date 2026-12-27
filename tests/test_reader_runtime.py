@@ -96,6 +96,24 @@ class RuntimeTests(unittest.TestCase):
             self.runtime.select_child("unknown")
         self.assertTrue(self.runtime.select_child("other"))
 
+    def test_identity_cards_preserve_progress_and_reject_unauthorized_child(self):
+        self.registry.register(b"kid1", "child", "child")
+        self.registry.register(b"kid2", "child", "other")
+        self.registry.register(b"deny", "child", "unknown")
+        self.runtime.scan(self.uids[0])
+        self.runtime.step()
+        original = self.runtime.modes.reader
+        self.assertEqual(self.runtime.scan(b"kid1"), "already_child")
+        self.assertEqual(self.runtime.scan(b"deny"), "denied")
+        self.assertIs(self.runtime.modes.reader, original)
+        self.assertEqual(self.runtime.scan(b"kid2"), "child_selected")
+        self.assertTrue(original.is_closed)
+        self.assertIsNone(self.runtime.modes)
+        self.assertEqual(self.runtime.scan(b"kid1"), "child_selected")
+        self.assertEqual(self.runtime.scan(self.uids[0]), "choice_required")
+        self.runtime.choose("continue")
+        self.assertEqual(self.runtime.modes.child_id, "child")
+
     def test_revocation_during_capture_does_not_play_answer(self):
         self.runtime.scan(self.uids[0])
         self.runtime.step()
