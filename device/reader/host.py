@@ -1,0 +1,78 @@
+"""Compose an authorized offline reader with an owned ALSA narration output."""
+
+import uuid
+
+from .adapters.alsa_output import AlsaPcmOutput
+from .session.offline_reader import OfflineReader
+
+
+class NarrationOutput:
+    """Validate the entire pack's PCM format before opening the audio device."""
+
+    def __init__(self, device, output_factory=AlsaPcmOutput):
+        self.device, self.output_factory = device, output_factory
+        self.output = None
+        self.format = None
+
+    def validate_format(self, sample_rate, channels, sample_width):
+        fmt = (sample_rate, channels, sample_width)
+        if sample_width != 2 or (self.format is not None and self.format != fmt):
+            raise ValueError("narration segments must share an S16_LE format")
+        if self.output is None:
+            self.output = self.output_factory(sample_rate=sample_rate, channels=channels, device=self.device)
+            self.format = fmt
+
+    def write(self, pcm):
+        if self.output is None:
+            raise RuntimeError("narration output has not been configured")
+        return self.output.write(pcm)
+
+    def pause_output(self):
+        if self.output is not None:
+            self.output.pause()
+
+    def resume_output(self):
+        if self.output is not None:
+            self.output.resume()
+
+    def close(self):
+        if self.output is not None:
+            self.output.close()
+
+    def abort(self):
+        if self.output is not None:
+            self.output.abort()
+
+
+class AlsaOfflineReader(OfflineReader):
+    """Own the narration sink for exactly the lifetime of this reader."""
+
+    def __init__(self, *, device, output_factory=AlsaPcmOutput, **kwargs):
+        self.narration_output = NarrationOutput(device, output_factory)
+        try:
+            super().__init__(sink=self.narration_output, **kwargs)
+        except BaseException:
+            self.narration_output.abort()
+            raise
+
+    def close(self):
+        try:
+            super().close()
+        except BaseException:
+            self.narration_output.abort()
+            raise
+        else:
+            self.narration_output.close()
+
+
+def make_alsa_reader_factory(*, library_root, sqlite_path, device="plughw:CARD=Device,DEV=0",
+                             output_factory=AlsaPcmOutput, chunk_frames=1024):
+    """Return a ReaderRuntime factory; the caller must authorize each binding."""
+
+    def open_reader(binding):
+        return AlsaOfflineReader(library_root=library_root, sqlite_path=sqlite_path,
+            book_id=binding.book_id, edition_id=binding.edition_id, pack_revision=binding.pack_revision,
+            child_id=binding.child_id, session_id=uuid.uuid4().hex, device=device,
+            output_factory=output_factory, chunk_frames=chunk_frames)
+
+    return open_reader
