@@ -159,6 +159,7 @@ def _select_existing_question(cur, device_id: str, source_event_id: str):
                pack_id,
                segment_id,
                assignment_id,
+               family_delivery_id,
                question_text
           FROM question_requests
          WHERE device_id = %s
@@ -179,6 +180,7 @@ def _resolve_duplicate(
     pack_id: str,
     segment_id: str,
     assignment_id: Optional[str],
+    family_delivery_id: Optional[str],
     question_text: str,
 ) -> QuestionIntakeResult:
     if (
@@ -188,6 +190,7 @@ def _resolve_duplicate(
         or existing["pack_id"] != pack_id
         or existing["segment_id"] != segment_id
         or existing["assignment_id"] != assignment_id
+        or existing["family_delivery_id"] != family_delivery_id
         or existing["question_text"] != question_text
     ):
         raise QuestionConflict(
@@ -297,6 +300,7 @@ def record_question(
     segment_id,
     question_text,
     assignment_id=None,
+    delivery_id=None,
 ) -> QuestionIntakeResult:
     """Persist one trusted child question and route teacher consent if valid.
 
@@ -315,6 +319,10 @@ def record_question(
     question_text = _validate_question_text(question_text)
     if assignment_id is not None:
         assignment_id = _require_id(assignment_id, "assignment_id")
+    if delivery_id is not None:
+        delivery_id = _require_id(delivery_id, "delivery_id")
+    if assignment_id is not None and delivery_id is not None:
+        raise InvalidQuestionInput("reading sources are mutually exclusive")
 
     with conn.transaction():
         # One shared transaction: this nested transaction is a savepoint,
@@ -326,6 +334,7 @@ def record_question(
             pack_id=pack_id,
             profile_id=profile_id,
             assignment_id=assignment_id,
+            delivery_id=delivery_id,
         )
 
         device_id = getattr(principal, "device_id", None)
@@ -376,6 +385,7 @@ def record_question(
                     pack_id=pack_id,
                     segment_id=segment_id,
                     assignment_id=assignment_id,
+                    family_delivery_id=delivery_id,
                     question_text=question_text,
                 )
 
@@ -399,9 +409,9 @@ def record_question(
                 """
                 INSERT INTO question_requests
                     (id, device_id, source_event_id, profile_id, child_id,
-                     family_id, pack_id, segment_id, assignment_id,
+                     family_id, pack_id, segment_id, assignment_id, family_delivery_id,
                      question_text)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT (device_id, source_event_id) DO NOTHING
                 RETURNING id
                 """,
@@ -415,6 +425,7 @@ def record_question(
                     pack_id,
                     segment_id,
                     assignment_id,
+                    delivery_id,
                     question_text,
                 ),
             )
@@ -438,6 +449,7 @@ def record_question(
                     pack_id=pack_id,
                     segment_id=segment_id,
                     assignment_id=assignment_id,
+                    family_delivery_id=delivery_id,
                     question_text=question_text,
                 )
 

@@ -43,7 +43,8 @@ class ReaderSnapshotDatabaseTests(unittest.TestCase):
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
         # The published-manifest fixture predates family plans.
-        for name in ("012_question_requests.sql", "013_family_plans.sql", "014_family_plan_requests.sql"):
+        for name in ("012_question_requests.sql", "013_family_plans.sql", "014_family_plan_requests.sql",
+                     "015_question_family_delivery.sql"):
             self.fixture.conn.execute((manifest_tests.DB_DIR / name).read_text(encoding="utf-8"))
 
     def test_pull_scopes_grants_and_removes_revoked_access(self):
@@ -109,6 +110,48 @@ class ReaderSnapshotDatabaseTests(unittest.TestCase):
         f.conn.execute("UPDATE class_grants SET revoked_at=now() WHERE id=%s", (grant,))
         f.conn.execute("UPDATE family_plans SET status='cancelled' WHERE id=%s", (plan,))
         self.assertEqual(set(snapshot()), {free})
+
+    def test_family_pending_question_reauthorizes_and_deduplicates(self):
+        from test_family_delivery_list import FamilyDeliveryListIntegrationTests
+        from device.reader.dialogue.pending_questions import PendingQuestionStore
+        from device.reader.dialogue.question_sync import QuestionSyncClient
+        f = self.fixture
+        family = FamilyDeliveryListIntegrationTests()
+        family.conn = f.conn
+        context = f._setup_context()
+        manifest = {"bookId": "book", "editionId": "edition", "packRevision": 1,
+                    "segments": [{"segmentId": "seg", "text": "纸船停在荷叶旁。"}]}
+        pack, _ = f._insert_pack(manifest=manifest)
+        f._insert_grant(context["profile_id"], pack)
+        plan, delivery = family._create_family_delivery(context, pack)
+        store = PendingQuestionStore(":memory:")
+        self.addCleanup(store.close)
+        store.enqueue("event", context["child_id"], "book", "edition", "seg", "纸船在哪里",
+            upload_context={"profile_id": context["profile_id"], "pack_id": pack,
+                            "family_delivery_id": delivery})
+        sent = []
+        def transport(method, url, headers, body, timeout):
+            sent.append(json.loads(body))
+            response = f.client.post("/v1/questions", headers=headers, content=body)
+            return FakeResponse(response.status_code, response.content)
+        client = QuestionSyncClient("https://example.invalid", lambda: context["token"],
+                                    transport=transport, store=store)
+        result = client.sync_once(context["child_id"], "book", "edition", "seg",
+                                  context_resolver=store.get_upload_context)
+        self.assertEqual(result.confirmed, ["event"])
+        self.assertEqual(sent[0]["delivery_id"], delivery)
+        self.assertEqual(f.conn.execute("SELECT family_delivery_id FROM question_requests").fetchone()[0], delivery)
+        headers = {"Authorization": "Bearer " + context["token"]}
+        self.assertFalse(f.client.post("/v1/questions", headers=headers, json=sent[0]).json()["created"])
+        unscoped = dict(sent[0])
+        del unscoped["delivery_id"]
+        self.assertEqual(f.client.post("/v1/questions", headers=headers, json=unscoped).status_code, 409)
+        conflict = dict(sent[0], assignment_id="assignment")
+        self.assertEqual(f.client.post("/v1/questions", headers=headers, json=conflict).status_code, 400)
+        wrong = dict(sent[0], delivery_id="other")
+        self.assertEqual(f.client.post("/v1/questions", headers=headers, json=wrong).status_code, 404)
+        f.conn.execute("UPDATE family_plans SET status='cancelled' WHERE id=%s", (plan,))
+        self.assertEqual(f.client.post("/v1/questions", headers=headers, json=sent[0]).status_code, 404)
 
     def test_authorized_download_install_and_revocation(self):
         temp = tempfile.TemporaryDirectory()

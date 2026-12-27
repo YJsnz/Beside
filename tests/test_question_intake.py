@@ -78,6 +78,9 @@ MIGRATIONS = (
     "010_device_wipe_requests.sql",
     "011_story_pack_publications.sql",
     "012_question_requests.sql",
+    "013_family_plans.sql",
+    "014_family_plan_requests.sql",
+    "015_question_family_delivery.sql",
 )
 
 

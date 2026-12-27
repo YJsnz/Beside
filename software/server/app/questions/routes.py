@@ -36,7 +36,7 @@ _REQUIRED_FIELDS = frozenset(
         "question_text",
     }
 )
-_ALLOWED_FIELDS = _REQUIRED_FIELDS | frozenset({"assignment_id"})
+_ALLOWED_FIELDS = _REQUIRED_FIELDS | frozenset({"assignment_id", "delivery_id"})
 
 router = APIRouter()
 
@@ -63,6 +63,7 @@ def record_question(
     segment_id,
     question_text,
     assignment_id=None,
+    delivery_id=None,
 ):
     """Indirection around the trusted question-intake operation."""
     return intake.record_question(
@@ -74,6 +75,7 @@ def record_question(
         segment_id=segment_id,
         question_text=question_text,
         assignment_id=assignment_id,
+        delivery_id=delivery_id,
     )
 
 
@@ -157,6 +159,11 @@ def _parse_question(body: bytes):
     else:
         assignment_id = None
 
+    if "delivery_id" in payload and not _valid_id(payload["delivery_id"]):
+        raise _InvalidRequest()
+    delivery_id = payload.get("delivery_id")
+    if assignment_id is not None and delivery_id is not None:
+        raise _InvalidRequest()
     question_text = _validate_question_text(payload["question_text"])
     return {
         "source_event_id": payload["source_event_id"],
@@ -165,6 +172,7 @@ def _parse_question(body: bytes):
         "segment_id": payload["segment_id"],
         "question_text": question_text,
         "assignment_id": assignment_id,
+        "delivery_id": delivery_id,
     }
 
 
@@ -260,6 +268,7 @@ def _submit_question_sync(token: str, body: bytes):
                 segment_id=fields["segment_id"],
                 question_text=fields["question_text"],
                 assignment_id=fields["assignment_id"],
+                **({"delivery_id": fields["delivery_id"]} if fields["delivery_id"] is not None else {}),
             )
         except intake.InvalidQuestionInput:
             return 400, {"detail": "invalid request"}
