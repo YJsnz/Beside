@@ -1,0 +1,38 @@
+# 《池塘纸船》童声录音准备
+
+正文见 [pond-child-story.json](pond-child-story.json)，答案、问法和对应原文见 [pond-child-answers.json](pond-child-answers.json)。本次需要六个 WAV，分别对应三页正文和三个答案。
+
+| 相对资源目录的路径 | 内容 |
+| --- | --- |
+| `audio/seg-001.wav` | 池塘边，一只纸船轻轻落在水面上。 |
+| `audio/seg-002.wav` | 微风吹过，纸船摇摇晃晃地漂向荷叶旁边。 |
+| `audio/seg-003.wav` | 夕阳西下，纸船带着小小的愿望慢慢远航。 |
+| `audio/answers/answer-001.wav` | 纸船轻轻落在水面上。 |
+| `audio/answers/answer-002.wav` | 纸船漂向荷叶旁边。 |
+| `audio/answers/answer-003.wav` | 夕阳西下，纸船慢慢远航了。 |
+
+录音需使用已确认的童声，音色参考见 [voice reference](../reference/README.md)。当前参考只有短句，不能直接合成以上新句。请在导入前核对实际音色、逐字内容、自然衔接和使用授权。音色标识与审核编号由录音提供方填写，工具无法从 WAV 判断说话人或授权状态。
+
+使用无压缩 PCM16 WAV，单声道或双声道，8–96 kHz，每段不超过 90 秒和 40,000,000 字节。三页正文的采样率和声道数须一致。将文件按表放在独立资源目录，避免把录音或来源凭据提交到公开仓库。建议使用被 Git 忽略的 `private/` 目录。
+
+在仓库根目录运行以下命令，将路径及审核编号替换为实际值。输出文件必须尚不存在。
+
+```powershell
+python -B -m content.storypack.compiler.build_prepared_pack `
+  --script lab/voice/plans/pond-child-story.json `
+  --answers lab/voice/plans/pond-child-answers.json `
+  --resources private/pond-child `
+  --voice-id approved-storyteller-reference-v1 `
+  --review-reference 实际审核编号 `
+  --output build/storypack/pond-child-reviewed.zip
+```
+
+工具核对版次、音色声明、段落引用、WAV 格式及摘要，生成含答案索引的可安装书包。索引覆盖当前页及已读页的答案播放。问法由实验室联调入口从答案计划加载，正式发布前需接入经审核的知识库。
+
+将审核后的 ZIP 和联调工程传到 K1 Mini，运行以下命令。先校验书包，再等待 NFC 扫描。开读后可主动提问，例如“纸船漂向哪里”，现场确认完整朗读、回答和续读。
+
+```sh
+python3 -B lab/voice/full_reading_check.py --run \
+  --model .models/zipformer-rk3568-v1 --story child \
+  --prepared-pack /实际路径/pond-child-reviewed.zip
+```

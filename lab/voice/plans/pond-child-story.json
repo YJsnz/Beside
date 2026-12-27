@@ -1,0 +1,29 @@
+{
+  "scriptVersion": 1,
+  "title": "池塘纸船",
+  "bookId": "pond-paper-boat",
+  "editionId": "pond-child-voice-v1",
+  "packRevision": 1,
+  "language": "zh-CN",
+  "narrationId": "approved-storyteller-reference-v1",
+  "usageNotice": "项目原创故事的童声录音联调稿，仅供测试。",
+  "rights": {
+    "scope": "项目内部原创故事录音联调",
+    "expiresAt": "2035-12-31T23:59:59Z",
+    "reviewReference": "pending-recording-review"
+  },
+  "sources": [
+    {
+      "id": "pond-original",
+      "provenance": "项目原创《池塘纸船》文本，录音来源由导入方核对。"
+    }
+  ],
+  "segments": [
+    {"segmentId": "seg-001", "page": 1, "chapterId": "pond-paper-boat",
+     "text": "池塘边，一只纸船轻轻落在水面上。", "audio": "seg-001.wav", "sourceId": "pond-original"},
+    {"segmentId": "seg-002", "page": 2, "chapterId": "pond-paper-boat",
+     "text": "微风吹过，纸船摇摇晃晃地漂向荷叶旁边。", "audio": "seg-002.wav", "sourceId": "pond-original"},
+    {"segmentId": "seg-003", "page": 3, "chapterId": "pond-paper-boat",
+     "text": "夕阳西下，纸船带着小小的愿望慢慢远航。", "audio": "seg-003.wav", "sourceId": "pond-original"}
+  ]
+}

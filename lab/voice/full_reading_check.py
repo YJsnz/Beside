@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT))
 from lab.voice.build_prepared_demo import ANSWER, BOOK_ID, EDITION_ID, INTRO_ANSWER, build_demo
 from lab.voice.loop_check import approved_knowledge
 from lab.voice import pond_story
+from lab.voice import child_story
 from device.reader.adapters.alsa_output import AlsaPcmOutput
 from lab.voice.barge_in import BargeInMonitor
 from device.reader.adapters.alsa_stream import AlsaStreamingInput
@@ -63,27 +64,36 @@ def full_knowledge(segment_id="seg-001"):
     return [{**entry, "segmentId": segment_id} for entry in entries]
 
 
-def run(model, device, story="pond"):
+def run(model, device, story="pond", prepared_pack=None):
     if story == "pond":
         book_id, edition_id, voice_id = pond_story.BOOK_ID, pond_story.EDITION_ID, pond_story.VOICE_ID
         rate, channels = 22050, 1
     elif story == "reference":
         book_id, edition_id, voice_id = BOOK_ID, EDITION_ID, "approved-storyteller-reference-v1"
         rate, channels = 48000, 2
+    elif story == "child":
+        if prepared_pack is None:
+            raise ValueError("child story requires a prepared pack")
+        book_id, edition_id, voice_id = child_story.BOOK_ID, child_story.EDITION_ID, "approved-storyteller-reference-v1"
+        rate, channels = None, None
     else:
         raise ValueError("unknown story")
-    nfc = NfcReader()
-    try:
-        book = wait_for_book(nfc, book_id=book_id, report=lambda message: print(message, flush=True))
-    finally:
-        nfc.close()
     with tempfile.TemporaryDirectory(prefix="beside-full-check-") as directory:
         temp = Path(directory)
         if story == "pond":
             package = pond_story.build_pond_story(temp / "demo.zip")
-        else:
+        elif story == "reference":
             package = build_demo(temp / "demo.zip", include_intro_answer=True, repeat_count=3)
-        PackInstaller(temp / "library").install(package)
+        else:
+            package = prepared_pack
+        installed = PackInstaller(temp / "library").install(package)
+        if story == "child":
+            rate, channels, child_knowledge = child_story.prepare_child_story(installed)
+        nfc = NfcReader()
+        try:
+            book = wait_for_book(nfc, book_id=book_id, report=lambda message: print(message, flush=True))
+        finally:
+            nfc.close()
         binding = UploadBinding("test-child", book, edition_id, 1, "test-profile", "test-pack")
         with closing(PendingQuestionStore(str(temp / "pending.sqlite3"))) as pending:
             with ZipformerStream(model) as recognizer, AlsaPcmOutput(
@@ -115,8 +125,12 @@ def run(model, device, story="pond"):
                                 continue
                             before = (reader.current_segment_id, reader.position_frames)
                             player = make_prepared_answer_player(reader, voice_id=voice_id, device=device)
-                            knowledge = (pond_story.pond_knowledge(before[0]) if story == "pond"
-                                         else full_knowledge(before[0]))
+                            if story == "pond":
+                                knowledge = pond_story.pond_knowledge(before[0])
+                            elif story == "child":
+                                knowledge = child_knowledge(before[0])
+                            else:
+                                knowledge = full_knowledge(before[0])
                             result = reader.handle_spoken_question(recognizer, monitor,
                                 event_id=f"full-check-{len(turns) + 1}", pending_store=pending,
                                 upload_binding=binding, knowledge_entries=knowledge,
@@ -140,12 +154,15 @@ def main():
     parser.add_argument("--run", action="store_true", help="enable NFC and audio devices")
     parser.add_argument("--model", type=Path, required=True)
     parser.add_argument("--device", default="plughw:CARD=Device,DEV=0")
-    parser.add_argument("--story", choices=("pond", "reference"), default="pond",
+    parser.add_argument("--story", choices=("pond", "reference", "child"), default="pond",
                         help="pond plays the complete existing three-page story")
+    parser.add_argument("--prepared-pack", type=Path, help="reviewed child-voice StoryPack ZIP")
     args = parser.parse_args()
     if not args.run:
         parser.error("--run is required for hardware access")
-    print(json.dumps(run(args.model, args.device, args.story), ensure_ascii=True), flush=True)
+    if (args.story == "child") != (args.prepared_pack is not None):
+        parser.error("--prepared-pack is required only for --story child")
+    print(json.dumps(run(args.model, args.device, args.story, args.prepared_pack), ensure_ascii=True), flush=True)
 
 
 if __name__ == "__main__":
