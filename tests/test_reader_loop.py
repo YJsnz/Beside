@@ -11,6 +11,9 @@ from device.reader.loop import ReaderLoop
 from device.reader.speech.monitor import SpeechMonitor
 import test_reader_runtime
 from test_spoken_question import Recognizer, endpoint
+from test_spoken_question import Microphone
+from test_reading_modes import ModeReader
+from device.reader.session.reading_modes import ReadingModes
 
 
 class Source:
@@ -98,3 +101,25 @@ class ReaderLoopTests(unittest.TestCase):
         loop.tick()
         monitors[0].stop.assert_called_once()
         runtime.ask.assert_not_called()
+
+    def test_follow_capture_advances_only_matching_text(self):
+        reader = ModeReader()
+        reader.awaiting_choice = False
+        modes = ReadingModes(reader, mode="follow")
+        runtime = Mock()
+        runtime.modes = modes
+        runtime.step.side_effect = modes.step
+        nfc = Mock()
+        nfc.poll.return_value = None
+        events = []
+        loop = ReaderLoop(runtime, nfc, Recognizer("Apple is red"), Mock(),
+            follow_microphone=Microphone(), follow_endpoint_factory=endpoint, on_event=events.append)
+        self.addCleanup(loop.close)
+        loop.tick()
+        prompt = modes.prompt
+        self.assertTrue(loop.follow.done.wait(2))
+        self.assertEqual(modes.submit_follow_text(prompt, "Apple is blue"), "retry")
+        loop.tick()
+        self.assertIn(("follow", "matched_text"), events)
+        self.assertEqual(modes.submit_follow_text(prompt, "Apple is red"), "stale")
+        self.assertEqual(modes.current_segment_id, "seg-2")

@@ -110,6 +110,11 @@ class ReadingModes:
             return "stale"
         return self._follow.submit(prompt, transcript, **quality)
 
+    def submit_follow_text(self, prompt, transcript):
+        if not self._follow or self._holding:
+            return "stale"
+        return self._follow.submit_text(prompt, transcript)
+
     def skip_follow(self, prompt):
         return bool(self._follow and not self._holding and self._follow.skip(prompt))
 

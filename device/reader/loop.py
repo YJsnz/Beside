@@ -3,6 +3,9 @@
 import time
 import uuid
 
+from .speech.endpoint import SpeechEndpoint
+from .speech.follow_capture import FollowCapture
+
 
 class ReaderLoop:
     """Own the NFC reader and runtime; the host owns the recognizer and TTS.
@@ -13,12 +16,16 @@ class ReaderLoop:
     """
 
     def __init__(self, runtime, nfc, recognizer, monitor_factory, *, dynamic_client=None,
-                 ask_options=None, scan_interval=1.0, clock=time.monotonic, on_event=lambda event: None):
+                 ask_options=None, follow_microphone=None, follow_endpoint_factory=SpeechEndpoint,
+                 scan_interval=1.0, clock=time.monotonic, on_event=lambda event: None):
         if not callable(monitor_factory) or not callable(on_event) or scan_interval <= 0:
             raise ValueError("invalid reader loop configuration")
         self.runtime, self.nfc, self.recognizer = runtime, nfc, recognizer
         self.monitor_factory, self.dynamic_client = monitor_factory, dynamic_client
         self.ask_options = dict(ask_options or {})
+        self.follow_microphone = follow_microphone
+        self.follow_endpoint_factory = follow_endpoint_factory
+        self.follow = self._follow_modes = self._follow_prompt = None
         self.scan_interval, self.clock, self.on_event = scan_interval, clock, on_event
         self.monitor = None
         self._monitor_modes = None
@@ -31,8 +38,26 @@ class ReaderLoop:
         if monitor is not None:
             monitor.stop()
 
+    def _stop_follow(self):
+        capture, self.follow = self.follow, None
+        self._follow_modes = self._follow_prompt = None
+        if capture is not None:
+            capture.close()
+
     def tick(self):
         try:
+            if self.follow is not None:
+                modes = self.runtime.modes
+                if modes is not self._follow_modes or modes.prompt is not self._follow_prompt:
+                    self._stop_follow()
+                elif self.follow.done.is_set():
+                    capture, prompt = self.follow, self._follow_prompt
+                    self._stop_follow()
+                    if capture.error is not None:
+                        raise RuntimeError("follow capture failed") from capture.error
+                    if capture.text is not None:
+                        status = modes.submit_follow_text(prompt, capture.text)
+                        self.on_event(("follow", status))
             if self.monitor is not None:
                 modes = self.runtime.modes
                 if modes is not self._monitor_modes or modes.mode != "listen" or not modes.is_playing:
@@ -58,6 +83,7 @@ class ReaderLoop:
                 uid = self.nfc.poll()
                 if uid is not None:
                     self._stop_monitor()
+                    self._stop_follow()
                     self.on_event(("scan", self.runtime.scan(uid)))
             modes = self.runtime.modes
             listen = modes is not None and modes.mode == "listen" and modes.is_playing and not modes.awaiting_choice
@@ -67,10 +93,20 @@ class ReaderLoop:
             elif not listen:
                 self._stop_monitor()
             if modes is not None and not modes.awaiting_choice:
-                return self.runtime.step()
+                count = self.runtime.step()
+                if (self.follow_microphone is not None and modes.mode == "follow" and modes.prompt is not None
+                        and self.follow is None and not modes.is_paused):
+                    drain = getattr(modes.reader, "drain_narration", None)
+                    if callable(drain):
+                        drain()
+                    self._follow_modes, self._follow_prompt = modes, modes.prompt
+                    self.follow = FollowCapture(self.recognizer, self.follow_microphone,
+                        endpoint_factory=self.follow_endpoint_factory).start()
+                return count
             return 0
         except BaseException:
             self._stop_monitor()
+            self._stop_follow()
             raise
 
     def run(self, stop_event):
@@ -88,6 +124,9 @@ class ReaderLoop:
             self._stop_monitor()
         finally:
             try:
-                self.nfc.close()
+                self._stop_follow()
             finally:
-                self.runtime.close()
+                try:
+                    self.nfc.close()
+                finally:
+                    self.runtime.close()

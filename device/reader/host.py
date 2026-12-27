@@ -64,6 +64,11 @@ class AlsaOfflineReader(OfflineReader):
         else:
             self.narration_output.close()
 
+    def drain_narration(self):
+        """Wait for the sentence to leave ALSA before opening follow capture."""
+        self.narration_output.pause_output()
+        self.narration_output.resume_output()
+
 
 def make_alsa_reader_factory(*, library_root, sqlite_path, device="plughw:CARD=Device,DEV=0",
                              output_factory=AlsaPcmOutput, chunk_frames=1024):

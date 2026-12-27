@@ -116,6 +116,22 @@ class SentenceFollow:
         self.demonstrating = True
         return True
 
+    def submit_text(self, prompt, transcript):
+        """Advance on exact normalized text only, without a pronunciation score."""
+        if not self._current() or prompt is not self.prompt or prompt is None:
+            return "stale"
+        if self.clock() >= prompt.deadline:
+            self._complete()
+            return "timeout"
+        expected = _spoken_text(prompt.text)
+        actual = _spoken_text(transcript) if isinstance(transcript, str) else ""
+        if not expected or actual != expected:
+            self.feedback = "try_again"
+            return "retry"
+        self.feedback = "text_match_only"
+        self._complete()
+        return "matched_text"
+
     def skip(self, prompt):
         if not self._current() or prompt is not self.prompt or prompt is None:
             return False
