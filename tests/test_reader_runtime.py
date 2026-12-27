@@ -5,10 +5,12 @@ import unittest
 import uuid
 
 from content.knowledge.reader_sample import load_internal_sample
+from content.knowledge.reading_game import load_game
 from device.reader.dialogue.pending_questions import PendingQuestionStore
 from device.reader.dialogue.question_flow import UploadBinding
 from device.reader.runtime import BookAccess, ReaderRuntime
 from device.reader.session.card_registry import CardRegistry
+from device.reader.session.reading_game import ReadingGame
 from test_reading_question_flow import OfflineReader, PackInstaller, build_pack_zip, make_pcm_and_wav, segment
 from test_spoken_question import Recognizer, Microphone, endpoint
 
@@ -28,7 +30,7 @@ class RuntimeTests(unittest.TestCase):
             end_ms=(i + 1) * 400, text=s["text"], page=s["page"])
             for i, s in enumerate(self.sample["segments"])]
         for uid, book in zip(self.uids, self.books):
-            pack = build_pack_zip(self.root, book_id=book, edition_id="ed", revision=1,
+            pack = build_pack_zip(self.root, book_id=book, edition_id=self.sample["editionId"], revision=1,
                 assets=[("audio/book.wav", wav, 3000)], segments=segments)
             PackInstaller(self.library).install(pack)
             self.registry.register(uid, "book", book)
@@ -40,7 +42,7 @@ class RuntimeTests(unittest.TestCase):
         def access(child, book):
             if not self.allowed:
                 return None
-            binding = UploadBinding(child, book, "ed", 1, "profile", "pack")
+            binding = UploadBinding(child, book, self.sample["editionId"], 1, "profile", "pack")
             return BookAccess(binding, tuple(self.sample["entries"]) if book == self.books[0] else ())
 
         def factory(binding):
@@ -110,3 +112,29 @@ class RuntimeTests(unittest.TestCase):
                 play_answer=lambda flow: answers.append(flow.answer), endpoint_factory=endpoint)
         self.assertEqual(answers, [])
         self.assertIsNone(self.runtime.modes)
+
+    def test_game_card_never_switches_book_and_deduplicates(self):
+        game = ReadingGame(self.registry, self.root / "game.sqlite3")
+        self.runtime.game = game
+        try:
+            game.register(b"game", "one")
+            with self.assertRaises(ValueError):
+                game.register(self.uids[0], "two")
+            self.runtime.scan(self.uids[0])
+            while self.runtime.modes.current_segment_id != "pond-3":
+                self.runtime.step()
+            content = load_game()
+            question = content["questions"][0]
+            self.runtime.begin_game(question, book_id=content["bookId"], edition_id=content["editionId"])
+            result = self.runtime.scan(b"game")
+            self.assertTrue(result.correct)
+            self.assertEqual(self.runtime.modes.book_id, self.books[0])
+            self.assertEqual(self.runtime.scan(b"game").status, "inactive")
+            self.runtime.begin_game(question, book_id=content["bookId"], edition_id=content["editionId"])
+            self.assertEqual(self.runtime.scan(b"game").status, "already_answered")
+            self.assertEqual(game.db.execute("SELECT count(*) FROM game_answers").fetchone()[0], 1)
+            self.runtime.close_book()
+            self.assertEqual(self.runtime.scan(b"game").status, "inactive")
+        finally:
+            game.close()
+            self.runtime.game = None

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from .dialogue.question_flow import UploadBinding
 from .dialogue.spoken_question import handle_spoken_question
 from .session.reading_modes import ReadingModes
+from .session.reading_game import GameContext
 
 
 @dataclass(frozen=True)
@@ -22,7 +23,7 @@ class ReaderRuntime:
     """
 
     def __init__(self, registry, *, authorize_child, resolve_access, reader_factory,
-                 pending_store, cancel_capture=lambda: None):
+                 pending_store, cancel_capture=lambda: None, game=None):
         if not all(callable(f) for f in (authorize_child, resolve_access, reader_factory, cancel_capture)):
             raise TypeError("device callbacks required")
         self.registry = registry
@@ -31,6 +32,7 @@ class ReaderRuntime:
         self.reader_factory = reader_factory
         self.pending_store = pending_store
         self.cancel_capture = cancel_capture
+        self.game = game
         self.child_id = None
         self.access = None
         self.modes = None
@@ -54,6 +56,9 @@ class ReaderRuntime:
         return access
 
     def scan(self, uid):
+        if self.game is not None and self.game.recognizes(uid):
+            context = self.game_context() if self.modes is not None else None
+            return self.game.scan(uid, context)
         card = self.registry.resolve(uid)
         if card is None or card.kind != "book":
             return "unregistered"
@@ -76,6 +81,16 @@ class ReaderRuntime:
             raise
         return "choice_required" if reader.awaiting_choice else "opened"
 
+    def game_context(self):
+        modes = self._current()
+        return GameContext(modes.child_id, modes.session_id, modes.book_id,
+                           modes.edition_id, modes.current_segment_id)
+
+    def begin_game(self, question, *, book_id, edition_id):
+        if self.game is None:
+            raise RuntimeError("game not configured")
+        self.game.begin(question, self.game_context(), book_id=book_id, edition_id=edition_id)
+
     def _current(self):
         if self.modes is None or self.access is None:
             raise RuntimeError("no active book")
@@ -89,7 +104,12 @@ class ReaderRuntime:
         return self._current().choose(choice)
 
     def step(self):
-        return self._current().step()
+        modes = self._current()
+        previous = modes.current_segment_id
+        count = modes.step()
+        if self.game is not None and previous != modes.current_segment_id:
+            self.game.cancel()
+        return count
 
     def set_mode(self, mode):
         return self._current().set_mode(mode)
@@ -133,6 +153,8 @@ class ReaderRuntime:
         return result
 
     def close_book(self):
+        if self.game is not None:
+            self.game.cancel()
         modes = self.modes
         if modes is None:
             return
