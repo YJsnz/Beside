@@ -219,11 +219,29 @@ def unbind_device(conn, account_id: object, binding_id: object) -> UnbindingResu
                   AND device_id = %s
                   AND family_id = %s
                   AND ended_at IS NULL
+                RETURNING ended_at
                 """,
                 (db_now, binding_id, device_id, family_id),
             )
-            if cur.rowcount != 1:
+            ended_binding = cur.fetchone()
+            if cur.rowcount != 1 or ended_binding is None:
                 raise UnbindingConflict()
+
+            # Create the durable wipe request immediately after ending the
+            # exact binding in the same transaction.  requested_at matches the
+            # binding's persisted ended_at timestamp.
+            cur.execute(
+                """
+                INSERT INTO device_wipe_requests
+                    (binding_id, device_id, requested_at, confirmed_at)
+                VALUES (%s, %s, %s, NULL)
+                """,
+                (
+                    binding_id,
+                    device_id,
+                    ended_binding["ended_at"],
+                ),
+            )
 
             # End only active profiles; historical ended rows stay unchanged.
             cur.execute(

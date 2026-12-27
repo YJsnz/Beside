@@ -52,6 +52,7 @@ if PSYCOPG_AVAILABLE and FASTAPI_AVAILABLE:
         from app.devices import profiles as device_profiles  # noqa: E402
         from app.devices import unbinding  # noqa: E402
         from app.devices import unbinding_routes  # noqa: E402
+        from app.devices import wipe_confirmation  # noqa: E402
         from app.pairing import credentials as pairing_credentials  # noqa: E402
         from app.pairing import service as pairing_service  # noqa: E402
         from app.reading import events as reading_events  # noqa: E402
@@ -64,6 +65,7 @@ if PSYCOPG_AVAILABLE and FASTAPI_AVAILABLE:
         device_profiles = None
         unbinding = None
         unbinding_routes = None
+        wipe_confirmation = None
         pairing_credentials = None
         pairing_service = None
         reading_events = None
@@ -75,6 +77,7 @@ else:  # pragma: no cover - depends on test environment
     device_profiles = None
     unbinding = None
     unbinding_routes = None
+    wipe_confirmation = None
     pairing_credentials = None
     pairing_service = None
     reading_events = None
@@ -92,8 +95,10 @@ MIGRATIONS = (
     "007_family_creation.sql",
     "008_pairing_challenges.sql",
     "009_pairing_confirmation.sql",
+    "010_device_wipe_requests.sql",
 )
 ALL_TABLES = (
+    "device_wipe_requests",
     "pairing_confirmations",
     "device_factory_credentials",
     "family_creation_requests",
@@ -1459,12 +1464,24 @@ class DeviceUnbindingIntegrationTests(unittest.TestCase):
         self.assertEqual(repeat.json(), {"detail": "binding ended"})
         self.assertEqual(self._snapshot(state), first_snapshot)
 
-        # Simulate a later recovery/new binding on the same device without a
-        # cleanup-confirmation endpoint, then ensure the ended old binding is
-        # still rejected without touching the subsequent active binding.
-        self.conn.execute(
-            "UPDATE devices SET state = 'ready' WHERE id = %s",
-            (device_id,),
+        # Complete the PAIR-04 wipe confirmation so the device is validly
+        # ready for a later recovery/new binding.  Ensure the ended old
+        # binding is still rejected without touching the subsequent active
+        # binding.
+        factory_token = pairing_service.issue_factory_credential(
+            self.conn, device_id
+        )
+        factory_principal = (
+            pairing_credentials.authenticate_factory_credential(
+                self.conn, factory_token
+            )
+        )
+        self.assertIsNotNone(factory_principal)
+        wipe_confirmation.confirm_device_wipe(
+            self.conn,
+            device_id,
+            factory_principal.credential_id,
+            binding_id,
         )
         now = datetime.now(timezone.utc)
         subsequent_binding = self._create_binding(
