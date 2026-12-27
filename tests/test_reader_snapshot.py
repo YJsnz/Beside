@@ -153,6 +153,91 @@ class ReaderSnapshotDatabaseTests(unittest.TestCase):
         f.conn.execute("UPDATE family_plans SET status='cancelled' WHERE id=%s", (plan,))
         self.assertEqual(f.client.post("/v1/questions", headers=headers, json=sent[0]).status_code, 404)
 
+    def test_selected_sources_survive_host_and_revocation_round_trip(self):
+        import test_reader_runtime
+        from test_family_delivery_list import FamilyDeliveryListIntegrationTests
+        from test_spoken_question import Recognizer, Microphone, endpoint
+        from device.reader.sync.authorized_journal import AuthorizedJournalView
+        from device.reader.sync.https_client import ReadingHttpsClient
+        from device.reader.sync.journaled_reader import JournaledReader
+        from device.reader.sync.reading_journal import ReadingJournal
+        f = self.fixture
+        fixture = test_reader_runtime.RuntimeTests("test_full_story_and_spoken_answer")
+        fixture.setUp()
+        self.addCleanup(fixture.tearDown)
+        context = f._setup_context()
+        manifest = {"bookId": fixture.books[0], "editionId": fixture.sample["editionId"],
+                    "packRevision": 1, "segments": [dict(s, audio={"asset": "audio/book.wav",
+                        "startMs": i * 400, "endMs": (i + 1) * 400})
+                        for i, s in enumerate(fixture.sample["segments"])]}
+        pack, _ = f._insert_pack(manifest=manifest)
+        f._insert_grant(context["profile_id"], pack)
+        assignment, _ = f._insert_assignment(context["child_id"], pack)
+        family = FamilyDeliveryListIntegrationTests()
+        family.conn = f.conn
+        plan, delivery = family._create_family_delivery(context, pack)
+
+        def transport(method, url, headers, body, timeout):
+            parts = urlsplit(url)
+            path = parts.path + ("?" + parts.query if parts.query else "")
+            response = (f.client.get(path, headers=headers) if method == "GET" else
+                        f.client.post(parts.path, headers=headers, content=body))
+            return FakeResponse(response.status_code, response.content)
+
+        replica = SyncReplica(":memory:", scope=context["binding_id"])
+        self.addCleanup(replica.close)
+        pull = ChangePullClient("https://example.invalid", lambda: context["token"], transport=transport)
+        pull.pull_once(replica)
+        access = ReplicaReaderAccess(replica)
+        journal = ReadingJournal(":memory:")
+        self.addCleanup(journal.close)
+        runtime = fixture.runtime
+        self.addCleanup(runtime.close)
+        from device.reader.host import make_alsa_reader_factory
+        from device.reader.session.offline_reader import OfflineReader
+        factory = make_alsa_reader_factory(library_root=fixture.library,
+                                           sqlite_path=fixture.root / "progress.sqlite3")
+        def simulated_reader(**kwargs):
+            return OfflineReader(**{key: kwargs[key] for key in ("library_root", "sqlite_path", "book_id",
+                "edition_id", "pack_revision", "child_id", "session_id")}, sink=fixture.frames.append, chunk_frames=100)
+        def open_reader(binding):
+            source = next(g for g in access.source_grants(binding.child_id, binding.book_id)
+                          if access.access_for_grant(binding.child_id, binding.book_id, g.grant_id).binding == binding)
+            with patch("device.reader.host.AlsaOfflineReader", side_effect=simulated_reader):
+                return JournaledReader(factory(binding), journal, binding, source.grant_id)
+        runtime.source_access, runtime.authorize_child, runtime.reader_factory = access, access.authorize_child, open_reader
+        runtime.select_child(context["child_id"])
+        self.assertEqual(runtime.scan(fixture.uids[0]), "source_choice_required")
+        runtime.source_move(1)
+        self.assertEqual(runtime.source_confirm(), "opened")
+        self.assertEqual(runtime.access.binding.family_delivery_id, delivery)
+        runtime.step()
+        result = runtime.ask(Recognizer("火星上有几颗星星"), Microphone(), event_id="pending",
+                             endpoint_factory=endpoint, play_answer=lambda _: None)
+        self.assertTrue(result.flow.is_pending)
+        f.conn.execute("UPDATE family_plans SET status='cancelled' WHERE id=%s", (plan,))
+        pull.pull_once(replica)
+        with self.assertRaises(PermissionError):
+            runtime.step()
+        self.assertEqual(runtime.scan(fixture.uids[0]), "source_choice_required")
+        runtime.source_move(1)
+        self.assertEqual(runtime.source_confirm(), "opened")
+        self.assertEqual(runtime.access.binding.assignment_id, assignment)
+        runtime.step()
+        runtime.close_book()
+        view = AuthorizedJournalView(journal, access)
+        self.assertTrue(view.pending())
+        uploader = ReadingHttpsClient("https://example.invalid", lambda: context["token"], transport=transport)
+        for _ in range(10):
+            if not view.pending():
+                break
+            result = uploader.sync_once(view)
+            self.assertTrue(result.acknowledged, result.outcomes)
+        self.assertEqual(view.pending(), [])
+        self.assertTrue(journal.pending())  # revoked family events remain local
+        self.assertEqual(f.conn.execute("SELECT count(*) FROM reading_sessions WHERE assignment_id=%s",
+                                        (assignment,)).fetchone()[0], 1)
+
     def test_authorized_download_install_and_revocation(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
