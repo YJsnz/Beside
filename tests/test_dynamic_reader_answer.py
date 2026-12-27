@@ -50,6 +50,18 @@ class DynamicReaderAnswerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result.status, "pending")
                 self.assertIsNone(result.text)
 
+    async def test_sentence_selection_uses_only_validated_evidence(self):
+        provider = Provider('{"citation":"s2","sentence":0}')
+        result = await answer_with_context(self.context, provider)
+        self.assertEqual((result.status, result.text), ("answered", "风吹着纸船漂走。"))
+        prompt = json.loads(provider.calls[0][0][1]["content"])
+        self.assertEqual(prompt["evidence"][0]["sentences"], ["风吹着纸船漂走。"])
+        for index in (-1, 1, True, 0.0, "0", None):
+            raw = json.dumps({"citation": "s2", "sentence": index})
+            self.assertEqual((await answer_with_context(self.context, Provider(raw))).status, "pending")
+        result = await answer_with_context(self.context, Provider('{"citation":"s3","sentence":0}'))
+        self.assertEqual(result.status, "pending")
+
     async def test_deadline_and_invalid_timeout(self):
         result = await answer_with_context(self.context, Provider(delay=1), timeout=0.01)
         self.assertEqual(result.status, "unavailable")
