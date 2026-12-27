@@ -30,7 +30,8 @@ from .speech.sherpa_tts import SherpaTts
 from .speech.zipformer_stream import ZipformerStream
 from .sync.reader_access import ReplicaReaderAccess
 from .sync.change_pull import ChangePullClient
-from .sync.https_client import ReadingSyncError
+from .sync.https_client import ReadingHttpsClient, ReadingSyncError
+from .sync.authorized_journal import AuthorizedJournalView
 from .sync.journaled_reader import JournaledReader
 from .sync.reading_journal import ReadingJournal
 from .sync.replica import SyncReplica
@@ -176,6 +177,22 @@ def sync_authorizations(settings, token_provider):
         replica.close()
 
 
+def upload_reading_batch(settings, token_provider):
+    """Refresh rights before exposing any pending reading events."""
+    sync_authorizations(settings, token_provider)
+    journal_path = settings.state_dir / "reading-journal.sqlite3"
+    if not journal_path.exists():
+        return 0, 0
+    with ExitStack() as stack:
+        replica = SyncReplica(settings.replica_path, scope=settings.scope)
+        stack.callback(replica.close)
+        journal = ReadingJournal(journal_path)
+        stack.callback(journal.close)
+        result = ReadingHttpsClient(settings.api_url, token_provider).sync_once(
+            AuthorizedJournalView(journal, ReplicaReaderAccess(replica)))
+        return len(result.acknowledged), len(result.preserved)
+
+
 def run_session(runtime, nfc, recognizer, monitor_factory, stop, *, child_id=None,
                 dynamic_client=None, follow_microphone=None, commands=None, on_status=lambda *_: None):
     """Own the reader loop. Only status codes, never questions or UIDs, leave it."""
@@ -249,12 +266,15 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
         output_factory=output_factory)
 
     def open_reader(binding):
+        grant = access.resolve_access(binding.child_id, binding.book_id)
+        if grant is None or grant.binding != binding or grant.grant_id is None:
+            raise PermissionError("reading grant changed")
         reader = reader_factory(binding)
         if reader.manifest.get("narrationId") != settings.voice_id:
             reader.close()
             raise ValueError("narration voice mismatch")
         try:
-            return JournaledReader(reader, journal, binding)
+            return JournaledReader(reader, journal, binding, grant.grant_id)
         except BaseException:
             reader.close()
             raise
@@ -299,10 +319,15 @@ def main(argv=None):
     mode.add_argument("--check", action="store_true", help="validate local files without opening devices")
     mode.add_argument("--run", action="store_true", help="open NFC and audio devices")
     mode.add_argument("--sync", action="store_true", help="refresh authorized reading grants without opening devices")
+    mode.add_argument("--upload", action="store_true", help="refresh rights and upload one reading batch")
     parser.add_argument("--control-stdin", action="store_true", help="enable local reading controls on stdin")
     args = parser.parse_args(argv)
     try:
         settings = Settings.load(args.config)
+        if args.upload:
+            acknowledged, preserved = upload_reading_batch(settings, lambda: os.environ.get("BESIDE_DEVICE_TOKEN", ""))
+            print(f"reading upload: {acknowledged} acknowledged, {preserved} pending", flush=True)
+            return 1 if preserved else 0
         if args.sync:
             sync_authorizations(settings, lambda: os.environ.get("BESIDE_DEVICE_TOKEN", ""))
             print("authorization sync completed", flush=True)

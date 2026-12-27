@@ -127,6 +127,7 @@ class ReaderBridge:
         pack_id: str,
         assignment_id: Optional[str] = None,
         family_delivery_id: Optional[str] = None,
+        local_grant_id: Optional[str] = None,
         progress_interval_ms: int = DEFAULT_PROGRESS_INTERVAL_MS,
     ) -> None:
         if reader is None:
@@ -178,6 +179,8 @@ class ReaderBridge:
             )
         self._assignment_id = assignment_id
         self._family_delivery_id = family_delivery_id
+        self._local_grant_id = (_require_nonempty_string(local_grant_id, "local_grant_id")
+                                if local_grant_id is not None else None)
         self._progress_interval_ms = progress_interval_ms
 
         # Bind the bridge to exactly one reader child/session identity.
@@ -808,7 +811,11 @@ class ReaderBridge:
         # Journal ``started`` before touching reader choice/navigation state.
         # If the journal write fails, no reader state changed and no audio
         # can have been emitted, so a later start() can retry cleanly.
-        if self._family_delivery_id is None:
+        if self._local_grant_id is not None:
+            event = self._journal.started(self._profile_id, self._session_id, self._pack_id,
+                self._assignment_id, family_delivery_id=self._family_delivery_id,
+                local_grant_id=self._local_grant_id)
+        elif self._family_delivery_id is None:
             # Preserve the legacy four-argument call for journals/stubs that
             # only support assignment and free reading sources.
             event = self._journal.started(

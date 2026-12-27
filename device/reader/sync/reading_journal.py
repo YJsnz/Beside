@@ -97,6 +97,9 @@ ConflictError = ReadingJournalConflictError
 
 
 _SCHEMA_STATEMENTS = (
+    """CREATE TABLE IF NOT EXISTS reading_session_authorizations (
+        session_id TEXT PRIMARY KEY, grant_id TEXT NOT NULL
+    )""",
     """
     CREATE TABLE IF NOT EXISTS reading_event_journal (
         insertion_id    INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -499,6 +502,7 @@ class ReadingJournal:
         assignment_id: Optional[str] = None,
         *,
         family_delivery_id: Optional[str] = None,
+        local_grant_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Create the initial ``started`` event for a new session.
 
@@ -509,6 +513,8 @@ class ReadingJournal:
         """
         valid_profile_id = _validate_id(profile_id, "profile_id")
         valid_session_id = _validate_id(session_id, "session_id")
+        if local_grant_id is not None:
+            local_grant_id = _validate_id(local_grant_id, "local_grant_id")
         with self._lock:
             connection = self._connect()
             try:
@@ -536,6 +542,9 @@ class ReadingJournal:
                         family_delivery_id=family_delivery_id,
                     )
                     self._insert_event(connection, event)
+                    if local_grant_id is not None:
+                        connection.execute("INSERT INTO reading_session_authorizations VALUES (?, ?)",
+                                           (valid_session_id, local_grant_id))
                     connection.execute("COMMIT")
                     return event
                 except BaseException:
@@ -660,6 +669,31 @@ class ReadingJournal:
             finally:
                 self._disconnect(connection)
         return [json.loads(row["envelope_json"]) for row in rows]
+
+    def pending_with_origins(self, after=0, limit=100):
+        """Page pending envelopes with their immutable session start payload.
+
+        The start may already be acknowledged. The local insertion cursor is
+        for scanning only and is never sent to the server.
+        """
+        if type(after) is not int or after < 0 or type(limit) is not int or not 1 <= limit <= 1000:
+            raise ReadingJournalValidationError("invalid pending page")
+        with self._lock:
+            connection = self._connect()
+            try:
+                rows = connection.execute("""
+                    SELECT e.insertion_id, e.envelope_json, s.payload_json, a.grant_id
+                      FROM reading_event_journal e
+                      JOIN reading_event_journal s ON s.session_id=e.session_id
+                       AND s.profile_id=e.profile_id AND s.kind='started'
+                      LEFT JOIN reading_session_authorizations a ON a.session_id=e.session_id
+                     WHERE e.acknowledged=0 AND e.insertion_id>?
+                     ORDER BY e.insertion_id LIMIT ?
+                """, (after, limit)).fetchall()
+            finally:
+                self._disconnect(connection)
+        return [(row["insertion_id"], json.loads(row["envelope_json"]),
+                 json.loads(row["payload_json"]), row["grant_id"]) for row in rows]
 
     def acknowledge(self, event_id: str) -> bool:
         """Mark one exact event id as acknowledged.

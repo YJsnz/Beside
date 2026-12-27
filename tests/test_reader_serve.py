@@ -13,6 +13,8 @@ from unittest.mock import patch
 from device.reader.serve import RetryingNfc, Settings, main, run
 from device.reader.sync.replica import SyncReplica
 from device.reader.sync.reading_journal import ReadingJournal
+from device.reader.sync.authorized_journal import AuthorizedJournalView
+from device.reader.sync.reader_access import ReplicaReaderAccess
 import test_reader_runtime
 from test_reader_loop import Source, block
 from test_spoken_question import Recognizer
@@ -113,6 +115,7 @@ class ServeTests(unittest.TestCase):
         journal = ReadingJournal(settings.state_dir / "reading-journal.sqlite3")
         try:
             events = journal.pending()
+            self.assertEqual(AuthorizedJournalView(journal, ReplicaReaderAccess(self.replica)).pending(), events)
         finally:
             journal.close()
         kinds = [event["kind"] for event in events]
@@ -167,6 +170,15 @@ class ServeTests(unittest.TestCase):
             client.return_value.pull_once.side_effect = NetworkError("offline")
             self.assertEqual(main(["--config", str(self.config), "--sync"]), 1)
             self.assertEqual(self.replica.cursor, "2")
+
+    def test_upload_never_sends_after_failed_refresh(self):
+        from device.reader.sync.https_client import NetworkError
+        self.data["api_url"] = "https://example.invalid"
+        self.config.write_text(json.dumps(self.data), encoding="utf-8")
+        with patch("device.reader.serve.sync_authorizations", side_effect=NetworkError("offline")), \
+             patch("device.reader.serve.ReadingHttpsClient") as upload, redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["--config", str(self.config), "--upload"]), 1)
+            upload.assert_not_called()
 
 
 if __name__ == "__main__":

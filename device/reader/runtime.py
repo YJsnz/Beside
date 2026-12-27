@@ -13,6 +13,7 @@ from .session.reading_game import GameContext
 class BookAccess:
     binding: UploadBinding
     knowledge_entries: tuple
+    grant_id: str | None = None
 
 
 class ReaderRuntime:
@@ -80,7 +81,7 @@ class ReaderRuntime:
         access = self._access_for(card.object_id)
         if access is None:
             return "denied"
-        if self.access and self.access.binding == access.binding:
+        if self.access and self.access.binding == access.binding and self.access.grant_id == access.grant_id:
             return "already_open"
         self.close_book()
         reader = self.reader_factory(access.binding)
@@ -110,7 +111,7 @@ class ReaderRuntime:
         if self.modes is None or self.access is None:
             raise RuntimeError("no active book")
         access = self._access_for(self.access.binding.book_id)
-        if access is None or access.binding != self.access.binding:
+        if access is None or access.binding != self.access.binding or access.grant_id != self.access.grant_id:
             if self.knowledge_cache is not None:
                 self.knowledge_cache.invalidate(self.access.binding, delivery_id=self.knowledge_delivery_id)
             self.close_book()

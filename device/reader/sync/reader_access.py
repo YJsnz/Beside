@@ -25,7 +25,7 @@ class ReplicaReaderAccess:
             if version != self._version:
                 grants = {}
                 if self.replica.cursor is not None:
-                    for _, value in self.replica.items("grant"):
+                    for grant_id, value in self.replica.items("grant"):
                         if (set(value) != {"binding", "expiresAtMs", "knowledge"}
                                 or type(value["expiresAtMs"]) is not int or value["expiresAtMs"] <= 0
                                 or not isinstance(value["knowledge"], list)
@@ -36,7 +36,7 @@ class ReplicaReaderAccess:
                         key = (binding.child_id, binding.book_id)
                         if key in grants:
                             raise ValueError("ambiguous reading grant")
-                        grants[key] = (value["expiresAtMs"], BookAccess(binding, tuple(value["knowledge"])))
+                        grants[key] = (value["expiresAtMs"], BookAccess(binding, tuple(value["knowledge"]), grant_id))
                 self._grants, self._version = grants, version
             now_ms = self.clock() * 1000
             return {key: access for key, (expiry, access) in self._grants.items() if expiry > now_ms}

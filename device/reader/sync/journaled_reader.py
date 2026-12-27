@@ -11,10 +11,10 @@ class JournaledReader:
     The caller owns the journal and the reader's close lifecycle.
     """
 
-    def __init__(self, reader, journal, binding):
+    def __init__(self, reader, journal, binding, grant_id=None):
         self._reader = reader
         self._bridge = ReaderBridge(reader, journal, profile_id=binding.profile_id,
-            pack_id=binding.pack_id, assignment_id=binding.assignment_id)
+            pack_id=binding.pack_id, assignment_id=binding.assignment_id, local_grant_id=grant_id)
         if not reader.awaiting_choice:
             self._bridge.start()
 
