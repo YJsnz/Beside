@@ -32,7 +32,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlencode, urlsplit, urlunsplit
 
 __all__ = [
     "ACK_STATUSES",
@@ -564,25 +564,28 @@ class ReadingHttpsClient:
             return RedirectError(status_code)
         return HttpStatusError(status_code)
 
-    def _send(self, headers: Dict[str, str], body: bytes) -> bytes:
+    def _send(self, headers: Dict[str, str], body: bytes, *, method="POST", query=None) -> bytes:
+        if method not in ("POST", "GET"):
+            raise RequestValidationError("unsupported request method")
+        url = self.endpoint_url + ("?" + urlencode(query) if query else "")
         failure: Optional[ReadingSyncError] = None
         response: Any = None
         transport_failed = False
         try:
             if self._transport is not None:
                 response = self._transport(
-                    "POST",
-                    self.endpoint_url,
+                    method,
+                    url,
                     dict(headers),
                     body,
                     self.timeout,
                 )
             else:
                 request = urllib.request.Request(
-                    self.endpoint_url,
-                    data=body,
+                    url,
+                    data=body if method == "POST" else None,
                     headers=dict(headers),
-                    method="POST",
+                    method=method,
                 )
                 opener = self._opener
                 if callable(getattr(opener, "open", None)):
