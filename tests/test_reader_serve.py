@@ -12,7 +12,8 @@ import time
 import unittest
 from unittest.mock import patch
 
-from device.reader.serve import RetryingNfc, Settings, main, run
+from device.reader.serve import RetryingNfc, Settings, main, run, upload_reading_batch
+from device.reader.dialogue.pending_questions import PendingQuestionStore
 from device.reader.sync.replica import SyncReplica
 from device.reader.sync.reading_journal import ReadingJournal
 from device.reader.sync.authorized_journal import AuthorizedJournalView
@@ -238,6 +239,25 @@ class ServeTests(unittest.TestCase):
              patch("device.reader.serve.ReadingHttpsClient") as upload, redirect_stdout(io.StringIO()):
             self.assertEqual(main(["--config", str(self.config), "--upload"]), 1)
             upload.assert_not_called()
+
+    def test_upload_pending_questions_without_a_reading_journal(self):
+        from device.reader.dialogue.question_sync import QuestionSyncClient
+        from test_question_sync import FakeResponse
+        settings = replace(Settings.load(self.config), api_url="https://example.invalid")
+        settings.state_dir.mkdir()
+        pending = PendingQuestionStore(settings.state_dir / "pending.sqlite3")
+        pending.enqueue("question", "child", self.fixture.sample["bookId"], self.fixture.sample["editionId"],
+            "seg", "问题", upload_context={"profile_id": "profile", "pack_id": "pack", "local_grant_id": "grant"})
+        pending.close()
+        events = []
+        def transport(method, url, headers, body, timeout):
+            events.append("send")
+            return FakeResponse(body=json.dumps({"question_id": "q", "created": True}))
+        client = QuestionSyncClient("https://example.invalid", lambda: "token", transport=transport)
+        with patch("device.reader.serve.sync_authorizations", side_effect=lambda *_: events.append("refresh")), \
+             patch("device.reader.serve.QuestionSyncClient", return_value=client):
+            self.assertEqual(upload_reading_batch(settings, lambda: "token"), (1, 0))
+        self.assertEqual(events, ["refresh", "send"])
 
     def test_background_sync_runs_off_reading_thread_and_stops(self):
         self.data.update(api_url="https://example.invalid", sync_interval_seconds=30)

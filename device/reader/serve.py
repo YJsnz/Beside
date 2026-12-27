@@ -19,6 +19,7 @@ from .audio_pipeline import EchoAudioPipeline
 from .dialogue.dynamic_client import DynamicAnswerClient
 from .dialogue.evidence import EvidenceIndex
 from .dialogue.pending_questions import PendingQuestionStore
+from .dialogue.question_sync import QuestionSyncClient
 from .dialogue.prepared_voice import DEFAULT_PREPARED_VOICE_ID, make_hybrid_answer_player
 from .host import make_alsa_reader_factory, play_source_prompt
 from .library.installer import PackInstaller
@@ -37,6 +38,7 @@ from .sync.reader_access import ReplicaReaderAccess
 from .sync.change_pull import ChangePullClient
 from .sync.https_client import ReadingHttpsClient, ReadingSyncError
 from .sync.authorized_journal import AuthorizedJournalView
+from .sync.authorized_questions import sync_authorized_questions
 from .sync.host_worker import HostSyncWorker
 from .sync.journaled_reader import JournaledReader
 from .sync.reading_journal import ReadingJournal
@@ -191,16 +193,25 @@ def upload_reading_batch(settings, token_provider):
     """Refresh rights before exposing any pending reading events."""
     sync_authorizations(settings, token_provider)
     journal_path = settings.state_dir / "reading-journal.sqlite3"
-    if not journal_path.exists():
-        return 0, 0
+    pending_path = settings.state_dir / "pending.sqlite3"
     with ExitStack() as stack:
         replica = SyncReplica(settings.replica_path, scope=settings.scope)
         stack.callback(replica.close)
-        journal = ReadingJournal(journal_path)
-        stack.callback(journal.close)
-        result = ReadingHttpsClient(settings.api_url, token_provider).sync_once(
-            AuthorizedJournalView(journal, ReplicaReaderAccess(replica)))
-        return len(result.acknowledged), len(result.preserved)
+        access = ReplicaReaderAccess(replica)
+        acknowledged = preserved = 0
+        if journal_path.exists():
+            journal = ReadingJournal(journal_path)
+            stack.callback(journal.close)
+            result = ReadingHttpsClient(settings.api_url, token_provider).sync_once(AuthorizedJournalView(journal, access))
+            acknowledged += len(result.acknowledged)
+            preserved += len(result.preserved)
+        if pending_path.exists():
+            pending = PendingQuestionStore(pending_path)
+            stack.callback(pending.close)
+            count, remaining = sync_authorized_questions(pending, access, QuestionSyncClient(settings.api_url, token_provider))
+            acknowledged += count
+            preserved += remaining
+        return acknowledged, preserved
 
 
 def prepare_authorized_packs(settings, token_provider):

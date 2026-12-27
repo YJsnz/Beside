@@ -482,6 +482,35 @@ class PendingQuestionStore:
                     connection.close()
 
     # ------------------------------------------------------------------- reads
+    def pending_watermark(self):
+        with self._lock:
+            connection, owns_connection = self._acquire_connection()
+            try:
+                row = connection.execute(
+                    "SELECT coalesce(max(rowid), 0), count(*) FROM pending_questions WHERE status=?",
+                    (STATUS_PENDING,)).fetchone()
+                return row[0], row[1]
+            finally:
+                if owns_connection:
+                    connection.close()
+
+    def pending_page(self, after, through, limit=100):
+        if (type(after) is not int or type(through) is not int or not 0 <= after <= through
+                or type(limit) is not int or not 1 <= limit <= 100):
+            raise ValueError("invalid pending page")
+        with self._lock:
+            connection, owns_connection = self._acquire_connection()
+            try:
+                rows = connection.execute(
+                    "SELECT rowid AS cursor, event_id, child_id, book_id, edition_id, segment_id, "
+                    "question, status, created_at, confirmed_at FROM pending_questions "
+                    "WHERE status=? AND rowid>? AND rowid<=? ORDER BY rowid LIMIT ?",
+                    (STATUS_PENDING, after, through, limit)).fetchall()
+                return tuple((row["cursor"], _row_to_question(row)) for row in rows)
+            finally:
+                if owns_connection:
+                    connection.close()
+
     def list_pending(
         self,
         child_id: str,
