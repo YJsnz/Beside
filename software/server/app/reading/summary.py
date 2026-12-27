@@ -17,9 +17,12 @@ from typing import Any, Iterable, Mapping
 MAX_MS = 2_147_483_647
 MAX_TIMESTAMP_LENGTH = 64
 
-_KINDS = frozenset(("started", "progress", "ended", "question"))
-_STARTED_KEYS = frozenset(("pack_id", "assignment_id"))
+_KINDS = frozenset(("started", "progress", "ended", "question", "coverage"))
+_STARTED_KEYS = frozenset(
+    ("pack_id", "assignment_id", "family_delivery_id")
+)
 _PROGRESS_KEYS = frozenset(("segment_id", "offset_ms", "effective_ms"))
+_COVERAGE_KEYS = frozenset(("segment_id", "start_ms", "end_ms"))
 _SAFE_ID = re.compile(r"^[\x21-\x7e]{1,128}$")
 
 
@@ -93,13 +96,46 @@ def _validate_stored_event(seq: int, kind: Any, occurred_at: Any, payload: Any):
         pack_id = payload["pack_id"]
         if not _is_safe_id(pack_id):
             return None
+        has_assignment = "assignment_id" in payload
+        has_family_delivery = "family_delivery_id" in payload
+        if has_assignment and has_family_delivery:
+            return None
         normalized = {"pack_id": pack_id}
-        if "assignment_id" in payload:
+        if has_assignment:
             assignment_id = payload["assignment_id"]
             if not _is_safe_id(assignment_id):
                 return None
             normalized["assignment_id"] = assignment_id
+        elif has_family_delivery:
+            family_delivery_id = payload["family_delivery_id"]
+            if not _is_safe_id(family_delivery_id):
+                return None
+            normalized["family_delivery_id"] = family_delivery_id
         return kind, timestamp, normalized
+
+    if kind == "coverage":
+        if seq <= 1:
+            return None
+        if set(payload.keys()) != _COVERAGE_KEYS:
+            return None
+        segment_id = payload["segment_id"]
+        if not _is_safe_id(segment_id):
+            return None
+        start_ms = payload["start_ms"]
+        end_ms = payload["end_ms"]
+        if type(start_ms) is not int or type(end_ms) is not int:
+            return None
+        if start_ms < 0 or start_ms >= end_ms or end_ms > MAX_MS:
+            return None
+        return (
+            kind,
+            timestamp,
+            {
+                "segment_id": segment_id,
+                "start_ms": start_ms,
+                "end_ms": end_ms,
+            },
+        )
 
     if kind in ("progress", "ended"):
         if seq <= 1:
@@ -155,27 +191,22 @@ def _sort_key(row: Any):
     return (1, 0)
 
 
-def replay_events(
+def _replay_prefix(
     rows: Iterable[Any],
     *,
     started_at: datetime | str | None = None,
-) -> SummaryState:
-    """Replay stored session events from seq 1 through the first missing seq.
-
-    Rows may be tuples ``(seq, kind, occurred_at, payload)`` or mappings with
-    those keys.  Input ordering is not trusted; replay is always ordered by
-    sequence.  Malformed or semantically invalid events never raise and never
-    alter the previously valid summary; they set ``invalid_seq`` and stop.
-    """
+):
+    """Replay the valid contiguous prefix and collect coverage intervals."""
     expected_started = (
         _parse_timestamp(started_at) if started_at is not None else None
     )
     if started_at is not None and expected_started is None:
         # A bad expected start means no event can safely be applied.
-        return SummaryState(invalid_seq=1)
+        return SummaryState(invalid_seq=1), {}
 
     ordered = sorted(rows, key=_sort_key)
     state = SummaryState()
+    coverage: dict[str, list[tuple[int, int]]] = {}
     expected = 1
     session_started_at = expected_started
 
@@ -209,6 +240,7 @@ def replay_events(
                 state = _replace(state, invalid_seq=seq)
                 break
             session_started_at = timestamp
+            coverage = {}
             state = SummaryState(
                 last_contiguous_seq=seq,
                 effective_ms=0,
@@ -227,6 +259,30 @@ def replay_events(
                 last_contiguous_seq=seq,
                 effective_ms=state.effective_ms,
                 question_count=state.question_count + 1,
+                latest_segment_id=state.latest_segment_id,
+                latest_offset_ms=state.latest_offset_ms,
+                ended=False,
+                invalid_seq=None,
+                ended_at=None,
+            )
+        elif normalized_kind == "coverage":
+            if state.ended:
+                state = _replace(state, invalid_seq=seq)
+                break
+            # Coverage advances the sequence but never changes effective
+            # listening time or the latest position.
+            coverage.setdefault(
+                normalized_payload["segment_id"], []
+            ).append(
+                (
+                    normalized_payload["start_ms"],
+                    normalized_payload["end_ms"],
+                )
+            )
+            state = SummaryState(
+                last_contiguous_seq=seq,
+                effective_ms=state.effective_ms,
+                question_count=state.question_count,
                 latest_segment_id=state.latest_segment_id,
                 latest_offset_ms=state.latest_offset_ms,
                 ended=False,
@@ -272,7 +328,47 @@ def replay_events(
                 )
         expected += 1
 
+    return state, coverage
+
+
+def replay_events(
+    rows: Iterable[Any],
+    *,
+    started_at: datetime | str | None = None,
+) -> SummaryState:
+    """Replay stored session events from seq 1 through the first missing seq.
+
+    Rows may be tuples ``(seq, kind, occurred_at, payload)`` or mappings with
+    those keys.  Input ordering is not trusted; replay is always ordered by
+    sequence.  Malformed or semantically invalid events never raise and never
+    alter the previously valid summary; they set ``invalid_seq`` and stop.
+    """
+    state, _coverage = _replay_prefix(rows, started_at=started_at)
     return state
+
+
+def replay_coverage(
+    rows: Iterable[Any],
+    started_at: datetime | str | None = None,
+) -> dict[str, list[tuple[int, int]]]:
+    """Return merged per-segment covered intervals from the valid prefix.
+
+    Only coverage events inside the same strictly contiguous, semantically
+    valid prefix accepted by :func:`replay_events` are considered.  Overlapping
+    or repeated intervals are merged per segment; gaps remain separate.
+    """
+    _state, coverage = _replay_prefix(rows, started_at=started_at)
+    result: dict[str, list[tuple[int, int]]] = {}
+    for segment_id, intervals in coverage.items():
+        merged: list[tuple[int, int]] = []
+        for start_ms, end_ms in sorted(intervals):
+            if merged and start_ms <= merged[-1][1]:
+                if end_ms > merged[-1][1]:
+                    merged[-1] = (merged[-1][0], end_ms)
+            else:
+                merged.append((start_ms, end_ms))
+        result[segment_id] = merged
+    return result
 
 
 def _replace(state: SummaryState, **changes: Any) -> SummaryState:

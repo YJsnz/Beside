@@ -195,6 +195,8 @@
 - [x] DEV-05 设备 · 实现阅读事实计数器 → 仅累计真实播放输出，区分重复覆盖，提问按事件 ID 去重，演示不计入。
 
 - [ ] R30-01 设备 · 记录有效停留、重读与提问事件 → 暂停、等待与演示操作不产生有效时长。
+- [x] COV-01 服务 · 接收有效播放区间 → 连续事件中合并重复区间，跳段不算覆盖，旧事件兼容。
+- [ ] COV-02 设备 · 持久化实际播放区间 → 按播放输出记录区间并安全补传，暂停与跳转不计覆盖。
 - [ ] R30-02 服务 · 汇总重复阅读 → 时长按有效收听计算，任务段落覆盖率不重复累加。
 
 ### R26 家庭记录
@@ -626,6 +628,7 @@
 | 2026-12-27 | SR-02 | Windows、SQLite | python -B -m unittest test_device_reading_events test_reading_journal test_reader_bridge -q 共 65 项通过。验证家庭来源互斥、持久化重开与桥接，保留自由和班级路径。 |
 | 2026-12-27 | PS-01 | Windows、SQLite | python -B -m unittest test_reading_source test_reader_bridge test_reading_journal test_device_reading_events -q 共 76 项通过。验证同书来源冲突、显式选择、范围校验与日志输出。 |
 | 2026-12-27 | P01-06 | Windows、模拟按键与语音、SQLite | python -B -m unittest test_reading_source_selection test_reading_source test_reader_bridge -q 共 50 项通过。验证前后切换、监听确认、结束取消、自由与各任务分别写入，语音失败不提交。实体按键及扬声器待测。 |
+| 2026-12-27 | COV-01 | Windows、隔离 PostgreSQL | python -B -m unittest test_reading_coverage test_reading_events test_family_reading_events -q 共 50 项通过。验证覆盖区间边界、合并、顺序、权限及清单时长。 |
 | 2026-12-27 | P01-02 | Windows、FastAPI、临时 PostgreSQL | PLAN-01 与 PLAN-02 的 26 项测试通过，核对监护、书包、页段、日期及幂等创建接口。 |
 
 ## 首次推送的提交编号对照

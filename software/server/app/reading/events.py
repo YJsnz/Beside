@@ -11,11 +11,13 @@ transaction while the session row is locked.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import re
 from datetime import datetime, timezone
 
-from .summary import replay_events
+from .summary import replay_coverage, replay_events
 
 MAX_BATCH_SIZE = 100
 MAX_ID_LENGTH = 128
@@ -23,7 +25,9 @@ MAX_SEQ = 2_147_483_647
 MAX_MS = 2_147_483_647
 MAX_TIMESTAMP_LENGTH = 64
 
-_KINDS = frozenset(("started", "progress", "ended", "question"))
+_KINDS = frozenset(
+    ("started", "progress", "ended", "question", "coverage")
+)
 
 _ENVELOPE_KEYS = frozenset(
     (
@@ -40,6 +44,7 @@ _STARTED_KEYS = frozenset(
     ("pack_id", "assignment_id", "family_delivery_id")
 )
 _PROGRESS_KEYS = frozenset(("segment_id", "offset_ms", "effective_ms"))
+_COVERAGE_KEYS = frozenset(("segment_id", "start_ms", "end_ms"))
 
 # Opaque service-issued IDs: printable, non-whitespace ASCII, length bounded.
 _SAFE_ID = re.compile(r"^[\x21-\x7e]{1,128}$")
@@ -78,6 +83,131 @@ def _parse_occurred_at(value):
         return parsed.astimezone(timezone.utc)
     except (OverflowError, ValueError):
         return None
+
+
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON key")
+        result[key] = value
+    return result
+
+
+def _reject_json_constant(value):
+    raise ValueError("non-standard JSON constant")
+
+
+def _parse_published_manifest(raw):
+    if isinstance(raw, memoryview):
+        raw = raw.tobytes()
+    if not isinstance(raw, (bytes, bytearray)):
+        raise _EventOutcome("invalid")
+    raw = bytes(raw)
+    try:
+        text = raw.decode("utf-8")
+        manifest = json.loads(
+            text,
+            object_pairs_hook=_unique_json_object,
+            parse_constant=_reject_json_constant,
+        )
+    except (UnicodeError, ValueError, TypeError, RecursionError):
+        raise _EventOutcome("invalid") from None
+    if type(manifest) is not dict:
+        raise _EventOutcome("invalid")
+    return raw, manifest
+
+
+def _manifest_segment_durations(manifest):
+    """Return ``segment_id -> source audio interval duration`` or fail closed."""
+    segments = manifest.get("segments")
+    if type(segments) is not list or not segments:
+        raise _EventOutcome("invalid")
+    assets_present = "assets" in manifest
+    asset_durations = {}
+    if assets_present:
+        assets = manifest.get("assets")
+        if type(assets) is not list or not assets:
+            raise _EventOutcome("invalid")
+        for asset in assets:
+            if type(asset) is not dict:
+                raise _EventOutcome("invalid")
+            path = asset.get("path")
+            if type(path) is not str or not path or path in asset_durations:
+                raise _EventOutcome("invalid")
+            duration_ms = None
+            if "durationMs" in asset:
+                duration_ms = asset["durationMs"]
+                if type(duration_ms) is not int or duration_ms <= 0:
+                    raise _EventOutcome("invalid")
+            asset_durations[path] = duration_ms
+
+    durations = {}
+    for segment in segments:
+        if type(segment) is not dict:
+            raise _EventOutcome("invalid")
+        segment_id = segment.get("segmentId")
+        if not _is_safe_id(segment_id) or segment_id in durations:
+            raise _EventOutcome("invalid")
+        audio = segment.get("audio")
+        if type(audio) is not dict:
+            raise _EventOutcome("invalid")
+        asset_path = audio.get("asset")
+        if type(asset_path) is not str or not asset_path:
+            raise _EventOutcome("invalid")
+        asset_duration = None
+        if assets_present:
+            if asset_path not in asset_durations:
+                raise _EventOutcome("invalid")
+            asset_duration = asset_durations[asset_path]
+        start_ms = audio.get("startMs")
+        end_ms = audio.get("endMs")
+        if type(start_ms) is not int or type(end_ms) is not int:
+            raise _EventOutcome("invalid")
+        if start_ms < 0 or end_ms <= start_ms:
+            raise _EventOutcome("invalid")
+        if asset_duration is not None and end_ms > asset_duration:
+            raise _EventOutcome("invalid")
+        durations[segment_id] = end_ms - start_ms
+    return durations
+
+
+def _validate_coverage_manifest(cur, pack_id, coverage):
+    """Validate a coverage event against the pack's published manifest.
+
+    Any missing or malformed publication row causes the event to be rejected;
+    there is no fallback to an unpublished or cached manifest.
+    """
+    try:
+        cur.execute(
+            """
+            SELECT manifest_bytes, manifest_sha256
+              FROM story_pack_publications
+             WHERE pack_id = %s
+             FOR SHARE
+            """,
+            (pack_id,),
+        )
+    except Exception as exc:
+        if getattr(exc, "sqlstate", None) in ("42P01", "42703"):
+            raise _EventOutcome("invalid") from None
+        raise
+    row = cur.fetchone()
+    if row is None:
+        raise _EventOutcome("invalid")
+    raw, manifest = _parse_published_manifest(row[0])
+    expected_sha256 = row[1]
+    if type(expected_sha256) is not str:
+        raise _EventOutcome("invalid")
+    actual_sha256 = hashlib.sha256(raw).hexdigest()
+    if not hmac.compare_digest(actual_sha256, expected_sha256):
+        raise _EventOutcome("invalid")
+    durations = _manifest_segment_durations(manifest)
+    duration_ms = durations.get(coverage["segment_id"])
+    if duration_ms is None:
+        raise _EventOutcome("invalid")
+    if coverage["end_ms"] > duration_ms:
+        raise _EventOutcome("invalid")
 
 
 def _as_utc(value):
@@ -166,6 +296,25 @@ def _validate_event(raw):
             if not _is_safe_id(family_delivery_id):
                 return None
             normalized_payload["family_delivery_id"] = family_delivery_id
+    elif kind == "coverage":
+        if seq <= 1 or seq > MAX_SEQ:
+            return None
+        if set(payload.keys()) != _COVERAGE_KEYS:
+            return None
+        segment_id = payload["segment_id"]
+        if not _is_safe_id(segment_id):
+            return None
+        start_ms = payload["start_ms"]
+        end_ms = payload["end_ms"]
+        if type(start_ms) is not int or type(end_ms) is not int:
+            return None
+        if start_ms < 0 or start_ms >= end_ms or end_ms > MAX_MS:
+            return None
+        normalized_payload = {
+            "segment_id": segment_id,
+            "start_ms": start_ms,
+            "end_ms": end_ms,
+        }
     elif kind in ("progress", "ended"):
         if seq <= 1 or seq > MAX_SEQ:
             return None
@@ -774,6 +923,7 @@ def _non_started_event(
         _require_free_pack(
             conn, device_id, profile_id, pack_id, allow_free_pack
         )
+    return pack_id
 
 
 def _recompute_summary(cur, session_id):
@@ -801,23 +951,7 @@ def _recompute_summary(cur, session_id):
         """,
         (session_id,),
     )
-    # The summary projection only validates the started pack envelope; the
-    # family delivery source is authorization metadata stored on the event
-    # payload and session, so normalize that started shape for replay without
-    # altering the persisted wire payload.
-    summary_rows = []
-    for row in cur.fetchall():
-        seq, kind, occurred_at, payload = row
-        if (
-            kind == "started"
-            and isinstance(payload, dict)
-            and set(payload.keys()) == {"pack_id", "family_delivery_id"}
-            and _is_safe_id(payload["pack_id"])
-            and _is_safe_id(payload["family_delivery_id"])
-        ):
-            payload = {"pack_id": payload["pack_id"]}
-        summary_rows.append((seq, kind, occurred_at, payload))
-    summary = replay_events(summary_rows, started_at=started_at)
+    summary = replay_events(cur.fetchall(), started_at=started_at)
 
     cur.execute(
         """
@@ -911,7 +1045,7 @@ def _process_event_tx(
                 family_id=family_id,
             )
         else:
-            _non_started_event(
+            pack_id = _non_started_event(
                 cur,
                 profile_id,
                 child_id,
@@ -921,6 +1055,10 @@ def _process_event_tx(
                 allow_free_pack=allow_free_pack,
                 family_id=family_id,
             )
+            if event["kind"] == "coverage":
+                _validate_coverage_manifest(
+                    cur, pack_id, event["payload"]
+                )
 
         stored_payload = _canonical_json(event["payload"])
         if stored_payload is None:

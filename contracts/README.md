@@ -104,6 +104,7 @@ sequenceDiagram
 | kind | 序号与负载 |
 | --- | --- |
 | started | seq 为 1，payload 包含 pack_id。可选 assignment_id 或 family_delivery_id，两者互斥。均未提供时须通过独立的自由阅读书包授权检查。家庭投递须匹配当前档案、孩子、家庭、书包和最新有效计划修订，且已就绪。后续事件重新核验家庭来源，撤销或修订后拒绝。 |
+| coverage | seq 大于 1，payload 包含 segment_id、start_ms、end_ms，表示实际播放的段内音频区间，左闭右开。服务端核对已发布书包的段和时长，合并重叠区间。有效收听时长仍由 progress 或 ended 的累计 effective_ms 记录。 |
 | progress、ended | seq 大于 1，payload 包含 segment_id、offset_ms、effective_ms，时间为非负整数。 |
 | question | seq 大于 1，payload 为空对象。问题正文通过独立授权流程处理。 |
 
