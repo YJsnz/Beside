@@ -1,19 +1,30 @@
-"""PLAN-03 internal family plan revision service.
+"""PLAN-03/PLAN-04 internal family plan lifecycle services.
 
-This module revises an existing active family plan for one authenticated
+This module revises or cancels an existing family plan for one authenticated
 account.  The caller supplies the already authenticated ``account_id``;
-authorization is rechecked inside the same PostgreSQL transaction that creates
-the new revision.  The operation locks the active account, the active guardian
-relationship for the plan's child, and the family plan itself ``FOR UPDATE``,
+authorization is rechecked inside the same PostgreSQL transaction that
+performs the lifecycle change.
+
+``update_family_plan`` locks the active account, the family plan itself and the
+active guardian relationship for the plan's child ``FOR UPDATE``/``FOR SHARE``,
 verifies that the plan is active and that ``expected_revision`` is the current
 revision, reuses the plan creation checks for the publication and selected
 segments, inserts an immutable new revision, cancels non-cancelled deliveries
 of older revisions, and queues deliveries for every currently effective device
-profile of the child.  Existing revisions and reading sessions are never
-changed.
+profile of the child.
 
-The function is an internal server-side operation.  It does not implement an
-HTTP route.
+``cancel_family_plan`` locks the active account, the family plan itself and the
+active guardian relationship for the plan's child, verifies the current
+revision, marks the plan ``cancelled`` and cancels every non-cancelled
+delivery.  Repeating a cancel for an already cancelled plan with the matching
+revision is idempotent and preserves the original cancellation timestamp.
+
+Both operations are terminal for cancellation: existing revisions and reading
+sessions are never changed, and a cancelled plan can never be restored or
+receive new deliveries.
+
+The functions are internal server-side operations.  They do not implement
+HTTP routes.
 """
 
 from __future__ import annotations
@@ -21,7 +32,7 @@ from __future__ import annotations
 import json
 import uuid
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 
 from psycopg.rows import dict_row
 
@@ -44,6 +55,7 @@ class FamilyPlanRevisionConflict(FamilyPlanError, ValueError):
 # Convenient aliases used by callers/tests wording revision or general conflict.
 FamilyPlanConflict = FamilyPlanRevisionConflict
 FamilyPlanStaleRevision = FamilyPlanRevisionConflict
+FamilyPlanCancelConflict = FamilyPlanRevisionConflict
 
 
 @dataclass(frozen=True)
@@ -85,6 +97,61 @@ class FamilyPlanRevisionResult:
 
 
 FamilyPlanUpdateResult = FamilyPlanRevisionResult
+
+
+@dataclass(frozen=True)
+class FamilyPlanCancelResult:
+    """Result of one idempotent family plan cancellation."""
+
+    family_plan_id: str
+    family_id: str
+    child_id: str
+    revision: int
+    status: str
+    cancelled_at: datetime | None
+    cancelled_delivery_ids: tuple[str, ...] = ()
+    cancelled: bool = True
+    updated: bool = True
+    duplicate: bool = False
+
+    @property
+    def family_plan_status(self) -> str:
+        return self.status
+
+    @property
+    def current_revision(self) -> int:
+        return self.revision
+
+    @property
+    def expected_revision(self) -> int:
+        return self.revision
+
+    @property
+    def previous_revision(self) -> int:
+        return self.revision
+
+    @property
+    def is_cancelled(self) -> bool:
+        return self.status == "cancelled"
+
+    @property
+    def already_cancelled(self) -> bool:
+        return self.duplicate
+
+    @property
+    def idempotent(self) -> bool:
+        return self.duplicate
+
+    @property
+    def changed(self) -> bool:
+        return self.updated
+
+    @property
+    def created(self) -> bool:
+        return False
+
+
+FamilyPlanCancellationResult = FamilyPlanCancelResult
 
 
 def _validate_expected_revision(value) -> int:
@@ -386,4 +453,180 @@ def update_family_plan(
                 delivery_ids=tuple(delivery_ids),
                 cancelled_delivery_ids=cancelled_delivery_ids,
                 updated=True,
+            )
+
+
+def cancel_family_plan(conn, account_id, plan_id, expected_revision):
+    """Cancel a family plan idempotently inside one transaction.
+
+    ``account_id`` must already be authenticated by the caller.  The operation
+    revalidates and locks the active account, the plan row itself ``FOR
+    UPDATE`` and the plan's active same-family guardian relationship inside its
+    own transaction (or savepoint when the caller has an outer transaction).
+    The current revision must match ``expected_revision``, otherwise a stale
+    version conflict is raised without changing anything.
+
+    An active plan is marked ``cancelled`` and every non-cancelled delivery of
+    the plan (across all revisions) is marked ``cancelled``.  Revisions,
+    reading sessions and existing delivery rows are preserved; a cancelled
+    plan can never be restored.  Repeating the call for an already cancelled
+    plan with the matching revision is idempotent, preserves the original
+    ``cancelled_at`` timestamp and returns a duplicate result.  Any failure
+    rolls the plan and delivery cancellation back together.
+    """
+    account_id = service._validate_id(account_id, "account_id")
+    plan_id = service._validate_id(plan_id, "plan_id")
+    expected_revision = _validate_expected_revision(expected_revision)
+
+    with conn.transaction():
+        with conn.cursor(row_factory=dict_row) as cur:
+            # Lock and verify the active account.
+            cur.execute(
+                """
+                SELECT a.id AS account_id
+                  FROM accounts AS a
+                 WHERE a.id = %s
+                   AND a.disabled_at IS NULL
+                 FOR SHARE OF a
+                """,
+                (account_id,),
+            )
+            if cur.fetchone() is None:
+                raise FamilyPlanAccessDenied(
+                    "account is not active for family plan cancellation"
+                )
+
+            # Lock the family plan itself and read its immutable scope and
+            # current lifecycle state.
+            cur.execute(
+                """
+                SELECT p.id AS family_plan_id,
+                       p.family_id,
+                       p.child_id,
+                       p.status,
+                       p.cancelled_at
+                  FROM family_plans AS p
+                 WHERE p.id = %s
+                 FOR UPDATE OF p
+                """,
+                (plan_id,),
+            )
+            plan = cur.fetchone()
+            if plan is None:
+                raise FamilyPlanAccessDenied(
+                    "family plan is not available for cancellation"
+                )
+
+            # Lock the active guardian relationship for this plan's child.
+            cur.execute(
+                """
+                SELECT m.id AS member_id,
+                       c.id AS child_id,
+                       c.family_id AS family_id
+                  FROM family_members AS m
+                  JOIN child_access AS ca
+                    ON ca.member_id = m.id
+                   AND ca.family_id = m.family_id
+                  JOIN children AS c
+                    ON c.id = ca.child_id
+                   AND c.family_id = ca.family_id
+                 WHERE m.account_id = %s
+                   AND m.ended_at IS NULL
+                   AND ca.child_id = %s
+                   AND ca.role = 'guardian'
+                 ORDER BY m.id
+                 LIMIT 1
+                 FOR SHARE OF m, ca, c
+                """,
+                (account_id, plan["child_id"]),
+            )
+            relationship = cur.fetchone()
+            if relationship is None:
+                raise FamilyPlanAccessDenied(
+                    "active guardian relationship not found"
+                )
+            family_id = relationship["family_id"]
+            child_id = relationship["child_id"]
+            if family_id != plan["family_id"]:
+                raise FamilyPlanAccessDenied(
+                    "family plan is not in this guardian family"
+                )
+
+            # The expected revision must be the current (highest) revision.
+            # This is checked even for an already cancelled plan so only the
+            # matching revision is accepted as an idempotent replay.
+            cur.execute(
+                """
+                SELECT max(r.revision) AS current_revision
+                  FROM family_plan_revisions AS r
+                 WHERE r.family_plan_id = %s
+                """,
+                (plan_id,),
+            )
+            current_revision = cur.fetchone()["current_revision"]
+            if current_revision is None:
+                raise FamilyPlanManifestIntegrityError(
+                    "family plan has no current revision"
+                )
+            if expected_revision != current_revision:
+                raise FamilyPlanRevisionConflict(
+                    "expected_revision does not match current revision"
+                )
+
+            already_cancelled = plan["status"] == "cancelled"
+            if already_cancelled:
+                # Cancellation is one-way: never touch the plan row again and
+                # preserve the original cancelled_at timestamp.
+                cancelled_at = plan["cancelled_at"]
+                if cancelled_at is None:
+                    raise FamilyPlanManifestIntegrityError(
+                        "cancelled family plan has no cancellation timestamp"
+                    )
+            else:
+                cur.execute(
+                    """
+                    UPDATE family_plans
+                       SET status = 'cancelled'
+                     WHERE id = %s
+                       AND status = 'active'
+                    RETURNING status, cancelled_at
+                    """,
+                    (plan_id,),
+                )
+                cancelled_row = cur.fetchone()
+                if cancelled_row is None:
+                    raise FamilyPlanManifestIntegrityError(
+                        "family plan cancellation did not update the plan"
+                    )
+                cancelled_at = cancelled_row["cancelled_at"]
+
+            # Cancel every non-cancelled delivery of the plan across all
+            # revisions.  Delivery rows are preserved and already cancelled
+            # history is left untouched; revisions and reading sessions are
+            # never modified.
+            cur.execute(
+                """
+                UPDATE family_plan_deliveries
+                   SET status = 'cancelled'
+                 WHERE family_plan_id = %s
+                   AND status <> 'cancelled'
+                RETURNING id
+                """,
+                (plan_id,),
+            )
+            cancelled_delivery_ids = tuple(
+                sorted(row["id"] for row in cur.fetchall())
+            )
+
+            return FamilyPlanCancelResult(
+                family_plan_id=plan_id,
+                family_id=family_id,
+                child_id=child_id,
+                revision=current_revision,
+                status="cancelled",
+                cancelled_at=cancelled_at,
+                cancelled_delivery_ids=cancelled_delivery_ids,
+                cancelled=not already_cancelled,
+                updated=not already_cancelled,
+                duplicate=already_cancelled,
             )
