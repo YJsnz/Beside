@@ -1,4 +1,5 @@
 import json
+from contextlib import closing
 from pathlib import Path
 import tempfile
 import unittest
@@ -14,6 +15,7 @@ from device.reader.dialogue.question_flow import UploadBinding, handle_reading_q
 from content.knowledge.reader_sample import load_internal_sample
 from device.reader.library.installer import PackInstaller
 from device.reader.session.offline_reader import OfflineReader
+from device.reader.session.reading_modes import ReadingModes
 from device.reader.runtime import BookAccess, ReaderRuntime
 from device.reader.session.card_registry import CardRegistry
 from lab.voice.prepare_full_story import prepare
@@ -22,6 +24,49 @@ from test_question_sync import FakeResponse
 
 
 class FullStoryPlanTests(unittest.TestCase):
+    def test_follow_edition_preserves_story_and_answer_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plan = prepare(root / "plan", rights_scope="internal test", expires_at="2035-12-31T23:59:59Z", mode="follow")
+            records = json.loads((plan / "recording-list.json").read_text(encoding="utf-8"))
+            knowledge = json.loads((plan / "knowledge.json").read_text(encoding="utf-8"))
+            original = load_internal_sample()
+            script = json.loads((plan / "story.json").read_text(encoding="utf-8"))
+            self.assertEqual("".join(s["text"] for s in script["segments"]),
+                             "".join(s["text"] for s in original["segments"]))
+            self.assertEqual(len(script["segments"]), 12)
+            resources = root / "recordings"
+            for item in records:
+                path = resources / item["path"]
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with wave.open(str(path), "wb") as audio:
+                    audio.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+                    audio.writeframes(b"\x01\x00" * 1600)
+            output = root / "story.zip"
+            build_prepared_pack(plan / "story.json", plan / "answers.json", resources, output,
+                voice_id="approved-storyteller-reference-v1", review_reference="synthetic-test")
+            installed = PackInstaller(root / "library").install(output)
+            reader = OfflineReader(library_root=root / "library", book_id=installed.book_id,
+                edition_id=installed.edition_id, pack_revision=1, child_id="child", session_id="session",
+                sqlite_path=root / "progress.db", sink=lambda pcm: None, chunk_frames=1000)
+            try:
+                modes = ReadingModes(reader, mode="follow")
+                prompts = []
+                while not modes.finished:
+                    modes.step()
+                    if modes.prompt is not None:
+                        prompt = modes.prompt
+                        prompts.append(prompt.text)
+                        self.assertEqual(modes.submit_follow_text(prompt, prompt.text), "matched_text")
+                self.assertEqual(prompts, [s["text"] for s in script["segments"]])
+                with closing(PendingQuestionStore(":memory:")) as store:
+                    binding = UploadBinding("child", installed.book_id, installed.edition_id, 1, "profile", "pack")
+                    flow = handle_reading_question(reader, event_id="q", question=knowledge[0]["questions"][0],
+                        pending_store=store, upload_binding=binding, knowledge_entries=knowledge)
+                    self.assertEqual(flow.answer, knowledge[0]["answer"])
+            finally:
+                reader.close()
+
     def test_recording_plan_import_and_earlier_answer(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
