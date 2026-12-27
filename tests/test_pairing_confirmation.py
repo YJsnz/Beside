@@ -1392,6 +1392,377 @@ class PairingConfirmationIntegrationTests(unittest.TestCase):
             self._challenge_row(challenge["challenge_id"])[1]
         )
 
+    def test_fam07_concurrent_claim_and_confirm_have_single_winner(self):
+        """Two real family admins race over HTTP for one device challenge.
+
+        The loser must not claim or later acquire the device credential.  After
+        the winning claim, concurrent device confirmations with the private
+        token must yield exactly one active binding, credential and completion
+        owned by the winning family.
+        """
+        device_id = self._create_device()
+        factory_token, challenge = self._issue_challenge(device_id)
+        family_a, member_a, _, parent_token_a = self._create_parent_admin()
+        family_b, member_b, _, parent_token_b = self._create_parent_admin()
+        self.assertNotEqual(family_a, family_b)
+        self.assertNotEqual(member_a, member_b)
+        admins = {
+            "a": (family_a, member_a, parent_token_a),
+            "b": (family_b, member_b, parent_token_b),
+        }
+
+        def run_concurrently(workers):
+            barrier = threading.Barrier(len(workers))
+            results = {}
+            errors = []
+            lock = threading.Lock()
+
+            def runner(label, action):
+                try:
+                    barrier.wait(timeout=10)
+                    outcome = action()
+                except BaseException as exc:  # noqa: BLE001
+                    try:
+                        barrier.abort()
+                    except BaseException:
+                        pass
+                    with lock:
+                        errors.append((label, exc))
+                else:
+                    with lock:
+                        results[label] = outcome
+
+            threads = [
+                threading.Thread(
+                    target=runner,
+                    args=(label, action),
+                    name=f"fam07-{label}",
+                    daemon=True,
+                )
+                for label, action in workers
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=30)
+            for thread in threads:
+                self.assertFalse(
+                    thread.is_alive(),
+                    f"concurrent worker {thread.name} deadlocked",
+                )
+            return results, errors
+
+        claim_clients = {
+            "a": TestClient(pairing_main.app),
+            "b": TestClient(pairing_main.app),
+        }
+        for client in claim_clients.values():
+            self.addCleanup(client.close)
+
+        def claim_action(label):
+            family_id, _, parent_token = admins[label]
+            client = claim_clients[label]
+
+            def action():
+                return self._claim(
+                    parent_token,
+                    family_id,
+                    device_id,
+                    challenge["code"],
+                    client=client,
+                )
+
+            return action
+
+        claim_results, claim_errors = run_concurrently(
+            [(label, claim_action(label)) for label in ("a", "b")]
+        )
+        self.assertEqual(claim_errors, [])
+        self.assertEqual(set(claim_results), {"a", "b"})
+        claim_summary = {
+            label: (
+                response.status_code,
+                response.headers.get("cache-control"),
+                response.json(),
+                response.text,
+            )
+            for label, response in claim_results.items()
+        }
+        winners = [
+            label
+            for label, (status, *_rest) in claim_summary.items()
+            if status == 200
+        ]
+        self.assertEqual(len(winners), 1, claim_summary)
+        winner_label = winners[0]
+        loser_label = "b" if winner_label == "a" else "a"
+        winner_family_id, winner_member_id, _ = admins[winner_label]
+        loser_family_id, _, loser_parent_token = admins[loser_label]
+
+        (
+            winner_status,
+            winner_cache,
+            winner_body,
+            winner_text,
+        ) = claim_summary[winner_label]
+        self.assertEqual(winner_status, 200)
+        self.assertEqual(winner_cache, "no-store")
+        self.assertEqual(
+            winner_body,
+            {
+                "challenge_id": challenge["challenge_id"],
+                "device_id": device_id,
+                "family_id": winner_family_id,
+                "admin_member_id": winner_member_id,
+                "claimed_by": winner_member_id,
+            },
+        )
+
+        (
+            loser_status,
+            loser_cache,
+            loser_body,
+            loser_text,
+        ) = claim_summary[loser_label]
+        self.assertEqual(loser_status, 409, claim_summary)
+        self.assertEqual(loser_cache, "no-store")
+        self.assertEqual(loser_body, {"detail": "pairing already claimed"})
+        for secret in (
+            challenge["code"],
+            challenge["confirmation_token"],
+            factory_token,
+        ):
+            self.assertNotIn(secret, winner_text)
+            self.assertNotIn(secret, loser_text)
+        self.assertEqual(
+            self._challenge_row(challenge["challenge_id"]),
+            (winner_member_id, None, 0, None),
+        )
+        self.assertEqual(self._count("device_bindings"), 0)
+        self.assertEqual(self._count("device_credentials"), 0)
+        self.assertEqual(self._count("pairing_confirmations"), 0)
+
+        confirm_clients = {
+            "first": TestClient(pairing_main.app),
+            "second": TestClient(pairing_main.app),
+        }
+        for client in confirm_clients.values():
+            self.addCleanup(client.close)
+
+        def confirm_action(label):
+            client = confirm_clients[label]
+
+            def action():
+                return self._confirm(
+                    factory_token,
+                    challenge["challenge_id"],
+                    challenge["confirmation_token"],
+                    client=client,
+                )
+
+            return action
+
+        confirm_results, confirm_errors = run_concurrently(
+            [
+                (label, confirm_action(label))
+                for label in ("first", "second")
+            ]
+        )
+        self.assertEqual(confirm_errors, [])
+        self.assertEqual(set(confirm_results), {"first", "second"})
+        confirm_summary = {
+            label: (
+                response.status_code,
+                response.headers.get("cache-control"),
+                response.json(),
+                response.text,
+            )
+            for label, response in confirm_results.items()
+        }
+        self.assertEqual(
+            {entry[0] for entry in confirm_summary.values()},
+            {200},
+            confirm_summary,
+        )
+        self.assertEqual(
+            {entry[1] for entry in confirm_summary.values()},
+            {"no-store"},
+        )
+        payloads = [entry[2] for entry in confirm_summary.values()]
+        self.assertEqual(payloads[0], payloads[1], confirm_summary)
+        confirm_payload = payloads[0]
+        self.assertEqual(
+            set(confirm_payload),
+            {
+                "challenge_id",
+                "device_id",
+                "family_id",
+                "binding_id",
+                "credential_id",
+                "device_token",
+                "expires_at",
+            },
+        )
+        self.assertEqual(
+            confirm_payload["challenge_id"], challenge["challenge_id"]
+        )
+        self.assertEqual(confirm_payload["device_id"], device_id)
+        self.assertEqual(confirm_payload["family_id"], winner_family_id)
+        device_token = confirm_payload["device_token"]
+        self.assertRegex(device_token, r"^[A-Za-z0-9_-]{43}$")
+        self.assertEqual(
+            device_token,
+            pairing_service.derive_device_token(
+                challenge["confirmation_token"],
+                challenge["challenge_id"],
+            ),
+        )
+        for _label, (_status, _cache, _body, response_text) in (
+            confirm_summary.items()
+        ):
+            for secret in (
+                challenge["code"],
+                challenge["confirmation_token"],
+                factory_token,
+            ):
+                self.assertNotIn(secret, response_text)
+
+        active_bindings = self.observer.execute(
+            """
+            SELECT id, device_id, family_id
+            FROM device_bindings
+            WHERE device_id = %s
+              AND ended_at IS NULL
+            """,
+            (device_id,),
+        ).fetchall()
+        self.assertEqual(len(active_bindings), 1, active_bindings)
+        binding_id, binding_device_id, binding_family_id = active_bindings[0]
+        self.assertEqual(binding_device_id, device_id)
+        self.assertEqual(binding_family_id, winner_family_id)
+        self.assertNotEqual(binding_family_id, loser_family_id)
+        self.assertEqual(self._count("device_bindings"), 1)
+        self.assertEqual(
+            self._count("device_bindings", "family_id = %s", (loser_family_id,)),
+            0,
+        )
+        self.assertEqual(
+            self._count(
+                "device_bindings",
+                "family_id = %s AND ended_at IS NULL",
+                (loser_family_id,),
+            ),
+            0,
+        )
+
+        credentials = self.observer.execute(
+            """
+            SELECT id, device_id, binding_id, token_digest, revoked_at
+            FROM device_credentials
+            WHERE device_id = %s
+            """,
+            (device_id,),
+        ).fetchall()
+        self.assertEqual(len(credentials), 1, credentials)
+        (
+            credential_id,
+            credential_device_id,
+            credential_binding_id,
+            token_digest,
+            revoked_at,
+        ) = credentials[0]
+        self.assertEqual(confirm_payload["binding_id"], binding_id)
+        self.assertEqual(confirm_payload["credential_id"], credential_id)
+        self.assertEqual(credential_device_id, device_id)
+        self.assertEqual(credential_binding_id, binding_id)
+        self.assertEqual(token_digest, _token_digest(device_token))
+        self.assertIsNone(revoked_at)
+        self.assertEqual(self._count("device_credentials"), 1)
+        self.assertEqual(
+            self._count("device_credentials", "binding_id = %s", (binding_id,)),
+            1,
+        )
+
+        completions = self.observer.execute(
+            """
+            SELECT binding_id, credential_id
+            FROM pairing_confirmations
+            WHERE challenge_id = %s
+            """,
+            (challenge["challenge_id"],),
+        ).fetchall()
+        self.assertEqual(
+            completions, [(binding_id, credential_id)], completions
+        )
+        self.assertEqual(self._count("pairing_confirmations"), 1)
+        self.assertIsNotNone(
+            self._challenge_row(challenge["challenge_id"])[1]
+        )
+
+        principal = device_credentials.authenticate_device(
+            self.conn, device_token
+        )
+        self.assertIsNotNone(principal)
+        self.assertEqual(principal.device_id, device_id)
+        self.assertEqual(principal.binding_id, binding_id)
+        self.assertEqual(principal.credential_id, credential_id)
+
+        # The losing family cannot claim the now-paired device or obtain a
+        # device credential from the confirmation endpoint.
+        late_loser_claim = self._claim(
+            loser_parent_token,
+            loser_family_id,
+            device_id,
+            challenge["code"],
+        )
+        self.assertEqual(late_loser_claim.status_code, 409)
+        self.assertEqual(
+            late_loser_claim.headers.get("cache-control"), "no-store"
+        )
+        self.assertEqual(
+            late_loser_claim.json(), {"detail": "device not pairable"}
+        )
+        self.assertNotIn("device_token", late_loser_claim.text)
+        self.assertNotIn(device_token, late_loser_claim.text)
+        self.assertNotIn(credential_id, late_loser_claim.text)
+
+        loser_confirm = self.client.post(
+            f"/v1/pairings/{challenge['challenge_id']}/confirm",
+            headers={
+                "Authorization": f"Bearer {loser_parent_token}",
+            },
+            json={"confirmation_token": challenge["confirmation_token"]},
+        )
+        self.assertEqual(loser_confirm.status_code, 401)
+        self.assertEqual(
+            loser_confirm.headers.get("www-authenticate"), "Bearer"
+        )
+        self.assertEqual(
+            loser_confirm.json(), {"detail": "unauthorized"}
+        )
+        self.assertNotIn("device_token", loser_confirm.text)
+        self.assertNotIn(device_token, loser_confirm.text)
+        self.assertNotIn(credential_id, loser_confirm.text)
+
+        self.assertEqual(self._count("device_bindings"), 1)
+        self.assertEqual(self._count("device_credentials"), 1)
+        self.assertEqual(self._count("pairing_confirmations"), 1)
+        self.assertEqual(
+            self._count(
+                "device_bindings",
+                "family_id = %s AND ended_at IS NULL",
+                (loser_family_id,),
+            ),
+            0,
+        )
+        self.assertEqual(
+            self.observer.execute(
+                "SELECT family_id FROM device_bindings "
+                "WHERE ended_at IS NULL"
+            ).fetchone()[0],
+            winner_family_id,
+        )
+
     def test_retry_replay_serializes_with_concurrent_revocation(self):
         # Revocation commits first: a replay waiting on the credential row
         # lock must observe the committed revocation and return no token.
