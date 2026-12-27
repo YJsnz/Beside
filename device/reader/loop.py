@@ -44,6 +44,12 @@ class ReaderLoop:
         if capture is not None:
             capture.close()
 
+    @staticmethod
+    def _listening(modes):
+        return (modes is not None and modes.mode == "listen" and not modes.awaiting_choice
+                and not modes.finished and not modes.is_paused
+                and (modes.is_playing or modes.reader.is_finished))
+
     def tick(self):
         try:
             if self.follow is not None:
@@ -60,11 +66,17 @@ class ReaderLoop:
                         self.on_event(("follow", status))
             if self.monitor is not None:
                 modes = self.runtime.modes
-                if modes is not self._monitor_modes or modes.mode != "listen" or not modes.is_playing:
+                if modes is not self._monitor_modes or not self._listening(modes):
                     self._stop_monitor()
             if self.monitor is not None:
                 self.monitor.check()
                 if self.monitor.triggered.is_set():
+                    if not modes.is_playing and modes.reader.is_finished:
+                        self.runtime.step()
+                        if modes.finished:
+                            self._stop_monitor()
+                    if self.monitor is None:
+                        return 0
                     monitor = self.monitor
                     self.monitor = None
                     self._monitor_modes = None
@@ -86,7 +98,7 @@ class ReaderLoop:
                     self._stop_follow()
                     self.on_event(("scan", self.runtime.scan(uid)))
             modes = self.runtime.modes
-            listen = modes is not None and modes.mode == "listen" and modes.is_playing and not modes.awaiting_choice
+            listen = self._listening(modes)
             if listen and self.monitor is None:
                 self.monitor = self.monitor_factory().start()
                 self._monitor_modes = modes

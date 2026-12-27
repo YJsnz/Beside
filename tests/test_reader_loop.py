@@ -83,7 +83,8 @@ class ReaderLoopTests(unittest.TestCase):
 
     def test_changed_book_drops_old_trigger(self):
         runtime = Mock()
-        runtime.modes = SimpleNamespace(mode="listen", is_playing=True, awaiting_choice=False)
+        runtime.modes = SimpleNamespace(mode="listen", is_playing=True, is_paused=False,
+                                        awaiting_choice=False, finished=False)
         nfc = Mock()
         nfc.poll.return_value = None
         monitors = []
@@ -97,10 +98,50 @@ class ReaderLoopTests(unittest.TestCase):
         self.addCleanup(loop.close)
         loop.tick()
         monitors[0].triggered.set()
-        runtime.modes = SimpleNamespace(mode="listen", is_playing=True, awaiting_choice=False)
+        runtime.modes = SimpleNamespace(mode="listen", is_playing=True, is_paused=False,
+                                        awaiting_choice=False, finished=False)
         loop.tick()
         monitors[0].stop.assert_called_once()
         runtime.ask.assert_not_called()
+
+    def test_monitor_survives_natural_segment_boundaries(self):
+        fixture = test_reader_runtime.RuntimeTests("test_full_story_and_spoken_answer")
+        fixture.setUp()
+        self.addCleanup(fixture.tearDown)
+        nfc = Mock()
+        nfc.poll.side_effect = [fixture.uids[0]] + [None] * 20
+        monitor = Mock()
+        monitor.start.return_value = monitor
+        monitor.triggered = threading.Event()
+        factory = Mock(return_value=monitor)
+        loop = ReaderLoop(fixture.runtime, nfc, object(), factory, scan_interval=.001)
+        self.addCleanup(loop.close)
+        for _ in range(10):
+            loop.tick()
+        self.assertNotEqual(fixture.runtime.modes.current_segment_id, "pond-1")
+        factory.assert_called_once()
+
+    def test_trigger_at_boundary_advances_before_question(self):
+        fixture = test_reader_runtime.RuntimeTests("test_full_story_and_spoken_answer")
+        fixture.setUp()
+        self.addCleanup(fixture.tearDown)
+        nfc = Mock()
+        nfc.poll.side_effect = [fixture.uids[0]] + [None] * 20
+        monitor = Mock()
+        monitor.start.return_value = monitor
+        monitor.triggered = threading.Event()
+        monitor.chunks.side_effect = lambda **kwargs: Microphone().chunks(**kwargs)
+        answers = []
+        question = fixture.sample["entries"][2]["questions"][0]
+        loop = ReaderLoop(fixture.runtime, nfc, Recognizer(question), lambda: monitor,
+            ask_options={"endpoint_factory": endpoint, "play_answer": lambda flow: answers.append(flow.answer)})
+        self.addCleanup(loop.close)
+        for _ in range(4):
+            loop.tick()
+        self.assertTrue(fixture.runtime.modes.reader.is_finished)
+        monitor.triggered.set()
+        loop.tick()
+        self.assertEqual(len(answers), 1)
 
     def test_follow_capture_advances_only_matching_text(self):
         reader = ModeReader()
