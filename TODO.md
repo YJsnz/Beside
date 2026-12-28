@@ -430,7 +430,7 @@
 
 ### R32 基本脱敏
 
-- [ ] R32-01 服务 · 限制教学投递字段 → 检查消息预览与日志，不含原音、录音地址及无关身份信息。
+- [x] R32-01 服务 · 限制教学投递字段 → 检查消息预览与日志，不含原音、录音地址及无关身份信息。
 
 ### E2E 答疑联调
 
@@ -980,6 +980,7 @@
 | 2026-12-28 | R26-01 | Windows、隔离 PostgreSQL | 通过正式接口验证七天范围、50 条分页、来源与任务结果、跨家庭拒绝和过期游标拒绝。 |
 | 2026-12-28 | R26-02 | Windows、DevEco SDK、Node | 家长 HAP 构建通过，9 项 Node 测试通过。切换孩子、撤权和迟到时间线响应不会显示旧孩子记录。鸿蒙点击未测。 |
 | 2026-12-29 | R03-03 | Windows、隔离 PostgreSQL、DevEco | test_question_answers 通过，验证家长授权、书页原文、版本冲突、草稿不发布和撤权。家长 HAP 构建成功，未进行鸿蒙真机点击。 |
+| 2026-12-29 | R32-01 | Windows、隔离 PostgreSQL、HTTP | test_question_answers、test_serve_privacy 通过。检查通知字段白名单、无正文日志及服务入口关闭访问日志。 |
 | 2026-12-29 | MSG-05 | Windows、隔离 PostgreSQL、HTTP、DevEco | test_question_answers、test_app_dashboard_db 通过，撤回问题授权后旧消息接口拒绝、任务讨论仍可读。双端 HAP 构建成功，后台清理和前台轮询待鸿蒙真机验证。 |
 | 2026-12-29 | MSG-04 | Windows、隔离 PostgreSQL、HTTP、DevEco | test_question_answers 通过，验证教师回复不生成补答或发布知识。教师 HAP 构建成功，含未读通知入口，未做鸿蒙真机点击。 |
 | 2026-12-29 | MSG-03 | Windows、隔离 PostgreSQL、DevEco | test_question_answers 通过，家长按任务或获准问题打开讨论，发送前显示孩子和教师。家长 HAP 构建成功，未做鸿蒙真机点击。 |

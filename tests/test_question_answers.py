@@ -97,6 +97,8 @@ class QuestionAnswerTests(unittest.TestCase):
             VALUES ('delivery','qt','c','f','pack','qg','en','class')""")
         self.assertEqual([q["id"] for q in question_inbox(c, "teacher", "C"*43)["items"]], ["qt"])
         candidates = discussion_candidates(c, "A"*43)["items"]
+        self.assertEqual(set(candidates[0]), {"kind", "source_id", "teacher_id", "nickname",
+                                               "class_name", "title", "question"})
         self.assertEqual({(x["kind"], x["source_id"]) for x in candidates}, {("task", "assign"), ("question", "qt")})
         task_thread = open_discussion(c, "A"*43, "task", "assign", "t")["id"]
         question_thread = open_discussion(c, "A"*43, "question", "qt", "t")["id"]
@@ -104,8 +106,11 @@ class QuestionAnswerTests(unittest.TestCase):
         self.assertEqual(open_discussion(c, "A"*43, "task", "assign", "t")["id"], task_thread)
         self.assertEqual({x["id"] for x in list_discussions(c, "teacher", "C"*43)["items"]},
                          {task_thread, question_thread})
+        for preview in list_discussions(c, "teacher", "C"*43)["items"]:
+            self.assertEqual(set(preview), {"id", "kind", "nickname", "class_name", "title", "unread"})
         self.assertEqual(list_discussions(c, "parent", "B"*43)["items"], [])
-        self.assertEqual(send_message(c, "parent", "A"*43, task_thread, "m1", "谢谢老师")["sequence"], 1)
+        with self.assertNoLogs("app.discussions", level="DEBUG"):
+            self.assertEqual(send_message(c, "parent", "A"*43, task_thread, "m1", "谢谢老师")["sequence"], 1)
         self.assertEqual(send_message(c, "parent", "A"*43, task_thread, "m1", "谢谢老师")["sequence"], 1)
         with self.assertRaises(RuntimeError):
             send_message(c, "parent", "A"*43, task_thread, "m1", "改写")

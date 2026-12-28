@@ -58,8 +58,12 @@
 ~~~powershell
 python -m pip install -r requirements.txt
 python -m pip install -e ../../contracts
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+python -m app.serve
 ~~~
+
+该入口关闭 Uvicorn 访问日志，避免 URL 和查询参数进入日志。部署反向代理时也须
+关闭包含完整 URL 的访问日志，不记录请求正文、授权头或音频地址。业务通知仅返回
+事项类型、显示名、书名和未读数，正文须在重新鉴权后单独读取。
 
 通过环境变量 DATABASE_URL 配置 PostgreSQL 连接串。GET /health/live 检查进程存活，GET /health/ready 执行数据库 SELECT 1。未配置数据库或连接失败时就绪检查返回 503。连接串由部署环境提供，避免写入仓库。
 

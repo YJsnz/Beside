@@ -67,7 +67,8 @@ def _thread(cur, role, account, thread_id, lock=False):
 def discussion_candidates(conn, token):
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         account = _principal(conn, cur, "parent", token)
-        return {"items": [dict(row) for row in _eligible(cur, "parent", account)]}
+        fields = ("kind", "source_id", "teacher_id", "nickname", "class_name", "title", "question")
+        return {"items": [{key: row[key] for key in fields} for row in _eligible(cur, "parent", account)]}
 
 
 def open_discussion(conn, token, kind, source_id, teacher_id):
@@ -111,7 +112,10 @@ def list_discussions(conn, role, token):
                 COALESCE((SELECT sequence FROM discussion_read_positions
                     WHERE discussion_id=%s AND account_id=%s),0)""",
                 (thread["id"], account, thread["id"], account))
-            result.append({"id": thread["id"], **scope, "unread": cur.fetchone()["unread"]})
+            # Notification previews contain no message body, raw question, or family identifiers.
+            result.append({"id": thread["id"], "kind": scope["kind"], "nickname": scope["nickname"],
+                           "class_name": scope["class_name"], "title": scope["title"],
+                           "unread": cur.fetchone()["unread"]})
         return {"items": result}
 
 

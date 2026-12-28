@@ -81,7 +81,12 @@ def _questions(cur, role, account, question_id=None):
 def question_inbox(conn, role, token):
     with conn.transaction(), conn.cursor() as cur:
         account = _principal(conn, cur, role, token)
-        return {"items": _questions(cur, role, account)}
+        items = _questions(cur, role, account)
+        # The application needs the book page and display name, not internal family or pack IDs.
+        for item in items:
+            item.pop("childId", None)
+            item.pop("packId", None)
+        return {"items": items}
 
 
 def submit_answer(conn, role, token, question_id, expected_revision, answer, quote):
