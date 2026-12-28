@@ -54,6 +54,10 @@ from .sync.history_encouragement import EncouragementClient, IdleEncouragements
 from .sync.practice_replies import PracticeReplyClient, IdlePracticeReplies
 from .sync.practice_capture import (PracticeCaptureClient, PracticeOutbox,
                                     capture_authorized_clip, transcript_summary)
+from .sync.family_voice import FamilyVoiceClient, FamilyVoiceSession, record_clip
+from .speech.follow_capture import FollowCapture
+from .speech.endpoint import EndpointConfig, SpeechEndpoint
+from .speech.reading_alignment import normalize
 
 
 def device_token():
@@ -279,6 +283,7 @@ def run_session(runtime, nfc, recognizer, monitor_factory, stop, *, child_id=Non
                 dynamic_client=None, follow_microphone=None, commands=None, speak_source=None,
                 idle_reminders=None, idle_encouragements=None, idle_practice_replies=None,
                 practice_outbox=None, practice_clip=None,
+                family_voice=None, voice_confirm=None, voice_capture=None,
                 on_status=lambda *_: None):
     """Own the reader loop. Only status codes, never questions or UIDs, leave it."""
     def announce_source(label, *, initial=False):
@@ -313,6 +318,7 @@ def run_session(runtime, nfc, recognizer, monitor_factory, stop, *, child_id=Non
 
     loop = ReaderLoop(runtime, nfc, recognizer, monitor_factory, dynamic_client=dynamic_client,
                       ask_options={"cancel": stop}, follow_microphone=follow_microphone, on_event=event)
+    offered_modes = None
     try:
         if child_id is not None:
             runtime.select_child(child_id)
@@ -376,6 +382,23 @@ def run_session(runtime, nfc, recognizer, monitor_factory, stop, *, child_id=Non
                     raise
                 on_status("access", "revoked")
                 continue
+            modes = runtime.modes
+            if family_voice is not None:
+                if modes is not None and modes.finished and modes is not offered_modes and runtime.access:
+                    offered_modes = modes
+                    loop._stop_monitor()
+                    loop._stop_follow()
+                    modes.reader.finish()
+                    try:
+                        family_voice.offer(runtime.child_id, modes.session_id, runtime.access.binding.profile_id,
+                                           voice_confirm, voice_capture)
+                    except Exception:
+                        on_status("family_voice", "invitation_unavailable")
+                try:
+                    if family_voice.tick():
+                        on_status("family_voice", "delivered")
+                except Exception:
+                    on_status("family_voice", "delivery_pending")
             if idle_reminders is not None and runtime.modes is None and runtime.source_label is None:
                 if idle_reminders.tick(runtime.child_id, idle=True):
                     on_status("reminder", "processed")
@@ -388,6 +411,8 @@ def run_session(runtime, nfc, recognizer, monitor_factory, stop, *, child_id=Non
             if not count:
                 stop.wait(.01)
     finally:
+        if family_voice is not None:
+            family_voice.clear()
         loop.close()
 
 
@@ -457,6 +482,7 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
         practice_replies = None
         practice_outbox = None
         practice_clip = None
+        family_voice = voice_confirm = voice_capture = None
         receipt_path = settings.state_dir / "reminder-receipts.sqlite3"
         if settings.sync_interval_seconds is not None and tts is not None:
             inbox = ReminderInbox(receipt_path, replica)
@@ -485,6 +511,36 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
                         access.grants(), child, cid, AlsaStreamingInput(settings.audio_input),
                         lambda text: play_source_prompt(tts, text, device=settings.audio_output,
                                                         output_factory=output_factory), cancel)
+                microphone = AlsaStreamingInput(settings.audio_input)
+
+                def voice_identity():
+                    modes, current = runtime.modes, runtime.access
+                    if modes is None or not modes.finished or current is None:
+                        return None
+                    if not any(g.grant_id == current.grant_id and g.binding == current.binding for g in access.grants()):
+                        return None
+                    return runtime.child_id, modes.session_id
+
+                family_voice = FamilyVoiceSession(FamilyVoiceClient(settings.api_url, device_token), voice_identity)
+
+                def voice_confirm(purpose):
+                    label = "阅读感受" if purpose == "family_voice" else "一个问题"
+                    play_source_prompt(tts, "愿意把" + label + "录给获准的家人听吗？请说愿意或跳过。",
+                                       device=settings.audio_output, output_factory=output_factory)
+                    capture = FollowCapture(recognizer, microphone, endpoint_factory=lambda:
+                        SpeechEndpoint(EndpointConfig(max_speech_ms=3000))).start()
+                    try:
+                        while not capture.done.is_set() and not stop.wait(.05):
+                            pass
+                        if stop.is_set() or capture.error or not capture.text:
+                            return False
+                        return normalize(capture.text) in ("愿意", "我愿意", "可以", "好")
+                    finally:
+                        capture.close()
+
+                def voice_capture():
+                    play_source_prompt(tts, "开始录音。", device=settings.audio_output, output_factory=output_factory)
+                    return record_clip(microphone, stop)
             practice_replies = IdlePracticeReplies(settings.state_dir / "practice-reply-receipts.sqlite3",
                 settings.scope, access, PracticeReplyClient(settings.api_url, device_token),
                 lambda pcm: play_practice_clip(pcm, device=settings.audio_output, output_factory=output_factory))
@@ -526,6 +582,7 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
             idle_encouragements=encouragements,
             idle_practice_replies=practice_replies,
             practice_outbox=practice_outbox, practice_clip=practice_clip,
+            family_voice=family_voice, voice_confirm=voice_confirm, voice_capture=voice_capture,
             speak_source=(lambda text: play_source_prompt(tts, text, device=settings.audio_output,
                            output_factory=output_factory)) if tts is not None else None,
             commands=commands, on_status=on_status)
