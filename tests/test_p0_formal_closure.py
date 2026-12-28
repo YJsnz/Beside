@@ -48,11 +48,20 @@ class FormalClosureTests(unittest.TestCase):
                        (ctx["family_id"],))
         f.conn.execute("INSERT INTO child_access VALUES ('member',%s,%s,'guardian')",
                        (ctx["child_id"], ctx["family_id"]))
-        with tempfile.TemporaryDirectory() as directory:
-            archive = Path(directory) / "sample.zip"
-            build_sample(output_path=archive)
-            with zipfile.ZipFile(archive) as z:
-                manifest = json.loads(z.read("manifest.json"))
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        archive = root / "sample.zip"
+        build_sample(output_path=archive)
+        assets = root / "assets"
+        assets.mkdir()
+        with zipfile.ZipFile(archive) as z:
+            manifest = json.loads(z.read("manifest.json"))
+            for asset in manifest["assets"]:
+                (assets / asset["sha256"]).write_bytes(z.read(asset["path"]))
+        env = patch.dict(os.environ, {"BESIDE_ASSET_STORE": str(assets)})
+        env.start()
+        self.addCleanup(env.stop)
         pack, _ = f._insert_pack(manifest=manifest)
         login = f.client.post("/v1/auth/parent/login",
                               json={"auth_subject": "parent-test", "password": "test-password"})
@@ -83,11 +92,32 @@ class FormalClosureTests(unittest.TestCase):
         self.assertEqual(f.conn.execute(
             "SELECT end_date::text FROM family_plan_revisions WHERE family_plan_id=%s AND revision=%s",
             (plans[0]["id"], plans[0]["revision"])).fetchone()[0], body["end_date"])
+        if os.getenv("BESIDE_P0_K1_SSH"):
+            from p0_board_transport import run_board_probe
+            run_board_probe(os.environ["BESIDE_P0_K1_SSH"], root, ctx, manifest, family=True)
+            self.assertEqual(f.conn.execute(
+                "SELECT status FROM family_plan_deliveries WHERE family_plan_id=%s AND revision=%s",
+                (current["id"], current["revision"])).fetchone()[0], "ready")
         def transport(method, url, headers, body, timeout):
             u = urlsplit(url)
             path = u.path + ("?" + u.query if u.query else "")
             r = f.client.request(method, path, headers=headers, content=body)
             return FakeResponse(r.status_code, r.content, r.headers)
+        from types import SimpleNamespace
+        from device.reader import serve
+        from device.reader.library.delivery_ack import DeliveryAckClient
+        settings = SimpleNamespace(api_url="https://example.invalid", state_dir=root,
+            replica_path=root / "replica.sqlite", library_root=root / "library",
+            scope=ctx["binding_id"], voice_id=manifest["narrationId"])
+        with patch.object(serve, "ChangePullClient", side_effect=lambda url, token: ChangePullClient(url, token, transport=transport)), \
+             patch.object(serve, "PackManifestClient", side_effect=lambda url, token: PackManifestClient(url, token, transport=transport)), \
+             patch.object(serve, "AssetDownloader", side_effect=lambda url, token: AssetDownloader(url, token, transport=transport)), \
+             patch.object(serve, "DeliveryAckClient", side_effect=lambda url, token: DeliveryAckClient(url, token, transport=transport)):
+            self.assertEqual(serve.prepare_authorized_packs(settings, lambda: ctx["token"]), 1)
+            self.assertEqual(serve.prepare_authorized_packs(settings, lambda: ctx["token"]), 1)
+        self.assertEqual(f.conn.execute(
+            "SELECT status FROM family_plan_deliveries WHERE family_plan_id=%s AND revision=%s",
+            (current["id"], current["revision"])).fetchone()[0], "ready")
         replica = SyncReplica(":memory:", scope=ctx["binding_id"])
         self.addCleanup(replica.close)
         pull = ChangePullClient("https://example.invalid", lambda: ctx["token"], transport=transport)
@@ -97,14 +127,18 @@ class FormalClosureTests(unittest.TestCase):
         self.assertIsNotNone(grant.binding.family_delivery_id)
         journal = ReadingJournal(":memory:")
         self.addCleanup(journal.close)
+        journal.started(ctx["profile_id"], "ready-session", pack,
+                        family_delivery_id=grant.binding.family_delivery_id, local_grant_id=grant.grant_id)
+        view = AuthorizedJournalView(journal, access)
+        uploader = ReadingHttpsClient("https://example.invalid", lambda: ctx["token"], transport=transport)
+        self.assertTrue(uploader.sync_once(view).acknowledged)
         journal.started(ctx["profile_id"], "offline-session", pack,
                         family_delivery_id=grant.binding.family_delivery_id, local_grant_id=grant.grant_id)
         cancelled = f.client.request("DELETE", path, headers=headers,
                                      json={"expected_revision": current["revision"]})
         self.assertEqual(cancelled.status_code, 200, cancelled.text)
         view = AuthorizedJournalView(journal, access)
-        result = ReadingHttpsClient("https://example.invalid", lambda: ctx["token"],
-                                   transport=transport).sync_once(view)
+        result = uploader.sync_once(view)
         self.assertFalse(result.acknowledged)
         self.assertTrue(result.preserved)
         pull.pull_once(replica)

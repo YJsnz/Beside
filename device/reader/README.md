@@ -50,7 +50,7 @@
 
 先运行 `python3 -m device.reader.serve --config /path/device.local.json --check` 检查已授权书包、音色标识和识别模型文件。随后用 `--run` 开启设备。可加 `--control-stdin`，在本地终端输入 `listen`、`follow`、`pause`、`resume` 或 `stop`。跟读需要每段对应一句的书包。有历史进度时自动续读。NFC 断线会退避重试。 同书有多个授权来源时，使用 source_next、source_previous、source_confirm、source_cancel 选择或取消。终端显示来源类型和序号，确认时重新核对授权。
 
-首次接入时，设置 `api_url`、设备凭据环境变量 `BESIDE_DEVICE_TOKEN`，并令 `scope` 等于设备绑定 ID。运行同一入口的 `--prepare` 刷新自由阅读授权并下载、校验和安装对应书包，再执行 `--check`。只刷新授权可用 `--sync`。准备须单进程执行，失败保留已安装版本及可续传缓存。授权到期后拒绝阅读。
+首次接入时，设置 `api_url`、设备凭据环境变量 `BESIDE_DEVICE_TOKEN`，并令 `scope` 等于设备绑定 ID。运行同一入口的 `--prepare` 刷新阅读授权并下载、校验和安装对应书包。家庭计划书包校验成功后向服务端确认该次投递就绪，确认失败可重新执行。再执行 `--check`。只刷新授权可用 `--sync`。准备须单进程执行，失败保留已安装版本及可续传缓存。授权到期后拒绝阅读。
 
 同步副本须由可信认证流程按[阅读授权约定](sync/README.md)提供。自由阅读、家庭计划和班级任务来源已接入宿主，同书多来源需明确选择。启动前需配置已选孩子或扫描身份卡。默认离线使用已审核录音及可复用正文。配置 `api_url` 并通过环境变量 `BESIDE_DEVICE_TOKEN` 提供设备凭据后，可请求在线答案。只有已核验授权与音色一致的本地模型才配置 `tts`，字段为 `python`、`model_dir`、`speaker`、`voice_id`。现有 Sherpa 适配器使用 AISHELL-3 格式。配置 `remote_voice: true` 可启用同音色远程回答，须同时配置 `api_url`。设备仅在书包音色与 `voice_id` 一致时请求票据。播放器优先使用审核录音及正文，缺少音频时使用本次动态回答票据流式合成。完整流可在有界内存中复用，每次复用仍须重新问答取得票据。没有票据时可使用已配置的同音色本地模型。网络失败或断流会停止播放，未完成的音频不会缓存。
 

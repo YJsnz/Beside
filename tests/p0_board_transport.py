@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone
 import ipaddress
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -9,7 +10,7 @@ import threading
 import time
 
 
-def run_board_probe(host, root, context, manifest):
+def run_board_probe(host, root, context, manifest, *, family=False):
     import uvicorn
     from app.main import app
     from cryptography import x509
@@ -57,10 +58,14 @@ def run_board_probe(host, root, context, manifest):
         if not re.fullmatch(r"/tmp/beside-p0-[A-Za-z0-9]{6}", candidate):
             raise RuntimeError("板端临时目录不符合预期")
         remote = candidate
-        archive = subprocess.check_output(["git", "archive", "HEAD"])
+        tree = os.getenv("BESIDE_P0_SOURCE_TREE", "HEAD")
+        if tree != "HEAD" and not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", tree):
+            raise ValueError("测试源码须为 Git 树对象")
+        archive = subprocess.check_output(["git", "archive", tree])
         ssh("tar -x -C " + remote, input=archive)
         subprocess.run(["scp", "-q", str(certfile), host + ":" + remote + "/cert.pem"], check=True)
-        probe = Path(__file__).parent / "hardware" / "formal_closure_probe.py"
+        name = "family_prepare_probe.py" if family else "formal_closure_probe.py"
+        probe = Path(__file__).parent / "hardware" / name
         ssh("cat > " + remote + "/probe.py", input=probe.read_bytes())
         scenario = probe.with_name("reading_scenario.py")
         ssh("cat > " + remote + "/reading_scenario.py", input=scenario.read_bytes())

@@ -28,6 +28,7 @@ from .library.pack_client import PackManifestClient, PackClientError
 from .library.asset_download import AssetDownloader
 from .library.download_install import DownloadInstallError
 from .library.free_prepare import FreePackPreparer
+from .library.delivery_ack import DeliveryAckClient
 from .loop import ReaderLoop
 from .runtime import ReaderRuntime
 from .session.card_registry import CardRegistry
@@ -220,7 +221,7 @@ def upload_reading_batch(settings, token_provider):
 
 
 def prepare_authorized_packs(settings, token_provider):
-    """Refresh grants, then prepare each authorized free-reading pack."""
+    """Refresh grants, install verified packs and acknowledge family deliveries."""
     sync_authorizations(settings, token_provider)
     settings.state_dir.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
@@ -230,8 +231,12 @@ def prepare_authorized_packs(settings, token_provider):
         preparer = FreePackPreparer(PackManifestClient(settings.api_url, token_provider),
             AssetDownloader(settings.api_url, token_provider), PackInstaller(settings.library_root),
             settings.state_dir / "asset-cache", voice_id=settings.voice_id, temp_dir=settings.state_dir)
+        ack = DeliveryAckClient(settings.api_url, token_provider)
         for grant in grants:
             preparer.prepare(grant.binding)
+            binding = grant.binding
+            if binding.family_delivery_id is not None:
+                ack.acknowledge_delivery(binding.family_delivery_id, binding.profile_id, binding.pack_id)
         return len(grants)
 
 
