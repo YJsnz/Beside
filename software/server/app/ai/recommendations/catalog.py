@@ -20,9 +20,10 @@ def recommendation_catalog(conn, token, child):
         rows = cur.fetchall()
         items = []
         for pack, key, raw, digest, category, count, last in rows:
-            _verify_publication_manifest({"manifest_key": key, "manifest_bytes": raw, "manifest_sha256": digest})
+            segment_ids = _verify_publication_manifest({"manifest_key": key, "manifest_bytes": raw, "manifest_sha256": digest})
             manifest = json.loads(bytes(raw))
             duration = 0
+            segment_durations = []
             complete = True
             for segment in manifest["segments"]:
                 audio = segment.get("audio", {})
@@ -31,8 +32,11 @@ def recommendation_catalog(conn, token, child):
                     complete = False
                     break
                 duration += end - start
+                segment_durations.append(end - start)
             items.append({"packId": pack, "title": str(manifest.get("title") or pack),
                           "language": str(manifest.get("language") or ""),
                           "category": category, "durationMs": duration if complete else None,
+                          "segmentDurations": segment_durations if complete else [],
+                          "segmentIds": list(segment_ids),
                           "readCount": int(count), "lastReadAt": last.isoformat() if last else None})
         return {"items": items}

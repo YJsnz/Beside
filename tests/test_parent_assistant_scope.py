@@ -92,6 +92,22 @@ class AssistantScopeTests(unittest.TestCase):
                     self.assertTrue(all(item["durationMs"] == 3000 for item in catalog.json()["items"]))
                     self.assertEqual(client.get("/v1/children/one/recommendations/catalog",
                         headers={"Authorization": "Bearer " + "C" * 43}).status_code, 403)
+                    class Selector(FakeProvider):
+                        async def generate(self, messages, **kwargs):
+                            return {"text": '{"ids":["pack","own"]}'}
+                    today = datetime.now(timezone.utc).date().isoformat()
+                    draft_body = {"requestId": "draft1", "startDate": today, "endDate": today, "dailyMinutes": 5}
+                    draft_path = "/v1/children/one/recommendations/drafts"
+                    auth = {"Authorization": "Bearer " + "A" * 43}
+                    with patch("app.ai.recommendations.routes.DeepSeekTextProvider", Selector):
+                        draft = client.post(draft_path, headers=auth, json=draft_body)
+                        self.assertEqual(draft.status_code, 200, draft.text)
+                        self.assertEqual({x["packId"] for x in draft.json()["items"]}, {"pack", "own"})
+                        replay = client.post(draft_path, headers=auth, json=draft_body)
+                        self.assertEqual(replay.json(), draft.json())
+                        conflict = client.post(draft_path, headers=auth, json={**draft_body, "dailyMinutes": 6})
+                        self.assertEqual(conflict.status_code, 409)
+                    self.assertEqual(c.execute("SELECT count(*) FROM family_plans").fetchone()[0], 0)
                     created = client.post("/v1/children/one/assistant/sessions",
                         headers={"Authorization": "Bearer " + "A" * 43}).json()["id"]
                     turn_path = "/v1/children/one/assistant/sessions/" + created + "/turns"
