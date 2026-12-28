@@ -9,9 +9,10 @@ from starlette.concurrency import run_in_threadpool
 from .service import publish_task, cancel_task, revise_task, TaskDenied, TaskConflict, DashboardUnauthorized
 from ..plans.routes import _read_limited_body, _BodyTooLarge, _unique_object, _reject_constant
 import json
-from pydantic import BaseModel, ConfigDict, StrictInt
+from pydantic import BaseModel, ConfigDict, StrictInt, Field
 from .tiers import list_tiers, save_tier, task_evidence, tier_advice
 from .groups import regroup, group_history
+from .capacity import task_capacity
 
 router = APIRouter()
 
@@ -33,6 +34,13 @@ class GroupBody(BaseModel):
     tierRevision: StrictInt
     segmentIds: list[str]
     reason: str
+
+
+class CapacityBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    assignmentId: str = Field(max_length=100)
+    days: list[str] = Field(min_length=1, max_length=31)
+    dailyMinutes: StrictInt
 
 
 def _tier_operation(authorization, operation, *args):
@@ -86,6 +94,12 @@ async def post_group(task_id: str, body: GroupBody, authorization: str | None = 
 @router.get("/v1/teacher/tasks/{task_id}/groups")
 async def get_groups(task_id: str, authorization: str | None = Header(default=None)):
     return await run_in_threadpool(_tier_operation, authorization, group_history, task_id)
+
+
+@router.post("/v1/teacher/tasks/{task_id}/revisions/{revision}/capacity")
+async def post_capacity(task_id: str, revision: int, body: CapacityBody, authorization: str | None = Header(default=None)):
+    return await run_in_threadpool(_tier_operation, authorization, task_capacity, task_id, revision,
+                                   body.assignmentId, body.days, body.dailyMinutes)
 
 
 def _publish(token, data):

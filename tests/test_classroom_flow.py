@@ -445,6 +445,15 @@ class ClassroomFlowTests(unittest.TestCase):
             old_assignment = self.f.conn.execute("SELECT id FROM assignments WHERE task_id=%s AND status='pending'",
                                                  (task_id,)).fetchone()[0]
             selected_segments = [manifest["segments"][0]["segmentId"]]
+            capacity_path = "/v1/teacher/tasks/" + task_id + "/revisions/1/capacity"
+            capacity_body = {"assignmentId": old_assignment, "days": [today], "dailyMinutes": 1}
+            capacity = self.f.client.post(capacity_path, headers=teacher, json=capacity_body)
+            self.assertEqual(capacity.status_code, 200, capacity.text)
+            self.assertEqual(capacity.json()["overflowMs"], 0)
+            self.assertTrue(capacity.json()["days"][0]["spans"])
+            self.assertEqual(self.f.client.post(capacity_path, headers=parent, json=capacity_body).status_code, 401)
+            self.assertEqual(self.f.client.post(capacity_path, headers=teacher,
+                json=dict(capacity_body, days=[today, today])).status_code, 400)
             grouped = self.f.client.post("/v1/teacher/tasks/" + task_id + "/groups", headers=teacher,
                 json={"requestKey": "device-group", "sourceRevision": 1, "assignmentIds": [old_assignment],
                       "tier": "advanced", "tierRevision": 1, "segmentIds": selected_segments, "reason": "调整页段"})
