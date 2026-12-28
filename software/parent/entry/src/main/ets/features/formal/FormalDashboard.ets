@@ -71,6 +71,20 @@ class ReportEvidence {
 class ReportSuggestion { metric: string = ''; advice: string = ''; }
 class Interpretation { evidence: ReportEvidence = new ReportEvidence(); insufficient: boolean = true; suggestions: ReportSuggestion[] = []; }
 class WeekBody { week: string = ''; }
+class RecommendationBook { packId: string = ''; title: string = ''; segmentIds: string[] = []; }
+class RecommendationCatalog { items: RecommendationBook[] = []; }
+class Suggestion {
+  id: string = ''; packId: string = ''; segmentIds: string[] = []; reason: string = ''; status: string = '';
+  startDate: string = ''; endDate: string = ''; dailyMinutes: number = 0; planId: string | null = null;
+}
+class SuggestionBatch { batchId: string | null = null; items: Suggestion[] = []; }
+class SuggestionBody {
+  requestId: string = ''; startDate: string = ''; endDate: string = ''; dailyMinutes: number = 0;
+}
+class ConfirmSuggestionBody {
+  startDate: string = ''; endDate: string = ''; dailyMinutes: number = 0; segmentIds: string[] = [];
+}
+class PlanResult { planId: string = ''; }
 class QuestionItem {
   id: string = ''; childId: string = ''; nickname: string = ''; title: string = '';
   segmentId: string = ''; page: number = 0; sourceText: string = ''; question: string = '';
@@ -199,6 +213,17 @@ export struct FormalDashboard {
   private assistantPendingBody: string = '';
   private assistantPendingPack: string = '';
   private assistantGeneration: number = 0;
+  @State recommendationBooks: RecommendationBook[] = [];
+  @State suggestions: Suggestion[] = [];
+  @State recommendationStart: string = '';
+  @State recommendationEnd: string = '';
+  @State recommendationDaily: string = '15';
+  @State suggestionEdit: string = '';
+  @State suggestionSegments: string[] = [];
+  @State suggestionConfirm: boolean = false;
+  @State suggestionDiscard: string = '';
+  private suggestionRequest: string = '';
+  private recommendationGeneration: number = 0;
   private token: string = '';
   private endpoint: string = '';
   private requestKey: string = '';
@@ -210,6 +235,7 @@ export struct FormalDashboard {
   onVisibilityChanged(): void {
     if (!this.foreground) {
       this.clearDiscussionCache(); this.clearInvitation(); this.clearCategory(); this.clearWeekly(); this.clearAssistant();
+      this.clearRecommendations();
     }
     else if (this.signedIn && !this.busy) { this.reload(); }
   }
@@ -235,7 +261,7 @@ export struct FormalDashboard {
   }
   aboutToDisappear(): void {
     this.active = false; clearInterval(this.timer); this.token = ''; this.password = '';
-    this.clearInvitation(); this.clearAssistant(); this.clearCategory(); this.clearWeekly();
+    this.clearInvitation(); this.clearAssistant(); this.clearCategory(); this.clearWeekly(); this.clearRecommendations();
     this.clearDiscussionCache(); this.questionItems = [];
   }
 
@@ -244,7 +270,8 @@ export struct FormalDashboard {
     try {
       const options: http.HttpRequestOptions = {
         method: method, connectTimeout: 5000,
-        readTimeout: path.endsWith('/turns') || path.endsWith('/report-interpretation') ? 25000 : 10000,
+        readTimeout: path.endsWith('/turns') || path.endsWith('/report-interpretation') ||
+          path.endsWith('/recommendations/drafts') ? 25000 : 10000,
         header: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + this.token, 'Idempotency-Key': key },
         extraData: body
       };
@@ -253,6 +280,7 @@ export struct FormalDashboard {
         if (result.responseCode === 401) {
           this.token = ''; this.signedIn = false; this.data = new Dashboard(); this.clearDiscussionCache();
           this.clearAssistant(); this.clearCategory(); this.clearWeekly(); this.clearInvitation();
+          this.clearRecommendations();
           try { await clearSession(this.role); } catch (e) { this.message = '安全存储清理失败'; }
         }
         if (result.responseCode === 403) { throw new Error('当前账号没有操作权限'); }
@@ -279,6 +307,9 @@ export struct FormalDashboard {
     this.selected = selectionIndex(ids, oldId || '');
     if (this.role === 'parent') {
       const child = next.children[this.selected];
+      if ((child ? child.id : '') !== (oldId || '')) {
+        this.clearAssistant(); this.clearCategory(); this.clearWeekly(); this.clearRecommendations();
+      }
       if (!sameTimelineChild(this.active, child ? child.id : '', oldId || '')) {
         this.timelineExtra = []; this.timelineLoaded = false;
       }
@@ -346,6 +377,9 @@ export struct FormalDashboard {
     catch (e) { this.clearDiscussionCache(); this.message = e instanceof Error ? e.message : '刷新失败'; }
     finally { this.busy = false; }
     if (this.tab === 7 && this.role === 'parent' && this.foreground && this.signedIn) { await this.assistantList(); }
+    if (this.tab === 8 && this.role === 'parent' && this.foreground && this.signedIn && !this.suggestionEdit) {
+      await this.loadRecommendations();
+    }
   }
 
   clearCategory(): void {
@@ -449,6 +483,116 @@ export struct FormalDashboard {
     const metric = this.interpretation.evidence.metrics.find((m: EvidenceMetric) => m.id === id);
     if (!metric) { return ''; }
     return metric.unit === 'ms' ? Math.round(metric.value / 60000) + ' 分钟' : metric.value + ' 次';
+  }
+
+  clearRecommendations(): void {
+    this.recommendationGeneration++; this.recommendationBooks = []; this.suggestions = [];
+    this.recommendationStart = ''; this.recommendationEnd = ''; this.recommendationDaily = '15';
+    this.suggestionEdit = ''; this.suggestionSegments = []; this.suggestionConfirm = false;
+    this.suggestionDiscard = ''; this.suggestionRequest = '';
+  }
+
+  async loadRecommendations(): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (this.busy || !child) { return; }
+    this.busy = true; this.message = '';
+    const generation = this.recommendationGeneration;
+    try {
+      const path = '/v1/children/' + encodeURIComponent(child.id) + '/recommendations';
+      const catalog = JSON.parse(await this.request(path + '/catalog', http.RequestMethod.GET)) as RecommendationCatalog;
+      const batch = JSON.parse(await this.request(path + '/drafts', http.RequestMethod.GET)) as SuggestionBatch;
+      if (!Array.isArray(catalog.items) || !Array.isArray(batch.items)) { throw new Error('推荐格式错误'); }
+      if (!this.foreground || generation !== this.recommendationGeneration ||
+        !sameTimelineChild(this.active, this.data.children[this.selected]?.id || '', child.id)) { return; }
+      this.recommendationBooks = catalog.items; this.suggestions = batch.items;
+      if (!this.recommendationStart) {
+        this.recommendationStart = new Date().toISOString().slice(0, 10);
+        this.recommendationEnd = this.recommendationStart;
+      }
+    } catch (e) { this.message = e instanceof Error ? e.message : '加载推荐失败'; }
+    finally { this.busy = false; }
+  }
+
+  validRecommendation(): boolean {
+    const minutes = Number(this.recommendationDaily);
+    const days = (new Date(this.recommendationEnd + 'T00:00:00Z').getTime() -
+      new Date(this.recommendationStart + 'T00:00:00Z').getTime()) / 86400000;
+    return validPlanRange(this.recommendationStart, this.recommendationEnd) &&
+      this.recommendationStart >= new Date().toISOString().slice(0, 10) && days < 30 &&
+      /^\d+$/.test(this.recommendationDaily) && minutes >= 1 && minutes <= 120;
+  }
+
+  async generateRecommendations(): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (this.busy || !child || !this.validRecommendation()) { return; }
+    if (!this.suggestionRequest) {
+      this.suggestionRequest = Date.now().toString() + '-' + Math.floor(Math.random() * 1000000).toString();
+    }
+    const body = new SuggestionBody(); body.requestId = this.suggestionRequest;
+    body.startDate = this.recommendationStart; body.endDate = this.recommendationEnd;
+    body.dailyMinutes = Number(this.recommendationDaily);
+    this.busy = true; this.message = '';
+    const generation = this.recommendationGeneration;
+    try {
+      const path = '/v1/children/' + encodeURIComponent(child.id) + '/recommendations/drafts';
+      const batch = JSON.parse(await this.request(path, http.RequestMethod.POST, JSON.stringify(body))) as SuggestionBatch;
+      if (!Array.isArray(batch.items)) { throw new Error('推荐格式错误'); }
+      if (!this.foreground || generation !== this.recommendationGeneration) { return; }
+      this.suggestions = batch.items; this.suggestionRequest = '';
+      this.message = batch.items.length ? '推荐草稿已生成，请检查后确认' : '当前没有符合时长的绘本';
+    } catch (e) { this.message = '生成尚未确认，可重试同一请求'; }
+    finally { this.busy = false; }
+  }
+
+  editSuggestion(s: Suggestion): void {
+    this.suggestionEdit = s.id; this.suggestionSegments = s.segmentIds.slice();
+    this.recommendationStart = s.startDate; this.recommendationEnd = s.endDate;
+    this.recommendationDaily = s.dailyMinutes.toString(); this.suggestionConfirm = false; this.suggestionDiscard = '';
+  }
+
+  async confirmSuggestion(s: Suggestion): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (this.busy || !child || !this.validRecommendation() || !this.suggestionSegments.length) { return; }
+    const body = new ConfirmSuggestionBody(); body.startDate = this.recommendationStart;
+    body.endDate = this.recommendationEnd; body.dailyMinutes = Number(this.recommendationDaily);
+    body.segmentIds = this.suggestionSegments.slice(); this.busy = true; this.message = '';
+    const generation = this.recommendationGeneration;
+    try {
+      const path = '/v1/children/' + encodeURIComponent(child.id) + '/recommendations/' + encodeURIComponent(s.id) + '/confirm';
+      const result = JSON.parse(await this.request(path, http.RequestMethod.POST, JSON.stringify(body))) as PlanResult;
+      if (!result.planId) { throw new Error('计划响应格式错误'); }
+      if (!this.foreground || generation !== this.recommendationGeneration) { return; }
+      s.status = 'confirmed'; s.planId = result.planId; this.suggestions = this.suggestions.slice();
+      this.suggestionEdit = ''; this.suggestionConfirm = false; this.message = '家庭计划已建立';
+    } catch (e) { this.message = e instanceof Error ? e.message : '确认失败，可重试'; }
+    finally { this.busy = false; }
+  }
+
+  async discardSuggestion(s: Suggestion): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (this.busy || !child) { return; }
+    this.busy = true; this.message = '';
+    const generation = this.recommendationGeneration;
+    try {
+      const path = '/v1/children/' + encodeURIComponent(child.id) + '/recommendations/' + encodeURIComponent(s.id) + '/discard';
+      await this.request(path, http.RequestMethod.POST);
+      if (!this.foreground || generation !== this.recommendationGeneration) { return; }
+      s.status = 'discarded'; this.suggestions = this.suggestions.slice(); this.suggestionDiscard = '';
+      this.message = '草稿已放弃';
+    } catch (e) { this.message = e instanceof Error ? e.message : '放弃失败'; }
+    finally { this.busy = false; }
+  }
+
+  recommendationTitle(id: string): string {
+    return this.recommendationBooks.find((b: RecommendationBook) => b.packId === id)?.title || id;
+  }
+
+  toggleSuggestionSegment(s: Suggestion, id: string): void {
+    const selected = this.suggestionSegments.slice();
+    const index = selected.indexOf(id);
+    if (index >= 0) { selected.splice(index, 1); } else { selected.push(id); }
+    this.suggestionSegments = s.segmentIds.filter((segment: string) => selected.indexOf(segment) >= 0);
+    this.suggestionConfirm = false;
   }
 
   clearAssistant(): void {
@@ -965,6 +1109,7 @@ export struct FormalDashboard {
       this.clearDiscussionCache(); this.questionItems = []; this.draftId = ''; this.revokeQuestionId = '';
       this.clearCategory(); this.categoryWeek = ''; this.clearWeekly(); this.weeklyWeek = ''; this.weeklyFilter = 'all';
       this.clearAssistant();
+      this.clearRecommendations();
       this.token = ''; this.password = ''; this.signedIn = false; this.data = new Dashboard();
       this.selected = 0; this.tab = 0; this.confirm = false; this.requestKey = ''; this.busy = false;
       this.editPlanId = ''; this.cancelPlanId = '';
@@ -1204,6 +1349,8 @@ export struct FormalDashboard {
               if (this.tab === 6) { this.loadWeekly(this.weeklyWeek || this.data.weekStart); }
               this.clearAssistant();
               if (this.tab === 7) { this.assistantList(); }
+              this.clearRecommendations();
+              if (this.tab === 8) { this.loadRecommendations(); }
             })
         }, (c: Child, i: number) => c.id + ':' + (i === this.selected).toString())
         if (this.data.children.length === 0) {
@@ -1258,6 +1405,69 @@ export struct FormalDashboard {
         }
       }
     }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 })
+  }
+  @Builder
+  Recommendations() {
+    Column({ space: 10 }) {
+      this.Title('智能选书计划')
+      Text('按孩子的阅读记录推荐已授权绘本。检查草稿后才会建立家庭计划。')
+        .fontSize(13).fontColor(MUTED)
+      if (!this.suggestionEdit) {
+        Text('开始与结束日期，格式 YYYY-MM-DD，最多 30 天').fontSize(13).fontColor(MUTED)
+        TextInput({ text: this.recommendationStart, placeholder: '开始日期' }).enabled(!this.busy)
+          .onChange((v: string) => { this.recommendationStart = v.trim(); this.suggestionRequest = ''; })
+        TextInput({ text: this.recommendationEnd, placeholder: '结束日期' }).enabled(!this.busy)
+          .onChange((v: string) => { this.recommendationEnd = v.trim(); this.suggestionRequest = ''; })
+        TextInput({ text: this.recommendationDaily, placeholder: '每日分钟数' }).type(InputType.Number).enabled(!this.busy)
+          .onChange((v: string) => { this.recommendationDaily = v.trim(); this.suggestionRequest = ''; })
+        Button('生成推荐草稿').backgroundColor(ACCENT).fontColor(Color.White)
+          .enabled(!this.busy && this.validRecommendation()).onClick(() => { this.generateRecommendations(); })
+        ForEach(this.suggestions, (s: Suggestion) => {
+          Column({ space: 6 }) {
+            Text(this.recommendationTitle(s.packId)).fontSize(17).fontColor(INK)
+            Text(s.reason).fontSize(13).fontColor(MUTED)
+            Text(s.startDate + ' 至 ' + s.endDate + ' · 每日 ' + s.dailyMinutes + ' 分钟')
+              .fontSize(13).fontColor(MUTED)
+            if (s.status === 'draft') {
+              Button('调整草稿').enabled(!this.busy).onClick(() => { this.editSuggestion(s); })
+              if (this.suggestionDiscard === s.id) {
+                Button('确认放弃').enabled(!this.busy).onClick(() => { this.discardSuggestion(s); })
+                Button('保留草稿').onClick(() => { this.suggestionDiscard = ''; })
+              } else {
+                Button('放弃草稿').enabled(!this.busy).onClick(() => { this.suggestionDiscard = s.id; })
+              }
+            } else {
+              Text(s.status === 'confirmed' ? '已建立家庭计划' : '已放弃').fontColor(ACCENT)
+            }
+          }.padding(12).width('100%').backgroundColor(Color.White).borderRadius(12)
+        }, (s: Suggestion) => s.id + ':' + s.status)
+      } else {
+        ForEach(this.suggestions.filter((s: Suggestion) => s.id === this.suggestionEdit), (s: Suggestion) => {
+          Text(this.recommendationTitle(s.packId)).fontSize(17).fontColor(INK)
+          TextInput({ text: this.recommendationStart, placeholder: '开始日期' }).enabled(!this.busy)
+            .onChange((v: string) => { this.recommendationStart = v.trim(); this.suggestionConfirm = false; })
+          TextInput({ text: this.recommendationEnd, placeholder: '结束日期' }).enabled(!this.busy)
+            .onChange((v: string) => { this.recommendationEnd = v.trim(); this.suggestionConfirm = false; })
+          TextInput({ text: this.recommendationDaily, placeholder: '每日分钟数' }).type(InputType.Number).enabled(!this.busy)
+            .onChange((v: string) => { this.recommendationDaily = v.trim(); this.suggestionConfirm = false; })
+          ForEach(s.segmentIds, (id: string, index: number) => {
+            Button((this.suggestionSegments.indexOf(id) >= 0 ? '✓ ' : '') + '第 ' + (index + 1) + ' 段')
+              .backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+              .onClick(() => { this.toggleSuggestionSegment(s, id); })
+          }, (id: string) => id + ':' + (this.suggestionSegments.indexOf(id) >= 0).toString())
+          if (this.suggestionConfirm) {
+            Text('确认后将为当前孩子建立家庭计划。').fontColor(MUTED)
+            Button('确认建立计划').enabled(!this.busy).onClick(() => { this.confirmSuggestion(s); })
+          } else {
+            Button('预览并确认').enabled(!this.busy && this.validRecommendation() && this.suggestionSegments.length > 0)
+              .onClick(() => { this.suggestionConfirm = true; })
+          }
+        }, (s: Suggestion) => s.id)
+        Button('返回草稿').enabled(!this.busy).onClick(() => {
+          this.suggestionEdit = ''; this.suggestionConfirm = false; this.suggestionRequest = '';
+        })
+      }
+    }.width('100%').padding(12)
   }
   @Builder
   ParentAssistant() {
@@ -1594,6 +1804,8 @@ export struct FormalDashboard {
                 .enabled(!this.busy).onClick(() => { this.tab = 6; this.loadWeekly(this.weeklyWeek || this.data.weekStart); })
               Button('阅读助手').backgroundColor(this.tab === 7 ? TINT : '#F3F6FA').fontColor(ACCENT)
                 .enabled(!this.busy).onClick(() => { this.tab = 7; this.assistantList(); })
+              Button('智能选书').backgroundColor(this.tab === 8 ? TINT : '#F3F6FA').fontColor(ACCENT)
+                .enabled(!this.busy).onClick(() => { this.tab = 8; this.loadRecommendations(); })
             }
             if (this.tab === 1) { this.Catalog() }
             else if (this.tab === 2 && this.role === 'parent') { this.DevicePairing() }
@@ -1602,6 +1814,7 @@ export struct FormalDashboard {
             else if (this.tab === 5 && this.role === 'parent') { this.CategoryComparison() }
             else if (this.tab === 6 && this.role === 'parent') { this.WeeklyReportView() }
             else if (this.tab === 7 && this.role === 'parent') { this.ParentAssistant() }
+            else if (this.tab === 8 && this.role === 'parent') { this.Recommendations() }
             else if (this.role === 'parent') { this.ParentReport() }
             else { this.TeacherBoard() }
           }

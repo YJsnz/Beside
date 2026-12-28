@@ -11,6 +11,7 @@ from starlette.concurrency import run_in_threadpool
 from ...questions.answer_routes import _token, _error, HEADERS
 from .catalog import recommendation_catalog
 from .suggestions import _dates, eligible, choose, existing_batch, save_batch
+from .confirmation import latest_batch, confirm, discard
 from ..provider.deepseek import DeepSeekTextProvider, DeepSeekError
 from ...plans.routes import _read_limited_body, _unique_object, _reject_constant
 
@@ -58,6 +59,38 @@ async def drafts(child_id: str, request: Request):
                 except (DeepSeekError, TimeoutError, OSError):
                     return JSONResponse({"detail": "recommendations unavailable"}, 503, headers=HEADERS)
             result = await run_in_threadpool(_run, save_batch, *args, ids)
+        return JSONResponse(result, headers=HEADERS)
+    except Exception as exc:
+        return _error(exc)
+
+
+@router.get("/v1/children/{child_id}/recommendations/drafts")
+async def latest(child_id: str, request: Request):
+    try:
+        return JSONResponse(await run_in_threadpool(_run, latest_batch, _token(request), child_id), headers=HEADERS)
+    except Exception as exc:
+        return _error(exc)
+
+
+@router.post("/v1/children/{child_id}/recommendations/{suggestion_id}/confirm")
+async def confirm_draft(child_id: str, suggestion_id: str, request: Request):
+    try:
+        token = _token(request)
+        body = json.loads((await _read_limited_body(request)).decode("utf-8"),
+                          object_pairs_hook=_unique_object, parse_constant=_reject_constant)
+        if type(body) is not dict or set(body) != {"segmentIds", "startDate", "endDate", "dailyMinutes"}:
+            raise ValueError()
+        result = await run_in_threadpool(_run, confirm, token, child_id, suggestion_id, body["segmentIds"],
+                                         body["startDate"], body["endDate"], body["dailyMinutes"])
+        return JSONResponse(result, headers=HEADERS)
+    except Exception as exc:
+        return _error(exc)
+
+
+@router.post("/v1/children/{child_id}/recommendations/{suggestion_id}/discard")
+async def discard_draft(child_id: str, suggestion_id: str, request: Request):
+    try:
+        result = await run_in_threadpool(_run, discard, _token(request), child_id, suggestion_id)
         return JSONResponse(result, headers=HEADERS)
     except Exception as exc:
         return _error(exc)

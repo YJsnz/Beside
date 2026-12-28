@@ -22,3 +22,12 @@
 候选按阅读次数和时长预筛，模型只能从至多 30 个有效版本中选取至多三个。
 理由根据实际阅读次数生成。相同请求重试返回同一批草稿，内容变化返回冲突。
 没有合适候选时返回空列表。生成草稿不会创建家庭计划。
+
+## 家长确认
+
+`GET /v1/children/{child_id}/recommendations/drafts` 返回当前监护人的最近一批草稿，
+过滤已失效或撤权版本。`POST .../recommendations/{id}/confirm` 接受有序的
+`segmentIds`、`startDate`、`endDate`、`dailyMinutes`，重新检查权限、日期和每日容量，
+在同一事务内创建 P01 计划。相同内容重试返回原计划，修改已确认内容返回冲突。
+`POST .../recommendations/{id}/discard` 放弃草稿且不创建计划，重复放弃安全。
+每日分钟数用于确认时的容量检查，P01 计划保存所选段落及起止日期。

@@ -108,6 +108,31 @@ class AssistantScopeTests(unittest.TestCase):
                         conflict = client.post(draft_path, headers=auth, json={**draft_body, "dailyMinutes": 6})
                         self.assertEqual(conflict.status_code, 409)
                     self.assertEqual(c.execute("SELECT count(*) FROM family_plans").fetchone()[0], 0)
+                    suggestions = draft.json()["items"]
+                    latest = client.get(draft_path, headers=auth)
+                    self.assertEqual(latest.json(), draft.json())
+                    private = next(x for x in suggestions if x["packId"] == "own")
+                    public = next(x for x in suggestions if x["packId"] == "pack")
+                    base = "/v1/children/one/recommendations/"
+                    self.assertEqual(client.post(base + private["id"] + "/discard", headers=auth).status_code, 200)
+                    self.assertEqual(client.post(base + private["id"] + "/discard", headers=auth).status_code, 200)
+                    self.assertEqual(c.execute("SELECT count(*) FROM family_plans").fetchone()[0], 0)
+                    confirm_path = base + public["id"] + "/confirm"
+                    selection = {"segmentIds": public["segmentIds"], "startDate": today,
+                                 "endDate": today, "dailyMinutes": 5}
+                    self.assertEqual(client.post(confirm_path, headers={"Authorization": "Bearer " + "C" * 43},
+                                                 json=selection).status_code, 403)
+                    self.assertEqual(client.post(confirm_path, headers=auth,
+                                                 json={**selection, "segmentIds": ["unknown"]}).status_code, 400)
+                    self.assertEqual(client.post(base + private["id"] + "/confirm", headers=auth,
+                                                 json=selection).status_code, 409)
+                    confirmed = client.post(confirm_path, headers=auth, json=selection)
+                    self.assertEqual(confirmed.status_code, 200, confirmed.text)
+                    self.assertEqual(client.post(confirm_path, headers=auth, json=selection).json(), confirmed.json())
+                    self.assertEqual(client.post(confirm_path, headers=auth,
+                                                 json={**selection, "dailyMinutes": 6}).status_code, 409)
+                    self.assertEqual(client.post(base + public["id"] + "/discard", headers=auth).status_code, 409)
+                    self.assertEqual(c.execute("SELECT count(*) FROM family_plans").fetchone()[0], 1)
                     created = client.post("/v1/children/one/assistant/sessions",
                         headers={"Authorization": "Bearer " + "A" * 43}).json()["id"]
                     turn_path = "/v1/children/one/assistant/sessions/" + created + "/turns"
