@@ -1,6 +1,8 @@
 """Classroom lifecycle over the formal API and isolated PostgreSQL."""
 import hashlib
 import os
+from pathlib import Path
+import tempfile
 import unittest
 
 import test_p0_formal_closure as closure
@@ -104,3 +106,52 @@ class ClassroomFlowTests(unittest.TestCase):
         self.assertEqual(self.f.client.get("/v1/app/teacher/dashboard", headers=teacher).json()["classes"][0]["enrollments"], [])
         self.assertEqual(self.f.conn.execute("SELECT count(*) FROM class_grants WHERE enrollment_id=%s AND revoked_at IS NULL",
                                              (enrollment,)).fetchone()[0], 0)
+
+    def test_rejoin_cannot_reuse_old_task_consent(self):
+        from content.storypack.compiler.build_sample import build_sample
+        teacher = self.account("teacher", "teacher")
+        parent = self.account("parent", "parent")
+        self.f.conn.execute("INSERT INTO teacher_qualifications(account_id) VALUES ('teacher')")
+        classroom = self.f.client.post("/v1/teacher/classes", headers=dict(teacher, **{"Idempotency-Key": "class3"}),
+                                       json={"name": "测试班"}).json()["classId"]
+        code = self.f.client.post("/v1/teacher/classes/" + classroom + "/invite", headers=teacher).json()["code"]
+        family = self.f.client.post("/v1/families", headers=dict(parent, **{"Idempotency-Key": "family3"}),
+                                    json={"family_label": "家庭", "child_nickname": "孩子"}).json()
+        body = {"childId": family["child_id"], "code": code, "purposes": ["task_feedback"]}
+        def apply_and_approve():
+            result = self.f.client.post("/v1/parent/enrollments", headers=parent, json=body)
+            self.assertEqual(result.status_code, 200, result.text)
+            enrollment = result.json()["enrollmentId"]
+            decision = self.f.client.post("/v1/teacher/enrollments/" + enrollment + "/decision",
+                                          headers=teacher, json={"approved": True})
+            self.assertEqual(decision.status_code, 200, decision.text)
+            return enrollment
+        old = apply_and_approve()
+        with tempfile.TemporaryDirectory() as directory:
+            import json, zipfile
+            archive = Path(directory) / "sample.zip"
+            build_sample(output_path=archive)
+            with zipfile.ZipFile(archive) as z:
+                manifest = json.loads(z.read("manifest.json"))
+            pack, _ = self.f._insert_pack(manifest=manifest)
+        def publish(key):
+            return self.f.client.post("/v1/teacher/tasks", headers=teacher,
+                json={"classId": classroom, "packId": pack, "requestKey": key})
+        first = publish("first")
+        self.assertEqual(first.status_code, 200, first.text)
+        leave = self.f.client.post("/v1/parent/enrollments/" + old + "/leave", headers=parent)
+        self.assertEqual(leave.status_code, 200, leave.text)
+        self.assertEqual(publish("afterleave").status_code, 403)
+        pending = self.f.client.post("/v1/parent/enrollments", headers=parent, json=body).json()["enrollmentId"]
+        self.assertNotEqual(old, pending)
+        self.assertEqual(publish("pending").status_code, 403)
+        approved = self.f.client.post("/v1/teacher/enrollments/" + pending + "/decision",
+                                      headers=teacher, json={"approved": True})
+        self.assertEqual(approved.status_code, 200, approved.text)
+        second = publish("second")
+        self.assertEqual(second.status_code, 200, second.text)
+        grants = self.f.conn.execute("""SELECT a.enrollment_id,g.revoked_at FROM assignments a
+            JOIN class_grants g ON g.id=a.feedback_grant_id ORDER BY a.enrollment_id""").fetchall()
+        self.assertEqual(len(grants), 2)
+        self.assertIsNotNone(dict(grants)[old])
+        self.assertIsNone(dict(grants)[pending])
