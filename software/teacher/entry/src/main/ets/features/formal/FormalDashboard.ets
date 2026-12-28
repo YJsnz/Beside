@@ -74,9 +74,20 @@ class TierSetting {
 }
 class TierPage { items: TierSetting[] = []; }
 class TierBody { expectedRevision: number = 0; difficulty: number = 1; targetMinutes: number = 10; questionCount: number = 1; }
+class EvidenceAssignment {
+  assignmentId: string = ''; childId: string = ''; status: string = ''; effectiveMs: number = 0;
+  questions: number = 0; sessions: number = 0;
+}
+class TaskEvidence {
+  taskId: string = ''; revision: number = 0; packId: string = ''; category: string = '';
+  difficulty: number | null = null; tier: string | null = null; total: number = 0; completed: number = 0;
+  effectiveMs: number = 0; questions: number = 0; assignments: EvidenceAssignment[] = [];
+}
 
 @Component
 export struct FormalDashboard {
+  @State evidence: TaskEvidence = new TaskEvidence();
+  private evidenceGeneration: number = 0;
   @State tiers: TierSetting[] = [];
   @State tierIndex: number = 0;
   @State tierDifficulty: string = '1';
@@ -133,7 +144,7 @@ export struct FormalDashboard {
   private timer: number = -1;
 
   onVisibilityChanged(): void {
-    if (!this.foreground) { this.clearDiscussionCache(); this.clearTiers(); }
+    if (!this.foreground) { this.clearDiscussionCache(); this.clearTiers(); this.clearEvidence(); }
     else if (this.signedIn && !this.busy) { this.reload(); }
   }
 
@@ -159,7 +170,7 @@ export struct FormalDashboard {
   }
   aboutToDisappear(): void {
     this.active = false; clearInterval(this.timer); this.token = ''; this.password = '';
-    this.clearDiscussionCache(); this.clearTiers(); this.questionItems = [];
+    this.clearDiscussionCache(); this.clearTiers(); this.clearEvidence(); this.questionItems = [];
   }
 
   async request(path: string, method: http.RequestMethod, body: string = '', key: string = ''): Promise<string> {
@@ -173,7 +184,7 @@ export struct FormalDashboard {
       const result = await client.request(this.endpoint + path, options);
       if (result.responseCode !== 200 && result.responseCode !== 201) {
         if (result.responseCode === 401) {
-          this.token = ''; this.signedIn = false; this.data = new Dashboard(); this.clearDiscussionCache(); this.clearTiers();
+          this.token = ''; this.signedIn = false; this.data = new Dashboard(); this.clearDiscussionCache(); this.clearTiers(); this.clearEvidence();
           try { await clearSession(this.role); } catch (e) { this.message = '安全存储清理失败'; }
         }
         if (result.responseCode === 403) { throw new Error('当前账号没有操作权限'); }
@@ -256,6 +267,23 @@ export struct FormalDashboard {
       try { await this.refresh(); this.message = approved ? '已批准入班' : '已拒绝申请'; }
       catch (e) { this.message = '审批已完成，请刷新'; }
     } catch (e) { this.message = e instanceof Error ? e.message : '审批失败'; }
+    finally { this.busy = false; }
+  }
+  clearEvidence(): void { this.evidenceGeneration++; this.evidence = new TaskEvidence(); }
+  async loadEvidence(task: Task): Promise<void> {
+    if (this.busy) { return; }
+    this.clearEvidence(); const generation = this.evidenceGeneration;
+    this.busy = true; this.message = '';
+    try {
+      const path = '/v1/teacher/tasks/' + encodeURIComponent(task.id) + '/revisions/' + task.revision + '/evidence';
+      const result = JSON.parse(await this.request(path, http.RequestMethod.GET)) as TaskEvidence;
+      if (!Array.isArray(result.assignments) || result.taskId !== task.id || result.revision !== task.revision) {
+        throw new Error('分层依据格式错误');
+      }
+      if (this.active && this.foreground && generation === this.evidenceGeneration && this.detailId === task.id) {
+        this.evidence = result;
+      }
+    } catch (e) { this.message = e instanceof Error ? e.message : '加载依据失败'; }
     finally { this.busy = false; }
   }
   clearTiers(): void {
@@ -359,10 +387,16 @@ export struct FormalDashboard {
   }
   async reload(): Promise<void> {
     if (this.busy) { return; }
+    const previousEvidence = this.evidence.taskId; const previousRevision = this.evidence.revision;
+    this.clearEvidence();
     this.busy = true; this.message = '';
     try { await this.refresh(); await this.refreshNotifications(); }
     catch (e) { this.clearDiscussionCache(); this.message = e instanceof Error ? e.message : '刷新失败'; }
     finally { this.busy = false; }
+    if (previousEvidence && this.foreground && this.signedIn) {
+      const task = this.data.classes[this.selected]?.tasks.find((t: Task) => t.id === previousEvidence && t.revision === previousRevision);
+      if (task && this.detailId === task.id) { await this.loadEvidence(task); }
+    }
   }
 
   clearDiscussionCache(): void {
@@ -548,7 +582,7 @@ export struct FormalDashboard {
     catch (e) { this.message = '本机已退出，服务端注销未确认'; }
     finally {
       try { await clearSession(this.role); } catch (e) { this.message = '本机安全存储清理失败，请检查系统存储'; }
-      this.clearDiscussionCache(); this.questionItems = []; this.draftId = '';
+      this.clearDiscussionCache(); this.clearTiers(); this.clearEvidence(); this.questionItems = []; this.draftId = '';
       this.token = ''; this.password = ''; this.signedIn = false; this.data = new Dashboard();
       this.selected = 0; this.tab = 0; this.confirm = false; this.requestKey = ''; this.busy = false;
       this.className = ''; this.classRequestKey = ''; this.inviteCode = ''; this.inviteClassId = ''; this.editTaskId = ''; this.editRevision = 0;
@@ -751,7 +785,7 @@ export struct FormalDashboard {
           Button(c.name).width('100%').backgroundColor(i === this.selected ? TINT : '#F3F6FA').fontColor(i === this.selected ? ACCENT : MUTED).border({ width: 1, color: i === this.selected ? '#76DA84' : '#F3F6FA' })
             .enabled(!this.busy).onClick(() => {
               this.selected = i; this.confirm = false; this.editTaskId = ''; this.editRevision = 0;
-              this.detailId = ''; this.inviteCode = ''; this.clearTiers();
+              this.detailId = ''; this.inviteCode = ''; this.clearTiers(); this.clearEvidence();
               if (this.tab === 5) { this.loadTiers(); }
             })
         }, (c: Classroom, i: number) => c.id + ':' + (i === this.selected).toString())
@@ -889,7 +923,7 @@ export struct FormalDashboard {
         Row({ space: 6 }) {
           ForEach(['全部', '进行中', '已完成'], (label: string, i: number) => {
             Button(label).layoutWeight(1).backgroundColor(i === this.taskFilter ? ACCENT : MUTED)
-              .onClick(() => { this.taskFilter = i; this.detailId = ''; })
+              .onClick(() => { this.taskFilter = i; this.detailId = ''; this.clearEvidence(); })
           }, (label: string, i: number) => label + ':' + (i === this.taskFilter).toString())
         }.width('100%')
         ForEach(this.data.classes[this.selected].tasks, (t: Task) => {
@@ -901,7 +935,7 @@ export struct FormalDashboard {
             Progress({ value: t.completed, total: Math.max(1, t.total) }).color('#43D52B').backgroundColor('#E5F4D8')
             Button(this.detailId === t.id ? '收起详情' : '查看任务详情').width('100%')
               .backgroundColor(TINT).fontColor(ACCENT)
-              .onClick(() => { this.detailId = this.detailId === t.id ? '' : t.id; })
+              .onClick(() => { this.detailId = this.detailId === t.id ? '' : t.id; this.clearEvidence(); })
             if (this.detailId === t.id) {
               Text('绘本 · ' + this.packTitle(t.packId)).fontSize(14)
               Text('任务版本 · ' + t.revision + '　待阅读 ' + Math.max(0, t.total - t.completed - t.reading) + ' 人')
@@ -909,6 +943,19 @@ export struct FormalDashboard {
               Text('完成条件 · ' + t.segmentIds.length + ' 段全部读完' + (t.dueDate ? '　截止 ' + t.dueDate : ''))
                 .fontSize(13).fontColor(MUTED)
               Text('任务编号 ' + t.id).fontSize(12).fontColor(MUTED)
+              Button('查看分层依据').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+                .onClick(() => { this.loadEvidence(t); })
+              if (this.evidence.taskId === t.id && this.evidence.revision === t.revision) {
+                Text('依据 · 有效时长 ' + Math.floor(this.evidence.effectiveMs / 60000) + ' 分钟 · 完成 ' +
+                  this.evidence.completed + '/' + this.evidence.total + ' · 提问 ' + this.evidence.questions + ' 次')
+                  .fontSize(13).fontColor(INK)
+                Text('类别 ' + this.evidence.category + ' · 难度 ' + (this.evidence.difficulty?.toString() || '未设置'))
+                  .fontSize(12).fontColor(MUTED)
+                ForEach(this.evidence.assignments, (a: EvidenceAssignment) => {
+                  Text('分配 ' + a.assignmentId + ' · ' + Math.floor(a.effectiveMs / 1000) + ' 秒 · 提问 ' + a.questions + ' 次')
+                    .fontSize(12).fontColor(MUTED)
+                }, (a: EvidenceAssignment) => a.assignmentId)
+              }
               Text('个人进度').fontSize(14).fontWeight(FontWeight.Bold)
               ForEach(t.students, (student: StudentProgress) => {
                 Column({ space: 3 }) {
@@ -940,7 +987,8 @@ export struct FormalDashboard {
           }.width('100%').padding(10).backgroundColor(TINT).borderRadius(10)
           }
         }, (t: Task) => t.id + ':' + t.revision + ':' + t.completed + ':' + t.reading + ':' + t.total +
-          ':' + this.taskFilter + ':' + this.detailId + ':' + this.cancelId + ':' + t.cancelled.toString() + ':' + JSON.stringify(t.students))
+          ':' + this.taskFilter + ':' + this.detailId + ':' + this.cancelId + ':' + t.cancelled.toString() + ':' + JSON.stringify(t.students) +
+          ':' + this.evidence.taskId + ':' + this.evidence.revision + ':' + this.evidence.effectiveMs + ':' + this.evidence.questions)
         if (this.data.classes[this.selected].tasks.length === 0) { Text('暂无已授权的任务统计') }
       }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 })
     }

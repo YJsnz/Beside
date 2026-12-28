@@ -10,7 +10,7 @@ from .service import publish_task, cancel_task, revise_task, TaskDenied, TaskCon
 from ..plans.routes import _read_limited_body, _BodyTooLarge, _unique_object, _reject_constant
 import json
 from pydantic import BaseModel, ConfigDict, StrictInt
-from .tiers import list_tiers, save_tier
+from .tiers import list_tiers, save_tier, task_evidence
 
 router = APIRouter()
 
@@ -53,6 +53,11 @@ async def get_tiers(class_id: str, authorization: str | None = Header(default=No
 async def put_tier(class_id: str, tier: str, body: TierBody, authorization: str | None = Header(default=None)):
     return await run_in_threadpool(_tier_operation, authorization, save_tier, class_id, tier,
                                    body.expectedRevision, body.difficulty, body.targetMinutes, body.questionCount)
+
+
+@router.get("/v1/teacher/tasks/{task_id}/revisions/{revision}/evidence")
+async def get_task_evidence(task_id: str, revision: int, authorization: str | None = Header(default=None)):
+    return await run_in_threadpool(_tier_operation, authorization, task_evidence, task_id, revision)
 
 
 def _publish(token, data):

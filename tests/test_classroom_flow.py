@@ -300,6 +300,14 @@ class ClassroomFlowTests(unittest.TestCase):
             stranger = self.account("stranger", "teacher")
             other_board = self.f.client.get("/v1/app/teacher/dashboard", headers=stranger).json()
             self.assertEqual(other_board["classes"], [])
+            evidence_path = "/v1/teacher/tasks/" + published.json()["taskId"] + "/revisions/1/evidence"
+            evidence = self.f.client.get(evidence_path, headers=teacher)
+            self.assertEqual(evidence.status_code, 200, evidence.text)
+            self.assertEqual((evidence.json()["total"], evidence.json()["completed"], evidence.json()["questions"]), (1, 1, 1))
+            self.assertGreater(evidence.json()["effectiveMs"], 0)
+            self.assertEqual(evidence.json()["assignments"][0]["childId"], family["child_id"])
+            self.assertEqual(self.f.client.get(evidence_path, headers=stranger).status_code, 403)
+            self.assertEqual(self.f.client.get(evidence_path, headers=parent).status_code, 401)
             selected = [manifest["segments"][-1]["segmentId"]]
             draft = {"classId": classroom, "packId": pack, "requestKey": "selected-task",
                      "segmentIds": selected, "childIds": [family["child_id"]], "dueDate": "2030-01-01"}

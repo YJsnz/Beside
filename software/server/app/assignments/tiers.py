@@ -50,3 +50,43 @@ def save_tier(conn, token, class_id, tier, revision, difficulty, minutes, questi
             (class_id, tier, difficulty, minutes, questions, new_revision, account))
         return {"tier": tier, "difficulty": difficulty, "targetMinutes": minutes,
                 "questionCount": questions, "revision": new_revision}
+
+
+def task_evidence(conn, token, task_id, revision):
+    if (not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", task_id)
+            or type(revision) is not int or revision < 1):
+        raise ValueError("invalid task revision")
+    with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT class_id FROM tasks WHERE id=%s FOR SHARE", (task_id,))
+        task = cur.fetchone()
+        if not task:
+            raise TaskDenied()
+        _authorize(conn, cur, token, task['class_id'])
+        cur.execute("""SELECT r.pack_id,r.rules,COALESCE(c.category,'unclassified') AS category
+            FROM task_revisions r LEFT JOIN story_pack_categories c ON c.pack_id=r.pack_id
+            WHERE r.task_id=%s AND r.revision=%s""", (task_id, revision))
+        settings = cur.fetchone()
+        if not settings:
+            raise TaskDenied()
+        cur.execute("""SELECT a.id FROM assignments a JOIN enrollments e ON e.id=a.enrollment_id AND e.status='active'
+            JOIN class_grants g ON g.id=a.feedback_grant_id AND g.revoked_at IS NULL
+              AND g.granted_at<=now() AND (g.expires_at IS NULL OR g.expires_at>now())
+            WHERE a.task_id=%s AND a.revision=%s AND a.status<>'cancelled' FOR SHARE OF a,e,g""", (task_id, revision))
+        allowed = [r['id'] for r in cur.fetchall()]
+        cur.execute("""SELECT a.id,a.child_id,a.status,COALESCE(sum(s.effective_ms),0) AS duration,
+            COALESCE(sum(s.question_count),0) AS questions,count(rs.id) AS sessions
+            FROM assignments a
+            LEFT JOIN reading_sessions rs ON rs.assignment_id=a.id
+            LEFT JOIN reading_session_summaries s ON s.session_id=rs.id
+            WHERE a.id=ANY(%s) GROUP BY a.id,a.child_id,a.status ORDER BY a.id""", (allowed,))
+        rows = cur.fetchall()
+        items = [{"assignmentId": r['id'], "childId": r['child_id'], "status": r['status'],
+                  "effectiveMs": int(r['duration']), "questions": int(r['questions']),
+                  "sessions": int(r['sessions'])} for r in rows]
+        policy = settings['rules'].get('tierPolicy') or {}
+        return {"taskId": task_id, "revision": revision, "packId": settings['pack_id'],
+                "category": settings['category'], "difficulty": policy.get('difficulty'),
+                "tier": policy.get('tier'), "total": len(items),
+                "completed": sum(i['status'] == 'completed' for i in items),
+                "effectiveMs": sum(i['effectiveMs'] for i in items),
+                "questions": sum(i['questions'] for i in items), "assignments": items}
