@@ -27,6 +27,8 @@ def _eligible(cur, role, account, kind=None, source_id=None):
             extra = "s,d,e,g"
         participant = "m.account_id=%s" if role == "parent" else "t.account_id=%s"
         cur.execute(f"""SELECT {fields},c.family_id,c.nickname,cl.name AS class_name,
+                (SELECT convert_from(p.manifest_bytes,'UTF8')::jsonb->>'title'
+                 FROM story_pack_publications p WHERE p.pack_id=s.pack_id) AS title,
                 m.account_id AS guardian_id,t.account_id AS teacher_id
             FROM {source} JOIN children c ON c.id=s.child_id
             JOIN classrooms cl ON cl.id=e.class_id

@@ -35,6 +35,18 @@ class QuestionItem {
 }
 class QuestionPage { items: QuestionItem[] = []; }
 class AnswerDraft { expectedRevision: number = 0; answer: string = ''; quote: string = ''; }
+class DiscussionItem {
+  id: string = ''; kind: string = ''; source_id: string = ''; teacher_id: string = '';
+  guardian_id: string = ''; nickname: string = ''; class_name: string = ''; title: string = '';
+  question: string = ''; unread: number = 0;
+}
+class DiscussionPage { items: DiscussionItem[] = []; }
+class DiscussionMessage { sequence: number = 0; mine: boolean = false; body: string = ''; sentAt: string = ''; }
+class MessagePage { items: DiscussionMessage[] = []; hasMore: boolean = false; }
+class OpenDiscussionBody { kind: string = ''; sourceId: string = ''; teacherId: string = ''; }
+class OpenDiscussionResult { id: string = ''; }
+class SendMessageBody { clientId: string = ''; body: string = ''; }
+class ReadPositionBody { sequence: number = 0; }
 class Plan {
   id: string = ''; packId: string = ''; startDate: string = ''; endDate: string = '';
   revision: number = 0; segmentIds: string[] = []; readingStatus: string = 'pending';
@@ -102,6 +114,16 @@ export struct FormalDashboard {
   @State draftId: string = '';
   @State draftAnswer: string = '';
   @State draftQuote: string = '';
+  @State candidates: DiscussionItem[] = [];
+  @State threads: DiscussionItem[] = [];
+  @State messages: DiscussionMessage[] = [];
+  @State threadId: string = '';
+  @State candidateKey: string = '';
+  @State discussionText: string = '';
+  @State moreMessages: boolean = false;
+  private messageKey: string = '';
+  private messageBody: string = '';
+  @State sourceFilter: string = '';
   private token: string = '';
   private endpoint: string = '';
   private requestKey: string = '';
@@ -226,6 +248,136 @@ export struct FormalDashboard {
     finally { this.busy = false; }
   }
 
+  async loadDiscussions(source: string = ''): Promise<void> {
+    if (this.busy) { return; }
+    this.busy = true; this.message = ''; this.sourceFilter = source;
+    this.candidates = []; this.threads = []; this.messages = [];
+    this.threadId = ''; this.candidateKey = ''; this.discussionText = '';
+    this.messageKey = ''; this.messageBody = ''; this.moreMessages = false;
+    try {
+      const candidates = await this.request('/v1/app/parent/discussion-candidates', http.RequestMethod.GET);
+      const threads = await this.request('/v1/app/parent/discussions', http.RequestMethod.GET);
+      if (this.active) {
+        this.candidates = (JSON.parse(candidates) as DiscussionPage).items;
+        this.threads = (JSON.parse(threads) as DiscussionPage).items;
+      }
+    } catch (e) { this.message = e instanceof Error ? e.message : '加载讨论失败'; }
+    finally { this.busy = false; }
+  }
+
+  async openDiscussion(item: DiscussionItem): Promise<void> {
+    if (this.busy) { return; }
+    this.busy = true; this.message = '';
+    const body = new OpenDiscussionBody();
+    body.kind = item.kind; body.sourceId = item.source_id; body.teacherId = item.teacher_id;
+    try {
+      const raw = await this.request('/v1/app/parent/discussions', http.RequestMethod.POST, JSON.stringify(body));
+      const id = (JSON.parse(raw) as OpenDiscussionResult).id;
+      if (!id) { throw new Error('讨论响应格式错误'); }
+      this.threadId = id; this.candidateKey = ''; this.messages = [];
+      await this.fetchMessages(false);
+    } catch (e) { this.threadId = ''; this.messages = []; this.message = e instanceof Error ? e.message : '打开讨论失败'; }
+    finally { this.busy = false; }
+  }
+
+  async fetchMessages(append: boolean): Promise<void> {
+    const id = this.threadId;
+    if (!id) { return; }
+    const after = append && this.messages.length ? this.messages[this.messages.length - 1].sequence : 0;
+    const path = '/v1/app/parent/discussions/' + encodeURIComponent(id);
+    const raw = await this.request(path + '/messages?after=' + after.toString(), http.RequestMethod.GET);
+    const page = JSON.parse(raw) as MessagePage;
+    if (!Array.isArray(page.items) || !this.active || id !== this.threadId) { return; }
+    this.messages = append ? this.messages.concat(page.items) : page.items;
+    this.moreMessages = page.hasMore;
+    if (this.messages.length) {
+      const read = new ReadPositionBody(); read.sequence = this.messages[this.messages.length - 1].sequence;
+      await this.request(path + '/read', http.RequestMethod.POST, JSON.stringify(read));
+    }
+  }
+
+  async selectDiscussion(id: string): Promise<void> {
+    if (this.busy) { return; }
+    this.busy = true; this.message = ''; this.threadId = id; this.messages = [];
+    this.discussionText = ''; this.messageKey = ''; this.messageBody = '';
+    try { await this.fetchMessages(false); }
+    catch (e) { this.threadId = ''; this.messages = []; this.message = e instanceof Error ? e.message : '讨论已不可用'; }
+    finally { this.busy = false; }
+  }
+
+  async sendDiscussion(): Promise<void> {
+    const bodyText = this.discussionText.trim();
+    if (this.busy || !this.threadId || !bodyText || bodyText.length > 2000) { return; }
+    if (!this.messageKey || this.messageBody !== bodyText) {
+      this.messageKey = Date.now().toString() + '-' + Math.floor(Math.random() * 1000000).toString();
+      this.messageBody = bodyText;
+    }
+    const body = new SendMessageBody(); body.clientId = this.messageKey; body.body = bodyText;
+    this.busy = true; this.message = '';
+    try {
+      await this.request('/v1/app/parent/discussions/' + encodeURIComponent(this.threadId) + '/messages',
+        http.RequestMethod.POST, JSON.stringify(body));
+      this.discussionText = ''; this.messageKey = ''; this.messageBody = '';
+      await this.fetchMessages(false);
+    } catch (e) { this.message = e instanceof Error ? e.message : '发送失败，可重试'; }
+    finally { this.busy = false; }
+  }
+
+  @Builder
+  Discussions() {
+    Column({ space: 10 }) {
+      this.Title('家校文字讨论')
+      Button('刷新讨论列表').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+        .onClick(() => { this.loadDiscussions(); })
+      if (this.threadId) {
+        Button('返回讨论列表').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+          .onClick(() => { this.loadDiscussions(); })
+        ForEach(this.messages, (m: DiscussionMessage) => {
+          Text((m.mine ? '我' : '教师') + ' · ' + m.body).fontColor(INK).width('100%')
+            .padding(10).backgroundColor(m.mine ? TINT : Color.White).borderRadius(12)
+        }, (m: DiscussionMessage) => m.sequence.toString())
+        if (this.moreMessages) {
+          Button('加载后续消息').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+            .onClick(async () => {
+              this.busy = true;
+              try { await this.fetchMessages(true); }
+              catch (e) { this.threadId = ''; this.messages = []; this.message = '讨论已不可用'; }
+              finally { this.busy = false; }
+            })
+        }
+        TextInput({ text: this.discussionText, placeholder: '输入文字留言' }).enabled(!this.busy)
+          .onChange((v: string) => { this.discussionText = v; })
+        Button('发送留言').backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy)
+          .onClick(() => { this.sendDiscussion(); })
+      } else {
+        ForEach(this.threads, (t: DiscussionItem) => {
+          Button(t.nickname + ' · ' + t.class_name + ' · ' + (t.kind === 'task' ? '任务' : '问题') +
+            ' · 未读 ' + t.unread).backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+            .onClick(() => { this.selectDiscussion(t.id); })
+        }, (t: DiscussionItem) => t.id + ':' + t.unread.toString())
+        this.Title('从事项联系教师')
+        ForEach(this.candidates.filter((c: DiscussionItem) => !this.sourceFilter || c.source_id === this.sourceFilter),
+          (c: DiscussionItem) => {
+          Column({ space: 6 }) {
+            Text(c.nickname + ' · ' + c.class_name + ' · ' + c.title).fontColor(INK)
+            Text(c.kind === 'task' ? '个人任务' : '问题：' + c.question).fontColor(MUTED)
+            if (this.candidateKey === c.kind + ':' + c.source_id + ':' + c.teacher_id) {
+              Text('接收教师账号 ' + c.teacher_id + ' · 孩子 ' + c.nickname).fontColor(ACCENT)
+              Button('确认打开讨论').backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy)
+                .onClick(() => { this.openDiscussion(c); })
+              Button('取消').backgroundColor(TINT).fontColor(ACCENT).onClick(() => { this.candidateKey = ''; })
+            } else {
+              Button('联系教师').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+                .onClick(() => { this.candidateKey = c.kind + ':' + c.source_id + ':' + c.teacher_id; })
+            }
+          }.width('100%').padding(12).backgroundColor(Color.White).borderRadius(16)
+        }, (c: DiscussionItem) => c.kind + ':' + c.source_id + ':' + c.teacher_id + ':' +
+          (this.candidateKey === c.kind + ':' + c.source_id + ':' + c.teacher_id).toString())
+        if (this.sourceFilter) { Text('仅显示当前问题的授权联系人').fontColor(MUTED) }
+      }
+    }.width('100%')
+  }
+
   async sendDraft(item: QuestionItem): Promise<void> {
     if (this.busy) { return; }
     if (!this.draftAnswer.trim() || this.draftAnswer.length > 1000 ||
@@ -258,6 +410,8 @@ export struct FormalDashboard {
         Column({ space: 8 }) {
           Text(item.nickname + ' · ' + item.title + ' 第 ' + item.page + ' 页').fontColor(INK)
           Text(item.question).fontSize(17).fontColor(ACCENT)
+          Button('就此问题联系教师').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+            .onClick(() => { this.tab = 4; this.loadDiscussions(item.id); })
           Text('书页原文：' + item.sourceText).fontSize(14).fontColor(MUTED)
           Text('草稿版本 ' + item.revision + ' · 提交后需审核')
           Text(item.status === 'approved' ? '已通过审核' : item.status === 'rejected' ? '已退回' :
@@ -787,9 +941,12 @@ export struct FormalDashboard {
                   .onClick(() => { this.tab = 3; this.loadQuestions(); })
               }
             }
+            Button('家校留言').backgroundColor(this.tab === 4 ? TINT : '#F3F6FA').fontColor(ACCENT)
+              .onClick(() => { this.tab = 4; this.loadDiscussions(); })
             if (this.tab === 1) { this.Catalog() }
             else if (this.tab === 2 && this.role === 'parent') { this.DevicePairing() }
             else if (this.tab === 3 && this.role === 'parent') { this.QuestionInbox() }
+            else if (this.tab === 4 && this.role === 'parent') { this.Discussions() }
             else if (this.role === 'parent') { this.ParentReport() }
             else { this.TeacherBoard() }
           }
