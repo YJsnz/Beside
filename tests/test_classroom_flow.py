@@ -276,3 +276,46 @@ class ClassroomFlowTests(unittest.TestCase):
                 self.assertEqual(grants[0].segment_ids, tuple(selected))
             finally:
                 replica.close()
+
+    def test_selected_students_get_one_assignment_on_retry(self):
+        import json
+        from content.storypack.compiler.build_sample import build_sample
+        teacher = self.account("teacher", "teacher")
+        parent = self.account("parent", "parent")
+        self.f.conn.execute("INSERT INTO teacher_qualifications(account_id) VALUES ('teacher')")
+        classroom = self.f.client.post("/v1/teacher/classes",
+            headers=dict(teacher, **{"Idempotency-Key": "classselect"}),
+            json={"name": "测试班"}).json()["classId"]
+        code = self.f.client.post("/v1/teacher/classes/" + classroom + "/invite", headers=teacher).json()["code"]
+        family = self.f.client.post("/v1/families", headers=dict(parent, **{"Idempotency-Key": "familyselect"}),
+            json={"family_label": "家庭", "child_nickname": "孩子甲"}).json()
+        second = self.f.client.post("/v1/families/" + family["family_id"] + "/children",
+            headers=dict(parent, **{"Idempotency-Key": "secondchild"}),
+            json={"child_nickname": "孩子乙"})
+        self.assertEqual(second.status_code, 201, second.text)
+        children = [family["child_id"], second.json()["child_id"]]
+        for child in children:
+            response = self.f.client.post("/v1/parent/enrollments", headers=parent,
+                json={"childId": child, "code": code, "purposes": ["task_feedback"]})
+            self.assertEqual(response.status_code, 200, response.text)
+            response = self.f.client.post("/v1/teacher/enrollments/" + response.json()["enrollmentId"] + "/decision",
+                headers=teacher, json={"approved": True})
+            self.assertEqual(response.status_code, 200, response.text)
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "sample.zip"
+            build_sample(output_path=archive)
+            with zipfile.ZipFile(archive) as z:
+                manifest = json.loads(z.read("manifest.json"))
+            pack, _ = self.f._insert_pack(manifest=manifest)
+        body = {"classId": classroom, "packId": pack, "requestKey": "selected-students",
+                "childIds": [children[0]], "segmentIds": [manifest["segments"][0]["segmentId"]],
+                "dueDate": "2030-01-01"}
+        first = self.f.client.post("/v1/teacher/tasks", headers=teacher, json=body)
+        self.assertEqual(first.status_code, 200, first.text)
+        retry = self.f.client.post("/v1/teacher/tasks", headers=teacher, json=body)
+        self.assertEqual(retry.json(), first.json())
+        conflict = self.f.client.post("/v1/teacher/tasks", headers=teacher, json=dict(body, childIds=[children[1]]))
+        self.assertEqual(conflict.status_code, 409)
+        assignments = self.f.conn.execute("SELECT child_id,revision FROM assignments WHERE task_id=%s",
+                                          (first.json()["taskId"],)).fetchall()
+        self.assertEqual(assignments, [(children[0], 1)])
