@@ -61,6 +61,42 @@ class FormalClosureTests(unittest.TestCase):
         self.assertEqual(f.conn.execute("SELECT count(*) FROM child_access WHERE child_id=%s AND role='guardian'",
                                         (children[0]["id"],)).fetchone()[0], 1)
 
+    def test_parent_pairing_dashboard_waits_for_device_confirmation(self):
+        from app.auth.passwords import hash_password
+        from app.pairing.credentials import issue_factory_credential
+        f = self.f
+        password = hash_password("test-password")
+        f.conn.execute("INSERT INTO accounts(id,auth_subject) VALUES ('pair-parent','pair-parent')")
+        f.conn.execute("""INSERT INTO account_password_credentials
+            (id,account_id,algorithm,iterations,salt,password_digest)
+            VALUES ('pair-credential','pair-parent','pbkdf2_sha256',600000,%s,%s)""",
+            (password.salt, password.password_digest))
+        env = patch.dict(os.environ, {"PAIRING_CODE_HMAC_KEY": "a" * 64})
+        env.start()
+        self.addCleanup(env.stop)
+        login = f.client.post("/v1/auth/parent/login", json={"auth_subject": "pair-parent", "password": "test-password"})
+        self.assertEqual(login.status_code, 200, login.text)
+        parent = {"Authorization": "Bearer " + login.json()["token"], "Idempotency-Key": "pair-family"}
+        family = f.client.post("/v1/families", headers=parent, json={"family_label": "测试家庭", "child_nickname": "孩子"})
+        self.assertIn(family.status_code, (200, 201), family.text)
+        family_id = family.json()["family_id"]
+        f.conn.execute("INSERT INTO devices(id,bootstrap_ref) VALUES ('test-device','test-bootstrap')")
+        factory = {"Authorization": "Bearer " + issue_factory_credential(f.conn, "test-device")}
+        challenge = f.client.post("/v1/pairings", headers=factory)
+        self.assertEqual(challenge.status_code, 201, challenge.text)
+        p = challenge.json()
+        claim = f.client.post("/v1/pairings/claim", headers=parent,
+            json={"family_id": family_id, "device_id": "test-device", "code": p["code"]})
+        self.assertEqual(claim.status_code, 200, claim.text)
+        def devices():
+            return f.client.get("/v1/app/parent/dashboard", headers=parent).json()["families"][0]["devices"]
+        self.assertEqual(devices()[0]["status"], "pending")
+        confirmed = f.client.post("/v1/pairings/" + p["challenge_id"] + "/confirm", headers=factory,
+                                  json={"confirmation_token": p["confirmation_token"]})
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        self.assertEqual(devices()[0]["status"], "bound")
+        self.assertNotIn(p["code"], json.dumps(devices()))
+
     def test_unenrolled_parent_schedules_and_reopens_dated_plan(self):
         from app.auth.passwords import hash_password
         f = self.f

@@ -10,6 +10,9 @@ function validEndpoint(url: string): boolean {
 class LoginBody { auth_subject: string = ''; password: string = ''; }
 class LoginResult { token: string = ''; }
 class FamilyBody { family_label: string = ''; child_nickname: string = ''; }
+class ClaimBody { family_id: string = ''; device_id: string = ''; code: string = ''; }
+class PairedDevice { challengeId: string = ''; deviceId: string = ''; status: string = ''; }
+class Family { id: string = ''; label: string = ''; devices: PairedDevice[] = []; }
 class Recent { id: string = ''; bookId: string = ''; startedAt: string = ''; finished: boolean = false; effectiveMs: number = 0; }
 class Plan {
   id: string = ''; packId: string = ''; startDate: string = ''; endDate: string = '';
@@ -30,6 +33,7 @@ class Pack { id: string = ''; title: string = ''; segmentIds: string[] = []; }
 class Dashboard {
   application: string = ''; weekStart: string = ''; children: Child[] = [];
   classes: Classroom[] = []; packs: Pack[] = [];
+  families: Family[] = [];
 }
 class PublishBody { classId: string = ''; packId: string = ''; requestKey: string = ''; }
 
@@ -59,6 +63,9 @@ export struct FormalDashboard {
   @State editEnd: string = '';
   @State familyLabel: string = '';
   @State childNickname: string = '';
+  @State familyIndex: number = 0;
+  @State deviceId: string = '';
+  @State pairingCode: string = '';
   private token: string = '';
   private endpoint: string = '';
   private requestKey: string = '';
@@ -101,7 +108,9 @@ export struct FormalDashboard {
     if (!this.active) { return; }
     const oldId = this.role === 'parent' ? this.data.children[this.selected]?.id : this.data.classes[this.selected]?.id;
     const oldPack = this.data.packs[this.packIndex]?.id;
+    const oldFamily = this.data.families?.[this.familyIndex]?.id;
     this.data = next;
+    this.familyIndex = oldFamily ? Math.max(0, next.families.findIndex((f: Family) => f.id === oldFamily)) : 0;
     this.selected = 0;
     if (oldId) {
       if (this.role === 'parent') {
@@ -164,6 +173,24 @@ export struct FormalDashboard {
     finally { this.busy = false; }
   }
 
+  async claimDevice(): Promise<void> {
+    const family = this.data.families[this.familyIndex];
+    if (this.busy || !family) { return; }
+    if (!this.deviceId.trim() || !/^\d{8}$/.test(this.pairingCode.trim())) {
+      this.message = '请输入设备编号和八位配对码'; return;
+    }
+    const body = new ClaimBody();
+    body.family_id = family.id; body.device_id = this.deviceId.trim(); body.code = this.pairingCode.trim();
+    this.busy = true; this.message = '';
+    try {
+      await this.request('/v1/pairings/claim', http.RequestMethod.POST, JSON.stringify(body));
+      this.pairingCode = '';
+      try { await this.refresh(); this.message = '已认领，请在设备本机确认'; }
+      catch (e) { this.message = '已认领，请在设备确认后刷新'; }
+    } catch (e) { this.message = e instanceof Error ? e.message : '认领失败，请刷新核对'; }
+    finally { this.busy = false; }
+  }
+
   async logout(): Promise<void> {
     if (this.busy) { return; }
     this.busy = true;
@@ -174,6 +201,7 @@ export struct FormalDashboard {
       this.selected = 0; this.tab = 0; this.confirm = false; this.requestKey = ''; this.busy = false;
       this.editPlanId = ''; this.cancelPlanId = '';
       this.familyRequestKey = ''; this.familyLabel = ''; this.childNickname = '';
+      this.deviceId = ''; this.pairingCode = ''; this.familyIndex = 0;
     }
   }
   prepare(): void {
@@ -304,6 +332,29 @@ export struct FormalDashboard {
         .onChange((v: string) => { this.password = v; })
       Button('登录').borderRadius(22).backgroundColor(ACCENT).fontColor(Color.White).width('100%').enabled(!this.busy).onClick(() => { this.login(); })
     }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 })
+  }
+  @Builder
+  DevicePairing() {
+    Column({ space: 10 }) {
+      this.Title('家庭设备')
+      if (this.data.families.length === 0) { Text('请先创建家庭，或使用家庭管理员账号') }
+      ForEach(this.data.families, (f: Family, i: number) => {
+        Button((i === this.familyIndex ? '✓ ' : '') + f.label).width('100%')
+          .backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+          .onClick(() => { this.familyIndex = i; this.pairingCode = ''; })
+      }, (f: Family, i: number) => f.id + ':' + (i === this.familyIndex).toString())
+      if (this.data.families[this.familyIndex]) {
+        ForEach(this.data.families[this.familyIndex].devices, (d: PairedDevice) => {
+          Text(d.deviceId + (d.status === 'bound' ? ' · 已绑定' : ' · 等待设备确认'))
+        }, (d: PairedDevice) => d.challengeId + ':' + d.status)
+        TextInput({ text: this.deviceId, placeholder: '设备编号' }).enabled(!this.busy)
+          .onChange((v: string) => { this.deviceId = v.trim(); })
+        TextInput({ text: this.pairingCode, placeholder: '八位配对码' }).enabled(!this.busy)
+          .onChange((v: string) => { this.pairingCode = v.trim(); })
+        Button('认领设备').backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy)
+          .onClick(() => { this.claimDevice(); })
+      }
+    }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22)
   }
   @Builder
   Selector() {
@@ -467,8 +518,13 @@ export struct FormalDashboard {
               Button(this.role === 'parent' ? '绘本库' : '发布任务')
                 .backgroundColor(this.tab === 1 ? TINT : '#F3F6FA').fontColor(this.tab === 1 ? ACCENT : MUTED).border({ width: 1, color: this.tab === 1 ? '#76DA84' : '#F3F6FA' })
                 .onClick(() => { this.tab = 1; })
+              if (this.role === 'parent') {
+                Button('家庭设备').backgroundColor(this.tab === 2 ? TINT : '#F3F6FA').fontColor(ACCENT)
+                  .onClick(() => { this.tab = 2; })
+              }
             }
             if (this.tab === 1) { this.Catalog() }
+            else if (this.tab === 2 && this.role === 'parent') { this.DevicePairing() }
             else if (this.role === 'parent') { this.ParentReport() }
             else { this.TeacherBoard() }
           }

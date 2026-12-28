@@ -29,6 +29,27 @@ def dashboard(conn, application, token, now=None):
             raise DashboardUnauthorized()
         result = {"application": application, "weekStart": monday.isoformat(),
                   "children": [], "classes": [], "packs": []}
+        if application == "parent":
+            cur.execute("""
+                SELECT f.id,f.label FROM families f JOIN family_members m ON m.family_id=f.id
+                WHERE m.account_id=%s AND m.is_admin AND m.ended_at IS NULL
+                ORDER BY f.id LIMIT 100
+            """, (principal.account_id,))
+            families = cur.fetchall()
+            result["families"] = []
+            for family_id, label in families:
+                cur.execute("""
+                    SELECT p.id,p.device_id,CASE WHEN b.id IS NOT NULL THEN 'bound' ELSE 'pending' END
+                    FROM pairing_challenges p JOIN family_members m ON m.id=p.claimed_by
+                    LEFT JOIN pairing_confirmations c ON c.challenge_id=p.id
+                    LEFT JOIN device_bindings b ON b.id=c.binding_id AND b.ended_at IS NULL
+                    WHERE m.family_id=%s AND m.ended_at IS NULL AND m.is_admin
+                      AND ((p.consumed_at IS NULL AND p.invalidated_at IS NULL AND p.expires_at>now())
+                           OR b.id IS NOT NULL)
+                    ORDER BY p.expires_at DESC LIMIT 100
+                """, (family_id,))
+                devices = [{"challengeId": p, "deviceId": d, "status": status} for p, d, status in cur.fetchall()]
+                result["families"].append({"id": family_id, "label": label, "devices": devices})
         cur.execute("""
             SELECT s.id,s.manifest_key,p.manifest_bytes,p.manifest_sha256
             FROM story_packs s JOIN story_pack_publications p ON p.pack_id=s.id
