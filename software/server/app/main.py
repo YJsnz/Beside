@@ -24,6 +24,7 @@ from .devices.profile_routes import router as device_profiles_router
 from .devices.unbinding_routes import router as device_unbinding_router
 from .devices.wipe_routes import router as device_wipe_router
 from .families.routes import router as families_router
+from .family_interaction.routes import router as family_interaction_router
 from .families.invitation_routes import router as companion_router
 from .pairing.routes import router as pairing_router
 from .plans.delivery_routes import router as delivery_router
@@ -54,6 +55,7 @@ app.include_router(device_profiles_router)
 app.include_router(device_unbinding_router)
 app.include_router(device_wipe_router)
 app.include_router(families_router)
+app.include_router(family_interaction_router)
 app.include_router(companion_router)
 app.include_router(pairing_router)
 app.include_router(plans_router)
