@@ -22,6 +22,10 @@ class PairedDevice {
   enabledChildIds: string[] = [];
 }
 class ProfileBody { enabled: boolean = false; }
+class InviteBody { recipientId: string = ''; childIds: string[] = []; }
+class InviteResult { code: string = ''; validHours: number = 0; }
+class AcceptBody { code: string = ''; }
+class Companion { memberId: string = ''; accountId: string = ''; }
 class Family { id: string = ''; label: string = ''; devices: PairedDevice[] = []; children: Child[] = []; }
 class Recent { id: string = ''; bookId: string = ''; startedAt: string = ''; finished: boolean = false; effectiveMs: number = 0; }
 class TimelineEntry {
@@ -59,6 +63,7 @@ class RevisionBody {
 }
 class Child {
   id: string = ''; nickname: string = ''; daysMs: number[] = []; questions: number = 0;
+  companions: Companion[] = [];
   recent: Recent[] = []; plans: Plan[] = [];
   enrollments: Enrollment[] = [];
   timeline: TimelineEntry[] = []; timelineNext: string = '';
@@ -67,7 +72,7 @@ class Task { id: string = ''; revision: number = 0; total: number = 0; completed
 class Classroom { id: string = ''; name: string = ''; tasks: Task[] = []; }
 class Pack { id: string = ''; title: string = ''; segmentIds: string[] = []; }
 class Dashboard {
-  application: string = ''; weekStart: string = ''; children: Child[] = [];
+  application: string = ''; weekStart: string = ''; accountId: string = ''; children: Child[] = [];
   classes: Classroom[] = []; packs: Pack[] = [];
   families: Family[] = [];
 }
@@ -104,6 +109,12 @@ export struct FormalDashboard {
   @State deviceId: string = '';
   @State pairingCode: string = '';
   @State newChildName: string = '';
+  @State recipientId: string = '';
+  @State inviteChildren: string[] = [];
+  @State inviteCode: string = '';
+  @State acceptCode: string = '';
+  @State inviteConfirm: boolean = false;
+  @State revokeCompanionKey: string = '';
   @State joinCode: string = '';
   @State joinQuestion: boolean = false;
   @State joinBoard: boolean = false;
@@ -136,7 +147,7 @@ export struct FormalDashboard {
   private timer: number = -1;
 
   onVisibilityChanged(): void {
-    if (!this.foreground) { this.clearDiscussionCache(); }
+    if (!this.foreground) { this.clearDiscussionCache(); this.clearInvitation(); }
     else if (this.signedIn && !this.busy) { this.reload(); }
   }
 
@@ -161,6 +172,7 @@ export struct FormalDashboard {
   }
   aboutToDisappear(): void {
     this.active = false; clearInterval(this.timer); this.token = ''; this.password = '';
+    this.clearInvitation();
     this.clearDiscussionCache(); this.questionItems = [];
   }
 
@@ -549,6 +561,53 @@ export struct FormalDashboard {
     finally { this.busy = false; }
   }
 
+  clearInvitation(): void {
+    this.recipientId = ''; this.inviteChildren = []; this.inviteCode = '';
+    this.acceptCode = ''; this.inviteConfirm = false; this.revokeCompanionKey = '';
+  }
+
+  async revokeCompanion(child: string, member: string): Promise<void> {
+    const family = this.data.families[this.familyIndex];
+    if (this.busy || !family || this.revokeCompanionKey !== child + ':' + member) { return; }
+    this.busy = true; this.message = '';
+    try {
+      await this.request('/v1/families/' + encodeURIComponent(family.id) + '/children/' +
+        encodeURIComponent(child) + '/companions/' + encodeURIComponent(member), http.RequestMethod.DELETE);
+      this.revokeCompanionKey = '';
+      try { await this.refresh(); this.message = '已撤销该孩子的陪读权限'; }
+      catch (e) { this.message = '权限已撤销，请刷新'; }
+    } catch (e) { this.message = e instanceof Error ? e.message : '撤销失败'; }
+    finally { this.busy = false; }
+  }
+
+  async sendCompanionInvite(): Promise<void> {
+    const family = this.data.families[this.familyIndex];
+    if (this.busy || !family || !this.inviteConfirm || !this.inviteChildren.length || !this.recipientId.trim()) { return; }
+    const body = new InviteBody(); body.recipientId = this.recipientId.trim(); body.childIds = this.inviteChildren;
+    this.busy = true; this.message = ''; this.inviteCode = '';
+    try {
+      const raw = await this.request('/v1/families/' + encodeURIComponent(family.id) + '/companion-invitations',
+        http.RequestMethod.POST, JSON.stringify(body));
+      const result = JSON.parse(raw) as InviteResult;
+      if (this.active && this.foreground) { this.inviteCode = result.code; }
+      this.inviteConfirm = false; this.message = '邀请已生成，24 小时内仅指定账号可使用';
+    } catch (e) { this.message = e instanceof Error ? e.message : '邀请失败'; }
+    finally { this.busy = false; }
+  }
+
+  async acceptCompanionInvite(): Promise<void> {
+    if (this.busy || !/^[A-Za-z0-9_-]{24}$/.test(this.acceptCode.trim())) { this.message = '请输入完整邀请代码'; return; }
+    const body = new AcceptBody(); body.code = this.acceptCode.trim();
+    this.busy = true; this.message = '';
+    try {
+      await this.request('/v1/families/companion-invitations/accept', http.RequestMethod.POST, JSON.stringify(body));
+      this.acceptCode = '';
+      try { await this.refresh(); this.message = '已接受邀请'; }
+      catch (e) { this.message = '已接受邀请，请刷新'; }
+    } catch (e) { this.message = e instanceof Error ? e.message : '接受邀请失败'; }
+    finally { this.busy = false; }
+  }
+
   async createChildProfile(): Promise<void> {
     const family = this.data.families[this.familyIndex];
     if (this.busy || !family) { return; }
@@ -623,6 +682,7 @@ export struct FormalDashboard {
       this.familyRequestKey = ''; this.familyLabel = ''; this.childNickname = '';
       this.deviceId = ''; this.pairingCode = ''; this.familyIndex = 0;
       this.newChildName = ''; this.childRequestKey = '';
+      this.clearInvitation();
     }
   }
   prepare(): void {
@@ -758,16 +818,60 @@ export struct FormalDashboard {
   DevicePairing() {
     Column({ space: 10 }) {
       this.Title('家庭设备')
+      Text('我的账号编号').fontSize(13).fontColor(MUTED)
+      Text(this.data.accountId).fontSize(14).fontColor(INK).copyOption(CopyOptions.LocalDevice)
+      TextInput({ text: this.acceptCode, placeholder: '输入陪读邀请代码' }).enabled(!this.busy)
+        .onChange((v: string) => { this.acceptCode = v.trim(); })
+      Button('接受陪读邀请').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+        .onClick(() => { this.acceptCompanionInvite(); })
       if (this.data.families.length === 0) { Text('请先创建家庭，或使用家庭管理员账号') }
       ForEach(this.data.families, (f: Family, i: number) => {
         Button((i === this.familyIndex ? '✓ ' : '') + f.label).width('100%')
           .backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
           .onClick(() => {
             if (this.familyIndex !== i) { this.newChildName = ''; this.childRequestKey = ''; }
+            if (this.familyIndex !== i) { this.clearInvitation(); }
             this.familyIndex = i; this.pairingCode = '';
           })
       }, (f: Family, i: number) => f.id + ':' + (i === this.familyIndex).toString())
       if (this.data.families[this.familyIndex]) {
+        Text('邀请陪读成员').fontSize(16).fontWeight(FontWeight.Bold)
+        Text('仅授权所选孩子，代码限指定账号使用一次。').fontSize(13).fontColor(MUTED)
+        TextInput({ text: this.recipientId, placeholder: '对方家长账号编号' }).enabled(!this.busy)
+          .onChange((v: string) => { this.recipientId = v.trim(); this.inviteConfirm = false; this.inviteCode = ''; })
+        ForEach(this.data.families[this.familyIndex].children, (c: Child) => {
+          Button((this.inviteChildren.indexOf(c.id) >= 0 ? '✓ ' : '○ ') + c.nickname).width('100%')
+            .backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy).onClick(() => {
+              this.inviteChildren = this.inviteChildren.indexOf(c.id) >= 0
+                ? this.inviteChildren.filter((id: string) => id !== c.id) : [...this.inviteChildren, c.id];
+              this.inviteConfirm = false; this.inviteCode = '';
+            })
+        }, (c: Child) => c.id + ':' + (this.inviteChildren.indexOf(c.id) >= 0).toString())
+        if (!this.inviteConfirm) {
+          Button('核对邀请').enabled(!this.busy && !!this.recipientId && this.inviteChildren.length > 0)
+            .onClick(() => { this.inviteConfirm = true; })
+        } else {
+          Text('确认向账号 ' + this.recipientId + ' 授权所选孩子？').fontColor(INK)
+          Button('确认生成邀请').backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy)
+            .onClick(() => { this.sendCompanionInvite(); })
+          Button('取消').enabled(!this.busy).onClick(() => { this.inviteConfirm = false; })
+        }
+        if (this.inviteCode) {
+          Text('邀请代码，可长按复制').fontColor(MUTED)
+          Text(this.inviteCode).fontColor(ACCENT).copyOption(CopyOptions.LocalDevice)
+        }
+        ForEach(this.data.families[this.familyIndex].children, (c: Child) => {
+          ForEach(c.companions || [], (m: Companion) => {
+            Text(c.nickname + ' · 陪读账号 ' + m.accountId).fontColor(MUTED).fontSize(13)
+            if (this.revokeCompanionKey === c.id + ':' + m.memberId) {
+              Button('确认撤销').enabled(!this.busy).onClick(() => { this.revokeCompanion(c.id, m.memberId); })
+              Button('取消').onClick(() => { this.revokeCompanionKey = ''; })
+            } else {
+              Button('撤销陪读权限').enabled(!this.busy)
+                .onClick(() => { this.revokeCompanionKey = c.id + ':' + m.memberId; })
+            }
+          }, (m: Companion) => m.memberId + ':' + this.revokeCompanionKey)
+        }, (c: Child) => c.id + ':' + (c.companions || []).length.toString())
         Text('添加孩子').fontSize(16).fontWeight(FontWeight.Bold)
         TextInput({ text: this.newChildName, placeholder: '孩子昵称' }).enabled(!this.busy)
           .onChange((v: string) => { if (v !== this.newChildName) { this.newChildName = v; this.childRequestKey = ''; } })

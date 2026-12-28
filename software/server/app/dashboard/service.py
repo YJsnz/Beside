@@ -82,6 +82,7 @@ def dashboard(conn, application, token, now=None):
         result = {"application": application, "weekStart": monday.isoformat(),
                   "children": [], "classes": [], "packs": []}
         if application == "parent":
+            result["accountId"] = principal.account_id
             cur.execute("""
                 SELECT f.id,f.label FROM families f JOIN family_members m ON m.family_id=f.id
                 WHERE m.account_id=%s AND m.is_admin AND m.ended_at IS NULL
@@ -98,6 +99,12 @@ def dashboard(conn, application, token, now=None):
                       AND m.ended_at IS NULL AND a.role='guardian' ORDER BY c.id
                 """, (family_id, principal.account_id))
                 family_children = [{"id": i, "nickname": n} for i, n in cur.fetchall()]
+                for child in family_children:
+                    cur.execute("""SELECT m.id,m.account_id FROM child_access a
+                        JOIN family_members m ON m.id=a.member_id AND m.family_id=a.family_id
+                        WHERE a.child_id=%s AND a.family_id=%s AND a.role='companion'
+                        AND m.ended_at IS NULL ORDER BY m.id""", (child["id"], family_id))
+                    child["companions"] = [{"memberId": i, "accountId": account} for i, account in cur.fetchall()]
                 cur.execute("""
                     SELECT p.id,p.device_id,b.id
                     FROM pairing_challenges p JOIN family_members m ON m.id=p.claimed_by
