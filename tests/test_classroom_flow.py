@@ -3,6 +3,9 @@ import hashlib
 import os
 from pathlib import Path
 import tempfile
+from unittest.mock import patch
+from urllib.parse import urlsplit
+import zipfile
 import unittest
 
 import test_p0_formal_closure as closure
@@ -155,3 +158,101 @@ class ClassroomFlowTests(unittest.TestCase):
         self.assertEqual(len(grants), 2)
         self.assertIsNotNone(dict(grants)[old])
         self.assertIsNone(dict(grants)[pending])
+
+    def test_new_family_device_class_and_reader_closure(self):
+        import json
+        from app.pairing.credentials import issue_factory_credential
+        from app.ai.reader_qa.reviewed_knowledge import publish_reviewed_knowledge
+        from content.storypack.compiler.build_sample import build_sample
+        from device.reader.pairing import PairingClient, load_credential
+        from device.reader.sync.authorized_journal import AuthorizedJournalView
+        from device.reader.sync.change_pull import ChangePullClient
+        from device.reader.sync.https_client import ReadingHttpsClient
+        from device.reader.sync.reader_access import ReplicaReaderAccess
+        from device.reader.sync.reading_journal import ReadingJournal
+        from device.reader.sync.replica import SyncReplica
+        from hardware.reading_scenario import read_assignment
+        from test_question_sync import FakeResponse
+
+        env = patch.dict(os.environ, {"PAIRING_CODE_HMAC_KEY": "a" * 64})
+        env.start()
+        self.addCleanup(env.stop)
+        parent, teacher = self.account("parent", "parent"), self.account("teacher", "teacher")
+        family = self.f.client.post("/v1/families", headers=dict(parent, **{"Idempotency-Key": "family"}),
+            json={"family_label": "测试家庭", "child_nickname": "孩子"}).json()
+        self.f.conn.execute("INSERT INTO devices(id,bootstrap_ref) VALUES ('board','bootstrap')")
+        factory = issue_factory_credential(self.f.conn, "board")
+        def transport(method, url, headers, body, timeout):
+            response = self.f.client.request(method, urlsplit(url).path, headers=headers, content=body)
+            return FakeResponse(response.status_code, response.content, response.headers)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            credential = root / "private" / "device.json"
+            pairing = PairingClient("https://example.invalid", factory, transport=transport)
+            challenge = pairing.start()
+            claim = self.f.client.post("/v1/pairings/claim", headers=parent,
+                json={"family_id": family["family_id"], "device_id": "board", "code": challenge["code"]})
+            self.assertEqual(claim.status_code, 200, claim.text)
+            self.assertTrue(pairing.confirm(challenge, lambda: True, credential))
+            device = load_credential(credential)
+            profile = self.f.client.put("/v1/bindings/" + device["binding_id"] + "/profiles/" + family["child_id"],
+                                        headers=parent, json={"enabled": True})
+            self.assertEqual(profile.status_code, 200, profile.text)
+            self.f.conn.execute("INSERT INTO teacher_qualifications(account_id) VALUES ('teacher')")
+            classroom = self.f.client.post("/v1/teacher/classes", headers=dict(teacher, **{"Idempotency-Key": "class"}),
+                                           json={"name": "测试班"}).json()["classId"]
+            code = self.f.client.post("/v1/teacher/classes/" + classroom + "/invite", headers=teacher).json()["code"]
+            enrollment = self.f.client.post("/v1/parent/enrollments", headers=parent,
+                json={"childId": family["child_id"], "code": code, "purposes": ["task_feedback"]}).json()["enrollmentId"]
+            self.assertEqual(self.f.client.post("/v1/teacher/enrollments/" + enrollment + "/decision",
+                headers=teacher, json={"approved": True}).status_code, 200)
+            archive = root / "sample.zip"
+            build_sample(output_path=archive)
+            assets = root / "assets"
+            assets.mkdir()
+            with zipfile.ZipFile(archive) as z:
+                manifest = json.loads(z.read("manifest.json"))
+                for asset in manifest["assets"]:
+                    (assets / asset["sha256"]).write_bytes(z.read(asset["path"]))
+            asset_env = patch.dict(os.environ, {"BESIDE_ASSET_STORE": str(assets)})
+            asset_env.start()
+            self.addCleanup(asset_env.stop)
+            pack, _ = self.f._insert_pack(manifest=manifest)
+            first = manifest["segments"][0]
+            publish_reviewed_knowledge(self.f.conn, entry_id="closure-review", pack_id=pack,
+                segment_id=first["segmentId"], segment_text=first["text"], quote="水面上",
+                answer="纸船落在水面上。", questions=["纸船落在哪里"], review_reference="test-review")
+            published = self.f.client.post("/v1/teacher/tasks", headers=teacher,
+                json={"classId": classroom, "packId": pack, "requestKey": "full-closure"})
+            self.assertEqual(published.status_code, 200, published.text)
+            context = {"token": device["device_token"], "binding_id": device["binding_id"]}
+            if os.getenv("BESIDE_P0_K1_SSH"):
+                from p0_board_transport import run_board_probe
+                run_board_probe(os.environ["BESIDE_P0_K1_SSH"], root, context, manifest)
+            else:
+                from device.reader.library.asset_download import AssetDownloader
+                from device.reader.library.free_prepare import FreePackPreparer
+                from device.reader.library.installer import PackInstaller
+                from device.reader.library.pack_client import PackManifestClient
+                base, token = "https://example.invalid", lambda: device["device_token"]
+                replica = SyncReplica(root / "replica.sqlite", scope=device["binding_id"])
+                journal = ReadingJournal(root / "journal.sqlite")
+                try:
+                    ChangePullClient(base, token, transport=transport).pull_once(replica)
+                    access = ReplicaReaderAccess(replica)
+                    grant = access.grants()[0]
+                    FreePackPreparer(PackManifestClient(base, token, transport=transport),
+                        AssetDownloader(base, token, transport=transport), PackInstaller(root / "library"),
+                        root / "cache", voice_id=manifest["narrationId"], temp_dir=root).prepare(grant.binding)
+                    read_assignment(root, grant.binding, grant, access, journal)
+                    view = AuthorizedJournalView(journal, access)
+                    uploader = ReadingHttpsClient(base, token, transport=transport)
+                    while view.pending():
+                        self.assertTrue(uploader.sync_once(view).acknowledged)
+                finally:
+                    journal.close()
+                    replica.close()
+            parent_board = self.f.client.get("/v1/app/parent/dashboard", headers=parent).json()
+            teacher_board = self.f.client.get("/v1/app/teacher/dashboard", headers=teacher).json()
+            self.assertEqual(parent_board["children"][0]["questions"], 1)
+            self.assertEqual(teacher_board["classes"][0]["tasks"][0]["completed"], 1)
