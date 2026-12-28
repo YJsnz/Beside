@@ -24,7 +24,7 @@ def _policy(cur, child):
     return row if row else (None, DEFAULT_ZONE, 0)
 
 
-def _view(cur, child):
+def _view(cur, child, profile=None):
     limit, zone, revision = _policy(cur, child)
     cur.execute("SELECT now()")
     day = cur.fetchone()[0].astimezone(ZoneInfo(zone)).date()
@@ -32,19 +32,31 @@ def _view(cur, child):
     end = datetime.combine(day + timedelta(days=1), time.min, tzinfo=ZoneInfo(zone))
     # Cumulative effective counters exclude pauses and non-reading audio at the device.
     # Attribute each validated increment to its event's local calendar day.
-    cur.execute("""WITH counters AS (
-        SELECT e.occurred_at,(e.payload->>'effective_ms')::bigint AS total,
+    counters = """WITH counters AS (
+        SELECT e.session_id,s.profile_id,e.occurred_at,(e.payload->>'effective_ms')::bigint AS total,
           lag((e.payload->>'effective_ms')::bigint,1,0::bigint)
             OVER (PARTITION BY e.session_id ORDER BY e.seq) AS previous
         FROM reading_events e JOIN reading_sessions s ON s.id=e.session_id
         JOIN reading_session_summaries v ON v.session_id=s.id
         WHERE s.child_id=%s AND e.kind IN ('progress','ended') AND e.seq<=v.last_contiguous_seq
-      ) SELECT COALESCE(sum(GREATEST(total-previous,0)) FILTER
+      ) """
+    cur.execute(counters + """SELECT COALESCE(sum(GREATEST(total-previous,0)) FILTER
             (WHERE occurred_at >= %s AND occurred_at < %s),0)
         FROM counters""", (child, start, end))
     used = cur.fetchone()[0]
-    return {"limitMinutes": limit, "timeZone": zone, "revision": revision,
-            "day": day.isoformat(), "effectiveMs": int(used)}
+    result = {"limitMinutes": limit, "timeZone": zone, "revision": revision,
+              "day": day.isoformat(), "effectiveMs": int(used)}
+    if profile is not None:
+        cur.execute(counters + """SELECT session_id,sum(GREATEST(total-previous,0)) FROM counters
+            WHERE profile_id=%s AND occurred_at >= %s AND occurred_at < %s
+            GROUP BY session_id ORDER BY session_id LIMIT 1001""", (child, profile, start, end))
+        rows = cur.fetchall()
+        if len(rows) > 1000:
+            raise RuntimeError("revision conflict")
+        result["sessionMs"] = {sid: int(ms) for sid, ms in rows}
+        cur.execute("SELECT now() + interval '24 hours'")
+        result["validUntil"] = cur.fetchone()[0].timestamp()
+    return result
 
 
 def parent_limit(conn, token, child):
@@ -80,4 +92,4 @@ def save_limit(conn, token, child, minutes, zone, expected):
 def device_limit(conn, token, profile):
     with conn.transaction(), conn.cursor() as cur:
         child = _profile(conn, cur, token, profile)
-        return _view(cur, child)
+        return _view(cur, child, profile)

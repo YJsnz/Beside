@@ -98,6 +98,8 @@ class DailyLimitTests(unittest.TestCase):
                     view = client.get(devpath, headers=dev)
                     self.assertEqual(view.status_code, 200, view.text)
                     self.assertEqual(view.json()["effectiveMs"], 100000)
+                    self.assertEqual(view.json()["sessionMs"], {"session":90000,"session2":10000})
+                    self.assertGreater(view.json()["validUntil"], 0)
                     off = client.put(path, headers=auth("A"), json={"limitMinutes":None,"timeZone":"Asia/Shanghai","expectedRevision":1})
                     self.assertEqual(off.json()["revision"], 2)
                     self.assertIsNone(off.json()["limitMinutes"])

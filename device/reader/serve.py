@@ -35,6 +35,7 @@ from .loop import ReaderLoop
 from .pairing import load_credential
 from .runtime import ReaderRuntime
 from .session.card_registry import CardRegistry
+from .session.rest_advisory import RestAdvisory
 from .speech.monitor import SpeechMonitor, validate_monitor_options
 from .speech.sherpa_tts import SherpaTts
 from .speech.zipformer_stream import ZipformerStream
@@ -51,6 +52,7 @@ from .sync.book_tags import SyncedBookTags
 from .sync.reminders import ReminderInbox
 from .sync.idle_reminders import IdleReminders
 from .sync.history_encouragement import EncouragementClient, IdleEncouragements
+from .sync.daily_limits import DailyLimitCache, refresh_daily_limits
 from .sync.practice_replies import PracticeReplyClient, IdlePracticeReplies
 from .sync.practice_capture import (PracticeCaptureClient, PracticeOutbox,
                                     capture_authorized_clip, transcript_summary)
@@ -253,6 +255,12 @@ def upload_reading_batch(settings, token_provider):
             stack.callback(outbox.close)
             acknowledged += outbox.flush(access, PracticeCaptureClient(settings.api_url, token_provider))
             preserved += outbox.pending()
+        try:
+            refresh_daily_limits(settings.state_dir / "daily-limits.sqlite3", settings.scope,
+                                 journal_path, access, settings.api_url, token_provider)
+        except (OSError, ValueError, sqlite3.Error, ReadingSyncError):
+            # Keep the last policy until expiry and retry on the next sync.
+            preserved += 1
         return acknowledged, preserved
 
 
@@ -284,6 +292,7 @@ def run_session(runtime, nfc, recognizer, monitor_factory, stop, *, child_id=Non
                 idle_reminders=None, idle_encouragements=None, idle_practice_replies=None,
                 practice_outbox=None, practice_clip=None,
                 family_voice=None, voice_confirm=None, voice_capture=None,
+                daily_check=None,
                 on_status=lambda *_: None):
     """Own the reader loop. Only status codes, never questions or UIDs, leave it."""
     def announce_source(label, *, initial=False):
@@ -383,6 +392,8 @@ def run_session(runtime, nfc, recognizer, monitor_factory, stop, *, child_id=Non
                 on_status("access", "revoked")
                 continue
             modes = runtime.modes
+            if daily_check is not None:
+                daily_check(loop)
             if family_voice is not None:
                 if modes is not None and modes.finished and modes is not offered_modes and runtime.access:
                     offered_modes = modes
@@ -483,8 +494,51 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
         practice_outbox = None
         practice_clip = None
         family_voice = voice_confirm = voice_capture = None
+        daily_check = None
         receipt_path = settings.state_dir / "reminder-receipts.sqlite3"
         if settings.sync_interval_seconds is not None and tts is not None:
+            daily_cache = DailyLimitCache(settings.state_dir / "daily-limits.sqlite3", settings.scope,
+                                          settings.state_dir / "reading-journal.sqlite3")
+            stack.callback(daily_cache.close)
+            rest = RestAdvisory(settings.state_dir / "rest-advisories.sqlite3")
+            stack.callback(rest.close)
+            next_daily_check = 0.0
+
+            def daily_check(loop):
+                nonlocal next_daily_check
+                modes, grant = runtime.modes, runtime.access
+                now = time.monotonic()
+                if (now < next_daily_check or not modes or not grant or not modes.is_playing
+                        or modes.is_paused or modes.finished or modes.awaiting_choice or modes.prompt is not None):
+                    return
+                next_daily_check = now + 5
+                try:
+                    if not any(g.grant_id == grant.grant_id and g.binding == grant.binding for g in access.grants()):
+                        return
+                    estimate = daily_cache.estimate(grant.binding.profile_id, modes.session_id, modes.facts["effective_ms"])
+                    if estimate is None:
+                        return
+
+                    def play(_):
+                        loop._stop_monitor()
+                        loop._stop_follow()
+                        if not modes.pause():
+                            return False
+                        try:
+                            play_source_prompt(tts, "已经达到今天设定的阅读时间了，休息一下眼睛吧。",
+                                               device=settings.audio_output, output_factory=output_factory)
+                        finally:
+                            modes.resume()
+                        return True
+
+                    day, used, limit = estimate
+                    outcome = rest.check(runtime.child_id, day, used, limit,
+                                         resolve_authorized_audio=lambda _: "daily-rest-v1", play=play)
+                    if outcome in ("played", "interrupted"):
+                        on_status("rest", outcome)
+                except (OSError, ValueError, sqlite3.Error):
+                    on_status("rest", "unavailable")
+
             inbox = ReminderInbox(receipt_path, replica)
             stack.callback(inbox.close)
 
@@ -583,6 +637,7 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
             idle_practice_replies=practice_replies,
             practice_outbox=practice_outbox, practice_clip=practice_clip,
             family_voice=family_voice, voice_confirm=voice_confirm, voice_capture=voice_capture,
+            daily_check=daily_check,
             speak_source=(lambda text: play_source_prompt(tts, text, device=settings.audio_output,
                            output_factory=output_factory)) if tts is not None else None,
             commands=commands, on_status=on_status)
