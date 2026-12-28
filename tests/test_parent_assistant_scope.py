@@ -1,0 +1,67 @@
+"""P04-01：家长助手按监护人和孩子隔离。"""
+import hashlib
+import os
+from pathlib import Path
+import sys
+import unittest
+import uuid
+from unittest.mock import patch
+
+import psycopg
+from psycopg import sql
+from psycopg.conninfo import make_conninfo
+
+sys.path.insert(0, str(Path("software/server").resolve()))
+from app.ai.parent_assistant.sessions import create_session, session_context, append_turn, list_sessions
+
+
+@unittest.skipUnless(os.environ.get("BESIDE_TEST_DATABASE_URL"), "需要隔离 PostgreSQL")
+class AssistantScopeTests(unittest.TestCase):
+    def test_guardian_child_scope_and_revocation(self):
+        with psycopg.connect(os.environ["BESIDE_TEST_DATABASE_URL"], autocommit=True) as c:
+            schema = "test_assistant_" + uuid.uuid4().hex
+            c.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+            try:
+                c.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(schema)))
+                for path in sorted(Path("software/server/db").glob("*.sql")):
+                    c.execute(path.read_text(encoding="utf8"), prepare=False)
+                for account, token in [("p", "A" * 43), ("q", "B" * 43), ("x", "C" * 43)]:
+                    c.execute("INSERT INTO accounts(id,auth_subject) VALUES (%s,%s)", (account, account))
+                    c.execute("""INSERT INTO account_password_credentials
+                        (id,account_id,algorithm,iterations,salt,password_digest)
+                        VALUES (%s,%s,'pbkdf2_sha256',600000,%s,%s)""", (account, account, bytes(16), bytes(32)))
+                    c.execute("""INSERT INTO app_sessions
+                        (id,account_id,password_credential_id,application,token_digest,expires_at)
+                        VALUES (%s,%s,%s,'parent',%s,now()+interval '1 hour')""",
+                        (account, account, account, hashlib.sha256(token.encode()).hexdigest()))
+                c.execute("INSERT INTO families VALUES ('f','家庭')")
+                c.execute("""INSERT INTO family_members(id,family_id,account_id)
+                    VALUES ('m','f','p'),('n','f','q')""")
+                c.execute("INSERT INTO children VALUES ('one','f','一'),('two','f','二')")
+                c.execute("""INSERT INTO child_access VALUES ('m','one','f','guardian'),
+                    ('m','two','f','guardian'),('n','one','f','guardian')""")
+                sid = create_session(c, "A" * 43, "one")["id"]
+                append_turn(c, "A" * 43, "one", sid, "user", "如何陪读这本书？")
+                append_turn(c, "A" * 43, "one", sid, "assistant", "可以一起讨论故事。")
+                context = session_context(c, "A" * 43, "one", sid)
+                self.assertEqual([t["speaker"] for t in context["turns"]], ["user", "assistant"])
+                self.assertEqual(set(context["turns"][0]), {"sequence", "speaker", "body"})
+                self.assertEqual(list_sessions(c, "A" * 43, "two")["items"], [])
+                for token, child in [("A" * 43, "two"), ("B" * 43, "one"), ("C" * 43, "one")]:
+                    with self.assertRaises(PermissionError):
+                        session_context(c, token, child, sid)
+                from fastapi.testclient import TestClient
+                from app.main import app
+                url = make_conninfo(os.environ["BESIDE_TEST_DATABASE_URL"], options="-c search_path=" + schema)
+                with patch.dict(os.environ, {"DATABASE_URL": url}), TestClient(app) as client:
+                    path = "/v1/children/one/assistant/sessions/" + sid
+                    self.assertEqual(client.get(path, headers={"Authorization": "Bearer " + "B" * 43}).status_code, 403)
+                    self.assertEqual(client.get(path, headers={"Authorization": "Bearer " + "A" * 43}).status_code, 200)
+                    self.assertEqual(client.get(path).status_code, 401)
+                c.execute("DELETE FROM child_access WHERE member_id='m' AND child_id='one'")
+                with self.assertRaises(PermissionError):
+                    session_context(c, "A" * 43, "one", sid)
+            finally:
+                c.execute("ROLLBACK")
+                c.execute("SET search_path TO public")
+                c.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
