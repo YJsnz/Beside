@@ -41,6 +41,11 @@ class TimelineEntry {
   finished: boolean = false; effectiveMs: number = 0; source: string = ''; taskResult: string = '';
 }
 class TimelinePage { items: TimelineEntry[] = []; nextBefore: string = ''; }
+class DiscussionHistoryEntry {
+  id: string = ''; createdAt: string = ''; kind: string = ''; title: string = '';
+  className: string = ''; status: string = ''; lastMessageAt: string | null = null;
+}
+class DiscussionHistoryPage { items: DiscussionHistoryEntry[] = []; nextBefore: string = ''; }
 class CategoryItem {
   category: string = ''; currentMs: number = 0; previousMs: number = 0;
   currentPercent: number | null = null; previousPercent: number | null = null;
@@ -361,6 +366,9 @@ export struct FormalDashboard {
   @State historyCursor: string = '';
   @State historySearched: boolean = false;
   @State historyDetail: string = '';
+  @State discussionHistory: DiscussionHistoryEntry[] = [];
+  @State discussionHistoryCursor: string = '';
+  @State discussionHistorySearched: boolean = false;
   private historyGeneration: number = 0;
   @State questionItems: QuestionItem[] = [];
   @State draftId: string = '';
@@ -522,6 +530,9 @@ export struct FormalDashboard {
         this.clearHistory();
         this.clearAssistant(); this.clearCategory(); this.clearWeekly(); this.clearRecommendations();
       }
+      else if (child && this.discussionHistorySearched) {
+        await this.revalidateDiscussionHistory(child.id);
+      }
       if (!sameTimelineChild(this.active, child ? child.id : '', oldId || '')) {
         this.timelineExtra = []; this.timelineLoaded = false;
       }
@@ -562,6 +573,50 @@ export struct FormalDashboard {
   clearHistory(): void {
     this.historyGeneration++;
     this.historyItems = []; this.historyCursor = ''; this.historySearched = false; this.historyDetail = '';
+    this.discussionHistory = []; this.discussionHistoryCursor = ''; this.discussionHistorySearched = false;
+  }
+
+  discussionHistoryPath(childId: string, cursor: string = ''): string {
+    return '/v1/children/' + encodeURIComponent(childId) + '/discussion-history?from=' +
+      encodeURIComponent(this.historyFrom) + '&to=' + encodeURIComponent(this.historyTo) +
+      (cursor ? '&before=' + encodeURIComponent(cursor) : '');
+  }
+
+  async revalidateDiscussionHistory(childId: string): Promise<void> {
+    const generation = this.historyGeneration;
+    try {
+      const page = JSON.parse(await this.request(this.discussionHistoryPath(childId), http.RequestMethod.GET)) as DiscussionHistoryPage;
+      if (!Array.isArray(page.items)) { throw new Error('留言历史格式错误'); }
+      if (generation !== this.historyGeneration ||
+        !sameTimelineChild(this.active && this.foreground, this.data.children[this.selected]?.id || '', childId)) { return; }
+      this.discussionHistory = page.items; this.discussionHistoryCursor = page.nextBefore || '';
+    } catch (e) {
+      if (generation === this.historyGeneration) {
+        this.discussionHistory = []; this.discussionHistoryCursor = ''; this.discussionHistorySearched = false;
+      }
+    }
+  }
+
+  async loadDiscussionHistory(append: boolean = false): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (this.busy || !child || (append && !this.discussionHistoryCursor)) { return; }
+    if (!validHistoryRange(this.historyFrom, this.historyTo)) {
+      this.message = '请输入有效的 UTC 起止日期（年-月-日）'; return;
+    }
+    const generation = this.historyGeneration;
+    const path = this.discussionHistoryPath(child.id, append ? this.discussionHistoryCursor : '');
+    this.busy = true; this.message = '';
+    if (!append) { this.discussionHistory = []; this.discussionHistoryCursor = ''; this.discussionHistorySearched = false; }
+    try {
+      const page = JSON.parse(await this.request(path, http.RequestMethod.GET)) as DiscussionHistoryPage;
+      if (!Array.isArray(page.items)) { throw new Error('留言历史格式错误'); }
+      if (generation !== this.historyGeneration ||
+        !sameTimelineChild(this.active && this.foreground, this.data.children[this.selected]?.id || '', child.id)) { return; }
+      this.discussionHistory = append ? this.discussionHistory.concat(page.items) : page.items;
+      this.discussionHistoryCursor = page.nextBefore || ''; this.discussionHistorySearched = true;
+    } catch (e) {
+      if (generation === this.historyGeneration) { this.message = e instanceof Error ? e.message : '留言历史加载失败'; }
+    } finally { this.busy = false; }
   }
 
   async loadHistory(append: boolean = false): Promise<void> {
@@ -2264,6 +2319,14 @@ export struct FormalDashboard {
     return source === 'free' ? '自由阅读' : source === 'family' ? '家庭计划' :
       source === 'class' ? '班级任务' : '全部来源';
   }
+  discussionStatusLabel(status: string): string {
+    return status === 'read' ? '已读' : status === 'sent' ? '已发送，等待对方阅读' :
+      status === 'unread' ? '有未读回复' : '暂无消息';
+  }
+  async openHistoryDiscussion(id: string): Promise<void> {
+    await this.selectDiscussion(id);
+    if (this.active && this.foreground && this.threadId === id) { this.tab = 4; }
+  }
   @Builder
   ReadingHistory() {
     Column({ space: 8 }) {
@@ -2299,6 +2362,23 @@ export struct FormalDashboard {
       if (this.historyCursor) {
         Button('加载下一页').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
           .onClick(() => { this.loadHistory(true); })
+      }
+      Button('查询家校留言').backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy)
+        .onClick(() => { this.loadDiscussionHistory(); })
+      if (this.discussionHistorySearched && this.discussionHistory.length === 0) {
+        Text('该日期范围暂无获准的家校留言').fontColor(MUTED)
+      }
+      ForEach(this.discussionHistory, (d: DiscussionHistoryEntry) => {
+        Column({ space: 4 }) {
+          Text((d.title || '绘本') + ' · ' + d.className + ' · ' + (d.kind === 'task' ? '任务讨论' : '问题讨论'))
+          Text(d.createdAt + ' · ' + this.discussionStatusLabel(d.status)).fontColor(MUTED).fontSize(12)
+          Button('打开留言详情').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+            .onClick(() => { this.openHistoryDiscussion(d.id); })
+        }.width('100%').padding(10).alignItems(HorizontalAlign.Start).backgroundColor(TINT).borderRadius(10)
+      }, (d: DiscussionHistoryEntry) => d.id + ':' + d.status)
+      if (this.discussionHistoryCursor) {
+        Button('加载更早留言').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+          .onClick(() => { this.loadDiscussionHistory(true); })
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
