@@ -105,6 +105,14 @@ class DashboardDatabaseTests(unittest.TestCase):
             teacher = login("teacher", "t")
             self.assertEqual(client.get("/v1/app/parent/dashboard", headers=teacher).status_code, 401)
             self.assertEqual(client.get("/v1/app/parent/dashboard", headers=parent).json()["children"][0]["id"], "c")
+            today = datetime.now(timezone.utc).date().isoformat()
+            plan_body = {"pack_id": "pack", "segment_ids": ["s1"], "start_date": today, "end_date": today}
+            plan_headers = dict(parent, **{"Idempotency-Key": "plan-request"})
+            plan = client.post("/v1/children/c/family-plans", headers=plan_headers, json=plan_body)
+            self.assertIn(plan.status_code, (200, 201), plan.text)
+            repeated = client.post("/v1/children/c/family-plans", headers=plan_headers, json=plan_body)
+            self.assertEqual(plan.json(), repeated.json())
+            self.assertEqual(len(client.get("/v1/app/parent/dashboard", headers=parent).json()["children"][0]["plans"]), 1)
             response = client.post("/v1/teacher/tasks", headers=teacher,
                                    json={"classId": "class", "packId": "pack", "requestKey": "request1"})
             self.assertEqual(response.json()["taskId"], task["taskId"])

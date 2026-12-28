@@ -1,5 +1,7 @@
 # 后端与数据库设计
 
+[双端正式服务联调步骤](../../docs/formal-app-integration.md)
+
 [角色与绑定](relationships.md) · [接口与同步](../../contracts/README.md) · [业务规则](README.md)
 
 ## 首版部署
