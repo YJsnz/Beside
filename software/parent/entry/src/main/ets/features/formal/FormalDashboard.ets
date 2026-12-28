@@ -472,7 +472,7 @@ export struct FormalDashboard {
         readTimeout: path.endsWith('/turns') || path.endsWith('/report-interpretation') ||
           path.endsWith('/recommendations/drafts') ? 25000 : 10000,
         header: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + this.token, 'Idempotency-Key': key },
-        extraData: body
+        extraData: method === http.RequestMethod.POST && !body ? '{}' : body
       };
       const result = await client.request(this.endpoint + path, options);
       if (result.responseCode !== 200 && result.responseCode !== 201) {

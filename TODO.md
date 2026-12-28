@@ -193,6 +193,7 @@
 ### 正式双端接入
 
 - [x] APP-13 联调 · 六页原型覆盖核对 → 逐项记录实现边界、实测证据与缺口。
+- [x] APP-19 双端 · 修复无正文 POST 请求 → 鸿蒙家长和教师退出登录均撤销服务端会话。
 - [ ] APP-14 联调 · 新版双端与 K1 实测 → 教师发布、贴卡开读、提问续读和两端统计一致。
 - [x] APP-15 联调 · 正式阅读与双端统计闭环 → 验证教师发布、设备领包和阅读问答、上传及双端统计。
 - [x] APP-16 教师 · 修复本地重复发布任务编号冲突 → 同一毫秒内两次合法发布生成不同编号。
@@ -984,6 +985,7 @@
 | 2026-12-29 | R25-07 | Windows、隔离 PostgreSQL、FastAPI、DevEco、鸿蒙模拟器 | `python -m unittest discover -s tests -p test_book_tags.py -v` 3 项通过。家长 HAP 构建安装，实点首次绑定及换绑原书预览、确认；重复绑定仅一行，跨家庭及版本冲突拒绝。设备同步待验证。 |
 | 2026-12-29 | R25-08 | Windows、隔离 PostgreSQL、FastAPI、K1 Mini Ubuntu 24.04.5 | 书贴快照按家庭及有效授权下发。Windows 和 K1 隔离目录运行设备回归，换绑、指定版次、撤权、离线过期及身份卡优先通过。NFC 输入为模拟。 |
 | 2026-12-29 | R25-01 | Windows、鸿蒙模拟器、隔离 PostgreSQL、K1 Mini | 家长端实点核对原书和目标版次后确认，重复绑定仅一条映射。设备隔离测试验证同步与换绑。实体书贴现场操作待联测。 |
+| 2026-12-29 | APP-19 | Windows、DevEco、鸿蒙模拟器、隔离 PostgreSQL | 双端 HAP 构建安装后分别登录退出，界面显示已退出，数据库中两端会话均已撤销。无正文 POST 使用空 JSON 对象。 |
 | 2026-12-29 | R03-03 | Windows、隔离 PostgreSQL、DevEco | test_question_answers 通过，验证家长授权、书页原文、版本冲突、草稿不发布和撤权。家长 HAP 构建成功，未进行鸿蒙真机点击。 |
 | 2026-12-29 | SYNC-07 | Windows、隔离 PostgreSQL、FastAPI、DevEco、鸿蒙模拟器 | `python -m unittest discover -s tests -p test_notification_worker.py -v` 5 项通过；双端 HAP 构建安装，家长打开任务、教师打开留言均经 POST 200，权限撤回测试通过。仅验证前台刷新和收件箱，未验证原生推送。 |
 | 2026-12-29 | SYS-04 | Windows、隔离 PostgreSQL | 037 迁移后启动独立消费者进程，收件箱正常生成。注入写入后进程中断，事务回滚，重启仅一份。四个并行消费者、失败重试及撤权丢弃共 4 项测试通过。外部推送未接入。 |

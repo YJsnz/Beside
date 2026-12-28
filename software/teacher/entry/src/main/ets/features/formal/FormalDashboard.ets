@@ -304,7 +304,7 @@ export struct FormalDashboard {
       const options: http.HttpRequestOptions = {
         method: method, connectTimeout: 5000, readTimeout: 10000,
         header: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + this.token, 'Idempotency-Key': key },
-        extraData: body
+        extraData: method === http.RequestMethod.POST && !body ? '{}' : body
       };
       const result = await client.request(this.endpoint + path, options);
       if (result.responseCode !== 200 && result.responseCode !== 201) {
