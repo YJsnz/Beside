@@ -7,7 +7,8 @@ function validEndpoint(url: string): boolean {
 class LoginBody { auth_subject: string = ''; password: string = ''; }
 class LoginResult { token: string = ''; }
 class Recent { id: string = ''; bookId: string = ''; startedAt: string = ''; finished: boolean = false; effectiveMs: number = 0; }
-class Plan { id: string = ''; packId: string = ''; startDate: string = ''; endDate: string = ''; }
+class Plan { id: string = ''; packId: string = ''; startDate: string = ''; endDate: string = ''; revision: number = 0; }
+class CancelBody { expected_revision: number = 0; }
 class Child {
   id: string = ''; nickname: string = ''; daysMs: number[] = []; questions: number = 0;
   recent: Recent[] = []; plans: Plan[] = [];
@@ -37,6 +38,7 @@ export struct FormalDashboard {
   @State packIndex: number = 0;
   @State tab: number = 0;
   @State confirm: boolean = false;
+  @State cancelPlanId: string = '';
   private token: string = '';
   private endpoint: string = '';
   private requestKey: string = '';
@@ -45,7 +47,7 @@ export struct FormalDashboard {
 
   aboutToAppear(): void {
     this.active = true;
-    this.timer = setInterval(() => { if (this.signedIn && !this.busy && !this.confirm) { this.reload(); } }, 15000);
+    this.timer = setInterval(() => { if (this.signedIn && !this.busy && !this.confirm && !this.cancelPlanId) { this.reload(); } }, 15000);
   }
   aboutToDisappear(): void {
     this.active = false; clearInterval(this.timer); this.token = ''; this.password = '';
@@ -161,6 +163,23 @@ export struct FormalDashboard {
     } catch (e) { this.message = e instanceof Error ? e.message : '操作失败，可重试同一请求'; }
     finally { this.busy = false; }
   }
+  packTitle(id: string): string {
+    const pack = this.data.packs.find((p: Pack) => p.id === id);
+    return pack ? pack.title : id;
+  }
+  async cancelPlan(plan: Plan): Promise<void> {
+    if (this.busy || this.cancelPlanId !== plan.id) { return; }
+    this.busy = true; this.message = '';
+    const body = new CancelBody();
+    body.expected_revision = plan.revision;
+    try {
+      await this.request('/v1/family-plans/' + plan.id, http.RequestMethod.DELETE, JSON.stringify(body));
+      this.cancelPlanId = '';
+      try { await this.refresh(); this.message = '家庭计划已取消'; }
+      catch (e) { this.message = '计划已取消，请手动刷新看板'; }
+    } catch (e) { this.message = e instanceof Error ? e.message : '取消失败，请刷新后重试'; }
+    finally { this.busy = false; }
+  }
   @Builder
   Title(text: string) {
     Text(text).fontSize(19).fontWeight(FontWeight.Bold).fontColor('#182431').width('100%')
@@ -185,7 +204,7 @@ export struct FormalDashboard {
       if (this.role === 'parent') {
         ForEach(this.data.children, (c: Child, i: number) => {
           Button(c.nickname).width('100%').backgroundColor(i === this.selected ? '#ED6F21' : '#667587')
-            .enabled(!this.busy).onClick(() => { this.selected = i; this.confirm = false; })
+            .enabled(!this.busy).onClick(() => { this.selected = i; this.confirm = false; this.cancelPlanId = ''; })
         }, (c: Child, i: number) => c.id + ':' + (i === this.selected).toString())
         if (this.data.children.length === 0) { Text('暂无授权孩子') }
       } else {
@@ -237,8 +256,19 @@ export struct FormalDashboard {
         Text('提问 ' + this.data.children[this.selected].questions + ' 次')
         this.Title('家庭计划')
         ForEach(this.data.children[this.selected].plans, (p: Plan) => {
-          Text(p.packId + ' · ' + p.startDate + ' 至 ' + p.endDate).fontSize(14)
-        }, (p: Plan) => p.id)
+          Column({ space: 6 }) {
+            Text(this.packTitle(p.packId)).fontSize(16).fontWeight(FontWeight.Bold)
+            Text(p.startDate + ' 至 ' + p.endDate + ' · 第 ' + p.revision + ' 版').fontSize(13)
+            if (this.cancelPlanId === p.id) {
+              Text('确认取消这项家庭计划？').fontSize(14)
+              Button('确认取消计划').enabled(!this.busy).onClick(() => { this.cancelPlan(p); })
+              Button('保留计划').enabled(!this.busy).onClick(() => { this.cancelPlanId = ''; })
+            } else {
+              Button('取消计划').enabled(!this.busy).onClick(() => { this.cancelPlanId = p.id; })
+            }
+          }.width('100%').padding(10).backgroundColor('#FDF1E7').borderRadius(10)
+        }, (p: Plan) => p.id + ':' + p.revision + ':' + (this.cancelPlanId === p.id).toString())
+        if (this.data.children[this.selected].plans.length === 0) { Text('暂无家庭计划') }
         this.Title('最近阅读')
         ForEach(this.data.children[this.selected].recent, (r: Recent) => {
           Text(r.bookId + ' · ' + Math.floor(r.effectiveMs / 1000) + ' 秒 · ' +

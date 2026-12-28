@@ -112,7 +112,14 @@ class DashboardDatabaseTests(unittest.TestCase):
             self.assertIn(plan.status_code, (200, 201), plan.text)
             repeated = client.post("/v1/children/c/family-plans", headers=plan_headers, json=plan_body)
             self.assertEqual(plan.json(), repeated.json())
-            self.assertEqual(len(client.get("/v1/app/parent/dashboard", headers=parent).json()["children"][0]["plans"]), 1)
+            plans = client.get("/v1/app/parent/dashboard", headers=parent).json()["children"][0]["plans"]
+            self.assertEqual(len(plans), 1)
+            path = "/v1/family-plans/" + plans[0]["id"]
+            stale = client.request("DELETE", path, headers=parent, json={"expected_revision": 2})
+            self.assertEqual(stale.status_code, 409, stale.text)
+            cancelled = client.request("DELETE", path, headers=parent, json={"expected_revision": plans[0]["revision"]})
+            self.assertEqual(cancelled.status_code, 200, cancelled.text)
+            self.assertEqual(client.get("/v1/app/parent/dashboard", headers=parent).json()["children"][0]["plans"], [])
             response = client.post("/v1/teacher/tasks", headers=teacher,
                                    json={"classId": "class", "packId": "pack", "requestKey": "request1"})
             self.assertEqual(response.json()["taskId"], task["taskId"])
