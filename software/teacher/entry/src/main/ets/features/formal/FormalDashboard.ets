@@ -11,6 +11,8 @@ class LoginResult { token: string = ''; }
 class ClassBody { name: string = ''; }
 class ClassResult { classId: string = ''; }
 class InviteResult { code: string = ''; validHours: number = 0; }
+class Enrollment { id: string = ''; nickname: string = ''; status: string = ''; }
+class DecisionBody { approved: boolean = false; }
 class Recent { id: string = ''; bookId: string = ''; startedAt: string = ''; finished: boolean = false; effectiveMs: number = 0; }
 class Plan { id: string = ''; packId: string = ''; startDate: string = ''; endDate: string = ''; }
 class Child {
@@ -18,7 +20,7 @@ class Child {
   recent: Recent[] = []; plans: Plan[] = [];
 }
 class Task { id: string = ''; packId: string = ''; revision: number = 0; total: number = 0; completed: number = 0; reading: number = 0; }
-class Classroom { id: string = ''; name: string = ''; tasks: Task[] = []; }
+class Classroom { id: string = ''; name: string = ''; tasks: Task[] = []; enrollments: Enrollment[] = []; }
 class Pack { id: string = ''; title: string = ''; segmentIds: string[] = []; }
 class Dashboard {
   application: string = ''; weekStart: string = ''; children: Child[] = [];
@@ -116,6 +118,19 @@ export struct FormalDashboard {
       this.inviteClassId = classroom.id;
       this.message = '班码有效期 ' + result.validHours + ' 小时，旧班码已停用';
     } catch (e) { this.message = e instanceof Error ? e.message : '生成班码失败'; }
+    finally { this.busy = false; }
+  }
+
+  async decideEnrollment(id: string, approved: boolean): Promise<void> {
+    if (this.busy || !id) { return; }
+    const body = new DecisionBody(); body.approved = approved;
+    this.busy = true; this.message = '';
+    try {
+      await this.request('/v1/teacher/enrollments/' + encodeURIComponent(id) + '/decision',
+        http.RequestMethod.POST, JSON.stringify(body));
+      try { await this.refresh(); this.message = approved ? '已批准入班' : '已拒绝申请'; }
+      catch (e) { this.message = '审批已完成，请刷新'; }
+    } catch (e) { this.message = e instanceof Error ? e.message : '审批失败'; }
     finally { this.busy = false; }
   }
   async refresh(): Promise<void> {
@@ -268,6 +283,18 @@ export struct FormalDashboard {
         if (this.inviteCode && this.inviteClassId === this.data.classes[this.selected].id) {
           Text('班码 ' + this.inviteCode).fontSize(22).fontWeight(FontWeight.Bold)
         }
+        this.Title('入班申请与名册')
+        ForEach(this.data.classes[this.selected].enrollments, (e: Enrollment) => {
+          Column({ space: 6 }) {
+            Text(e.nickname + (e.status === 'active' ? ' · 已入班' : ' · 等待审批'))
+            if (e.status === 'pending') {
+              Button('批准').backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy)
+                .onClick(() => { this.decideEnrollment(e.id, true); })
+              Button('拒绝').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy
+              ).onClick(() => { this.decideEnrollment(e.id, false); })
+            }
+          }.width('100%').padding(8).backgroundColor(TINT).borderRadius(10)
+        }, (e: Enrollment) => e.id + ':' + e.status)
       }
     }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22)
   }

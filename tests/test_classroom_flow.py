@@ -84,3 +84,23 @@ class ClassroomFlowTests(unittest.TestCase):
         self.assertIsNotNone(self.f.conn.execute("SELECT revoked_at FROM class_grants WHERE enrollment_id=%s",
                                                 (enrollment,)).fetchone()[0])
         self.assertEqual(self.f.client.post(decision, headers=teacher, json={"approved": True}).status_code, 409)
+
+    def test_rejected_application_never_becomes_active(self):
+        teacher = self.account("teacher", "teacher")
+        parent = self.account("parent", "parent")
+        self.f.conn.execute("INSERT INTO teacher_qualifications(account_id) VALUES ('teacher')")
+        classroom = self.f.client.post("/v1/teacher/classes", headers=dict(teacher, **{"Idempotency-Key": "class2"}),
+                                       json={"name": "另一班"}).json()["classId"]
+        code = self.f.client.post("/v1/teacher/classes/" + classroom + "/invite", headers=teacher).json()["code"]
+        family = self.f.client.post("/v1/families", headers=dict(parent, **{"Idempotency-Key": "family2"}),
+                                    json={"family_label": "家庭", "child_nickname": "孩子"}).json()
+        application = self.f.client.post("/v1/parent/enrollments", headers=parent,
+            json={"childId": family["child_id"], "code": code, "purposes": ["task_feedback"]}).json()
+        enrollment = application["enrollmentId"]
+        decision = "/v1/teacher/enrollments/" + enrollment + "/decision"
+        self.assertEqual(self.f.client.post(decision, headers=parent, json={"approved": True}).status_code, 401)
+        self.assertEqual(self.f.client.post(decision, headers=teacher, json={"approved": False}).status_code, 200)
+        self.assertEqual(self.f.client.post(decision, headers=teacher, json={"approved": True}).status_code, 409)
+        self.assertEqual(self.f.client.get("/v1/app/teacher/dashboard", headers=teacher).json()["classes"][0]["enrollments"], [])
+        self.assertEqual(self.f.conn.execute("SELECT count(*) FROM class_grants WHERE enrollment_id=%s AND revoked_at IS NULL",
+                                             (enrollment,)).fetchone()[0], 0)
