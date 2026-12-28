@@ -1,6 +1,7 @@
 import { ReadingCharacter } from '../design/ReadingCharacter';
 import { ACCENT, INK, MUTED, PAPER, TINT, LINE, WARM } from '../design/Design';
 import { http } from '@kit.NetworkKit';
+import { StoredSession, readSession, saveSession, clearSession } from '../../services/SessionStore';
 function validEndpoint(url: string): boolean {
   return /^https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?$/.test(url) ||
     /^http:\/\/(127\.0\.0\.1|localhost)(:[0-9]+)?$/.test(url);
@@ -125,6 +126,22 @@ export struct FormalDashboard {
   aboutToAppear(): void {
     this.active = true;
     this.timer = setInterval(() => { if (this.foreground && this.signedIn && !this.busy && !this.confirm) { this.reload(); } }, 15000);
+    this.restoreSession();
+  }
+
+  async restoreSession(): Promise<void> {
+    if (this.busy || this.signedIn) { return; }
+    this.busy = true;
+    try {
+      const saved = await readSession(this.role);
+      if (!saved || !validEndpoint(saved.endpoint) || !this.active) { return; }
+      this.endpoint = saved.endpoint; this.address = saved.endpoint; this.token = saved.token;
+      await this.refresh();
+      try { await this.refreshNotifications(); } catch (e) { this.unreadCount = 0; }
+      if (this.active) { this.signedIn = true; this.message = '已恢复登录'; }
+    } catch (e) {
+      this.token = ''; this.message = '无法恢复登录，请检查网络后重试';
+    } finally { this.busy = false; }
   }
   aboutToDisappear(): void {
     this.active = false; clearInterval(this.timer); this.token = ''; this.password = '';
@@ -141,7 +158,10 @@ export struct FormalDashboard {
       };
       const result = await client.request(this.endpoint + path, options);
       if (result.responseCode !== 200 && result.responseCode !== 201) {
-        if (result.responseCode === 401) { this.token = ''; this.signedIn = false; this.data = new Dashboard(); }
+        if (result.responseCode === 401) {
+          this.token = ''; this.signedIn = false; this.data = new Dashboard(); this.clearDiscussionCache();
+          try { await clearSession(this.role); } catch (e) { this.message = '安全存储清理失败'; }
+        }
         if (result.responseCode === 403) { throw new Error('当前账号没有操作权限'); }
         if (result.responseCode === 409) { throw new Error('请求冲突，请刷新后重试'); }
         throw new Error(result.responseCode === 401 ? '登录失效或账号密码错误' : '服务请求失败，请检查网络与服务');
@@ -265,6 +285,8 @@ export struct FormalDashboard {
       await this.refresh();
       try { await this.refreshNotifications(); } catch (e) { this.unreadCount = 0; }
       if (this.active) { this.signedIn = true; }
+      const saved = new StoredSession(); saved.role = this.role; saved.endpoint = this.endpoint; saved.token = this.token;
+      try { await saveSession(saved); } catch (e) { this.message = '本次登录有效，系统安全存储不可用'; }
     } catch (e) { this.token = ''; this.message = e instanceof Error ? e.message : '登录失败'; }
     finally { this.password = ''; this.busy = false; }
   }
@@ -458,6 +480,7 @@ export struct FormalDashboard {
     try { await this.request('/v1/auth/' + this.role + '/logout', http.RequestMethod.POST); this.message = '已退出'; }
     catch (e) { this.message = '本机已退出，服务端注销未确认'; }
     finally {
+      try { await clearSession(this.role); } catch (e) { this.message = '本机安全存储清理失败，请检查系统存储'; }
       this.clearDiscussionCache(); this.questionItems = []; this.draftId = '';
       this.token = ''; this.password = ''; this.signedIn = false; this.data = new Dashboard();
       this.selected = 0; this.tab = 0; this.confirm = false; this.requestKey = ''; this.busy = false;

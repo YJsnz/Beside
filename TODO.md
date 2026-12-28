@@ -234,7 +234,7 @@
 - [x] SYS-05 设备 · 建立 Linux 阅读程序入口 → 在开发机加载模拟适配器，退出后资源可重新打开。
 - [x] SYS-06 家长 · 建立独立鸿蒙工程 → 可构建、安装并启动，移除旧项目目录后仍可构建。
 - [ ] SYS-07 共享 · 提取旧版视觉资源与样式 → 通用组件可独立引用，资源路径不指向旧工程。
-- [ ] SYS-08 共享 · 实现应用会话存储 → 同一账号在两个应用中令牌和退出状态互不影响。
+- [x] SYS-08 共享 · 实现应用会话存储 → 同一账号在两个应用中令牌和退出状态互不影响。
 
 ### FAM 身份与家庭
 
@@ -980,6 +980,7 @@
 | 2026-12-28 | R26-01 | Windows、隔离 PostgreSQL | 通过正式接口验证七天范围、50 条分页、来源与任务结果、跨家庭拒绝和过期游标拒绝。 |
 | 2026-12-28 | R26-02 | Windows、DevEco SDK、Node | 家长 HAP 构建通过，9 项 Node 测试通过。切换孩子、撤权和迟到时间线响应不会显示旧孩子记录。鸿蒙点击未测。 |
 | 2026-12-29 | R03-03 | Windows、隔离 PostgreSQL、DevEco | test_question_answers 通过，验证家长授权、书页原文、版本冲突、草稿不发布和撤权。家长 HAP 构建成功，未进行鸿蒙真机点击。 |
+| 2026-12-29 | SYS-08 | Windows、DevEco SDK、模拟 Asset Store、隔离 PostgreSQL | 双端 HAP 构建通过，session-store.test.mjs 与服务端会话隔离及注销测试通过。系统安全存储实机读写待验证。 |
 | 2026-12-29 | E2E-05 | Windows、隔离 PostgreSQL、模拟设备与进程内 HTTP | test_m1_06_closure、test_question_end_to_end 共 7 项通过。验证命中与未命中、断网及丢确认重试、留言独立、审核后命中和撤权隔离。 |
 | 2026-12-29 | R32-01 | Windows、隔离 PostgreSQL、HTTP | test_question_answers、test_serve_privacy 通过。检查通知字段白名单、无正文日志及服务入口关闭访问日志。 |
 | 2026-12-29 | MSG-05 | Windows、隔离 PostgreSQL、HTTP、DevEco | test_question_answers、test_app_dashboard_db 通过，撤回问题授权后旧消息接口拒绝、任务讨论仍可读。双端 HAP 构建成功，后台清理和前台轮询待鸿蒙真机验证。 |
