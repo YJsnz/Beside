@@ -13,6 +13,8 @@ class LoginResult { token: string = ''; }
 class FamilyBody { family_label: string = ''; child_nickname: string = ''; }
 class ChildBody { child_nickname: string = ''; }
 class ChildResult { child_id: string = ''; }
+class Enrollment { id: string = ''; className: string = ''; status: string = ''; }
+class EnrollmentBody { childId: string = ''; code: string = ''; purposes: string[] = []; }
 class ClaimBody { family_id: string = ''; device_id: string = ''; code: string = ''; }
 class PairedDevice {
   challengeId: string = ''; deviceId: string = ''; status: string = ''; bindingId: string = '';
@@ -33,6 +35,7 @@ class RevisionBody {
 class Child {
   id: string = ''; nickname: string = ''; daysMs: number[] = []; questions: number = 0;
   recent: Recent[] = []; plans: Plan[] = [];
+  enrollments: Enrollment[] = [];
 }
 class Task { id: string = ''; revision: number = 0; total: number = 0; completed: number = 0; reading: number = 0; }
 class Classroom { id: string = ''; name: string = ''; tasks: Task[] = []; }
@@ -74,6 +77,11 @@ export struct FormalDashboard {
   @State deviceId: string = '';
   @State pairingCode: string = '';
   @State newChildName: string = '';
+  @State joinCode: string = '';
+  @State joinQuestion: boolean = false;
+  @State joinBoard: boolean = false;
+  @State joinMemory: boolean = false;
+  @State leaveId: string = '';
   private token: string = '';
   private endpoint: string = '';
   private requestKey: string = '';
@@ -222,6 +230,7 @@ export struct FormalDashboard {
         http.RequestMethod.POST, JSON.stringify(body), this.childRequestKey);
       const child = JSON.parse(raw) as ChildResult;
       this.newChildName = ''; this.childRequestKey = '';
+      this.joinCode = ''; this.joinQuestion = false; this.joinBoard = false; this.joinMemory = false; this.leaveId = '';
       try {
         await this.refresh();
         const index = this.data.children.findIndex((c: Child) => c.id === child.child_id);
@@ -229,6 +238,38 @@ export struct FormalDashboard {
         this.message = '孩子档案已创建';
       } catch (e) { this.message = '档案已创建，请刷新'; }
     } catch (e) { this.message = e instanceof Error ? e.message : '创建失败，可重试'; }
+    finally { this.busy = false; }
+  }
+
+  async joinClass(): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (this.busy || !child) { return; }
+    if (!/^[A-Z2-9]{8}$/.test(this.joinCode.trim())) { this.message = '请输入八位班码'; return; }
+    const body = new EnrollmentBody();
+    body.childId = child.id; body.code = this.joinCode.trim();
+    body.purposes = ['task_feedback'];
+    if (this.joinQuestion) { body.purposes.push('question_text'); }
+    if (this.joinBoard) { body.purposes.push('class_board'); }
+    if (this.joinMemory) { body.purposes.push('memory_replay'); }
+    this.busy = true; this.message = '';
+    try {
+      await this.request('/v1/parent/enrollments', http.RequestMethod.POST, JSON.stringify(body));
+      this.joinCode = ''; this.joinQuestion = false; this.joinBoard = false; this.joinMemory = false;
+      try { await this.refresh(); this.message = '申请已提交，等待班主任审批'; }
+      catch (e) { this.message = '申请已提交，请刷新'; }
+    } catch (e) { this.message = e instanceof Error ? e.message : '申请失败'; }
+    finally { this.busy = false; }
+  }
+
+  async leaveClass(id: string): Promise<void> {
+    if (this.busy || !id) { return; }
+    this.busy = true; this.message = '';
+    try {
+      await this.request('/v1/parent/enrollments/' + encodeURIComponent(id) + '/leave', http.RequestMethod.POST);
+      this.leaveId = '';
+      try { await this.refresh(); this.message = '已退出班级'; }
+      catch (e) { this.message = '已退出，请刷新'; }
+    } catch (e) { this.message = e instanceof Error ? e.message : '退出失败'; }
     finally { this.busy = false; }
   }
 
@@ -422,7 +463,10 @@ export struct FormalDashboard {
       if (this.role === 'parent') {
         ForEach(this.data.children, (c: Child, i: number) => {
           Button(c.nickname).width('100%').backgroundColor(i === this.selected ? TINT : '#F3F6FA').fontColor(i === this.selected ? ACCENT : MUTED).border({ width: 1, color: i === this.selected ? '#76DA84' : '#F3F6FA' })
-            .enabled(!this.busy).onClick(() => { this.selected = i; this.confirm = false; this.cancelPlanId = ''; this.editPlanId = ''; })
+            .enabled(!this.busy).onClick(() => {
+              this.selected = i; this.confirm = false; this.cancelPlanId = ''; this.editPlanId = '';
+              this.joinCode = ''; this.joinQuestion = false; this.joinBoard = false; this.joinMemory = false; this.leaveId = '';
+            })
         }, (c: Child, i: number) => c.id + ':' + (i === this.selected).toString())
         if (this.data.children.length === 0) {
           Text('创建家庭和首个孩子档案').fontSize(16).fontWeight(FontWeight.Bold)
@@ -492,6 +536,32 @@ export struct FormalDashboard {
           }, (ms: number, i: number) => i.toString())
         }
         Text('提问 ' + this.data.children[this.selected].questions + ' 次')
+        this.Title('班级关系')
+        ForEach(this.data.children[this.selected].enrollments, (e: Enrollment) => {
+          Column({ space: 6 }) {
+            Text(e.className + (e.status === 'active' ? ' · 已入班' : ' · 等待审批'))
+            if (this.leaveId === e.id) {
+              Button('确认退出并撤销班级授权').backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy)
+                .onClick(() => { this.leaveClass(e.id); })
+              Button('取消').backgroundColor(TINT).fontColor(ACCENT).onClick(() => { this.leaveId = ''; })
+            } else {
+              Button('退出班级').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+                .onClick(() => { this.leaveId = e.id; })
+            }
+          }.width('100%').padding(8).backgroundColor(TINT).borderRadius(10)
+        }, (e: Enrollment) => e.id + ':' + e.status + ':' + (this.leaveId === e.id).toString())
+        Text('申请入班将授权教师查看该孩子的班级任务进度。其他内容需单独选择。')
+          .fontSize(13).fontColor(MUTED)
+        TextInput({ text: this.joinCode, placeholder: '八位班码' }).enabled(!this.busy)
+          .onChange((v: string) => { this.joinCode = v.trim().toUpperCase(); })
+        Button((this.joinQuestion ? '✓ ' : '') + '分享提问文字').backgroundColor(TINT).fontColor(ACCENT)
+          .onClick(() => { this.joinQuestion = !this.joinQuestion; })
+        Button((this.joinBoard ? '✓ ' : '') + '允许班级展示').backgroundColor(TINT).fontColor(ACCENT)
+          .onClick(() => { this.joinBoard = !this.joinBoard; })
+        Button((this.joinMemory ? '✓ ' : '') + '允许回放共读内容').backgroundColor(TINT).fontColor(ACCENT)
+          .onClick(() => { this.joinMemory = !this.joinMemory; })
+        Button('确认授权并申请入班').backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy)
+          .onClick(() => { this.joinClass(); })
         this.Title('家庭计划')
         ForEach(this.data.children[this.selected].plans, (p: Plan) => {
           Column({ space: 6 }) {

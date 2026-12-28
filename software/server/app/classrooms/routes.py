@@ -4,7 +4,7 @@ import os
 import psycopg
 from fastapi import APIRouter, Header
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StrictBool
 from starlette.concurrency import run_in_threadpool
 
 from ..dashboard.service import DashboardUnauthorized
@@ -16,6 +16,18 @@ router = APIRouter()
 class ClassBody(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     name: str
+
+
+class EnrollmentBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    childId: str
+    code: str
+    purposes: list[str]
+
+
+class DecisionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    approved: StrictBool
 
 
 def _run(authorization, operation, *args):
@@ -50,5 +62,30 @@ async def create_class(body: ClassBody, authorization: str | None = Header(defau
 async def issue_invite(class_id: str, authorization: str | None = Header(default=None)):
     def operation(conn, token):
         return {"code": service.issue_invite(conn, token, class_id), "validHours": 24}
+    status, content = await run_in_threadpool(_run, authorization, operation)
+    return JSONResponse(content, status, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/v1/parent/enrollments")
+async def request_enrollment(body: EnrollmentBody, authorization: str | None = Header(default=None)):
+    def operation(conn, token):
+        enrollment, status = service.request_enrollment(conn, token, body.childId, body.code, body.purposes)
+        return {"enrollmentId": enrollment, "status": status}
+    status, content = await run_in_threadpool(_run, authorization, operation)
+    return JSONResponse(content, status, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/v1/teacher/enrollments/{enrollment_id}/decision")
+async def decide_enrollment(enrollment_id: str, body: DecisionBody, authorization: str | None = Header(default=None)):
+    def operation(conn, token):
+        return {"status": service.decide_enrollment(conn, token, enrollment_id, body.approved)}
+    status, content = await run_in_threadpool(_run, authorization, operation)
+    return JSONResponse(content, status, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/v1/parent/enrollments/{enrollment_id}/leave")
+async def leave_class(enrollment_id: str, authorization: str | None = Header(default=None)):
+    def operation(conn, token):
+        return {"status": service.leave_class(conn, token, enrollment_id)}
     status, content = await run_in_threadpool(_run, authorization, operation)
     return JSONResponse(content, status, headers={"Cache-Control": "no-store"})

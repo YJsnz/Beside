@@ -48,3 +48,39 @@ class ClassroomFlowTests(unittest.TestCase):
         self.assertIsNotNone(self.f.conn.execute(
             "SELECT revoked_at FROM class_invites WHERE token_digest=%s", (digest,)).fetchone()[0])
         self.assertEqual(self.f.client.get("/v1/app/teacher/dashboard", headers=teacher).json()["classes"][0]["id"], class_id)
+
+    def test_enrollment_approval_leave_and_rejoin(self):
+        teacher = self.account("teacher", "teacher")
+        parent = self.account("parent", "parent")
+        other = self.account("other", "teacher")
+        self.f.conn.execute("INSERT INTO teacher_qualifications(account_id) VALUES ('teacher')")
+        created = self.f.client.post("/v1/teacher/classes",
+            headers=dict(teacher, **{"Idempotency-Key": "class1"}), json={"name": "测试班"})
+        self.assertEqual(created.status_code, 200, created.text)
+        class_id = created.json()["classId"]
+        invite = self.f.client.post("/v1/teacher/classes/" + class_id + "/invite", headers=teacher).json()["code"]
+        family = self.f.client.post("/v1/families", headers=dict(parent, **{"Idempotency-Key": "family1"}),
+                                    json={"family_label": "家庭", "child_nickname": "孩子"})
+        self.assertEqual(family.status_code, 201, family.text)
+        child = family.json()["child_id"]
+        body = {"childId": child, "code": invite, "purposes": ["task_feedback"]}
+        request = self.f.client.post("/v1/parent/enrollments", headers=parent, json=body)
+        self.assertEqual(request.status_code, 200, request.text)
+        enrollment = request.json()["enrollmentId"]
+        self.assertEqual(request.json()["status"], "pending")
+        self.assertEqual(self.f.client.post("/v1/parent/enrollments", headers=parent, json=body).json(), request.json())
+        self.assertEqual(self.f.client.post("/v1/parent/enrollments", headers=parent,
+            json=dict(body, purposes=["task_feedback", "question_text"])).status_code, 409)
+        decision = "/v1/teacher/enrollments/" + enrollment + "/decision"
+        self.assertEqual(self.f.client.post(decision, headers=other, json={"approved": True}).status_code, 403)
+        self.assertEqual(self.f.client.post(decision, headers=teacher, json={"approved": True}).status_code, 200)
+        roster = self.f.client.get("/v1/app/teacher/dashboard", headers=teacher).json()["classes"][0]["enrollments"]
+        self.assertEqual(roster[0]["status"], "active")
+        self.assertEqual(self.f.client.post("/v1/parent/enrollments/" + enrollment + "/leave", headers=parent).status_code, 200)
+        self.assertEqual(self.f.client.get("/v1/app/teacher/dashboard", headers=teacher).json()["classes"][0]["enrollments"], [])
+        new = self.f.client.post("/v1/parent/enrollments", headers=parent, json=body)
+        self.assertEqual(new.status_code, 200, new.text)
+        self.assertNotEqual(new.json()["enrollmentId"], enrollment)
+        self.assertIsNotNone(self.f.conn.execute("SELECT revoked_at FROM class_grants WHERE enrollment_id=%s",
+                                                (enrollment,)).fetchone()[0])
+        self.assertEqual(self.f.client.post(decision, headers=teacher, json={"approved": True}).status_code, 409)

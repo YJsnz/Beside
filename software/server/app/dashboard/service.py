@@ -135,8 +135,16 @@ def dashboard(conn, application, token, now=None):
                     ended = [(sid, start) for sid, start, finished in sessions if finished]
                     complete = _selected_coverage_complete(cur, plan["packId"], plan["segmentIds"], ended)
                     plan["readingStatus"] = "completed" if complete else "reading" if sessions else "pending"
+                cur.execute("""SELECT e.id,c.name,e.status FROM enrollments e
+                    JOIN classrooms c ON c.id=e.class_id WHERE e.child_id=%s
+                      AND e.status IN ('pending','active')
+                      AND EXISTS (SELECT 1 FROM child_access a JOIN family_members m ON m.id=a.member_id
+                        WHERE a.child_id=e.child_id AND a.role='guardian' AND m.account_id=%s
+                          AND m.ended_at IS NULL) ORDER BY e.id""", (child_id, principal.account_id))
+                enrollments = [{"id": i, "className": n, "status": s} for i, n, s in cur.fetchall()]
                 result["children"].append({"id": child_id, "nickname": nickname,
-                    "daysMs": days, "questions": questions, "recent": recent, "plans": plans})
+                    "daysMs": days, "questions": questions, "recent": recent, "plans": plans,
+                    "enrollments": enrollments})
         else:
             cur.execute("""
                 SELECT c.id,c.name FROM classrooms c JOIN teaching t ON t.class_id=c.id
@@ -153,5 +161,15 @@ def dashboard(conn, application, token, now=None):
                 """, (principal.account_id, class_id))
                 tasks = [{"id": i, "revision": rev, "packId": pack, "total": n, "completed": done,
                           "reading": reading} for i, rev, pack, n, done, reading in cur.fetchall()]
-                result["classes"].append({"id": class_id, "name": name, "tasks": tasks})
+                cur.execute("""SELECT e.id,c.nickname,e.status FROM enrollments e
+                    JOIN children c ON c.id=e.child_id WHERE e.class_id=%s
+                      AND e.status IN ('pending','active')
+                      AND EXISTS (SELECT 1 FROM class_grants g WHERE g.enrollment_id=e.id
+                        AND g.purpose='task_feedback' AND g.revoked_at IS NULL
+                        AND g.granted_at<=now() AND (g.expires_at IS NULL OR g.expires_at>now()))
+                      AND EXISTS (SELECT 1 FROM teaching t WHERE t.class_id=e.class_id
+                        AND t.account_id=%s AND t.role='lead' AND t.ended_at IS NULL)
+                    ORDER BY e.id""", (class_id, principal.account_id))
+                enrollments = [{"id": i, "nickname": n, "status": s} for i, n, s in cur.fetchall()]
+                result["classes"].append({"id": class_id, "name": name, "tasks": tasks, "enrollments": enrollments})
         return result

@@ -8,3 +8,9 @@
 
 教师资格由可信运维在核验身份后写入 `teacher_qualifications`，撤销时设置
 `revoked_at`。登录教师端不会自动授予建班资格。资格表由 017 迁移创建，公开接口不能签发资格。
+
+教师通过 `POST /v1/teacher/classes` 创建班级，并通过
+`POST /v1/teacher/classes/{id}/invite` 轮换班码。家长通过
+`POST /v1/parent/enrollments` 提交孩子、班码和授权用途。班主任通过
+`POST /v1/teacher/enrollments/{id}/decision` 审批。家长通过
+`POST /v1/parent/enrollments/{id}/leave` 退出并撤销本次授权。再次申请生成新的关系和授权。

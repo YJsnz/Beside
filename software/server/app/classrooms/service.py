@@ -69,3 +69,104 @@ def issue_invite(conn, token, class_id):
                        VALUES (%s,%s,%s,%s,now()+interval '24 hours')""",
                     (uuid.uuid4().hex, class_id, teacher[0], digest))
         return code
+
+
+def request_enrollment(conn, token, child_id, code, purposes):
+    if (not isinstance(child_id, str) or not 1 <= len(child_id) <= 128
+            or not isinstance(code, str) or len(code) != 8 or not code.isascii()
+            or not code.isalnum() or not isinstance(purposes, list)
+            or not purposes or any(p not in ("task_feedback", "question_text", "class_board", "memory_replay")
+                                   for p in purposes) or len(set(purposes)) != len(purposes)
+            or "task_feedback" not in purposes):
+        raise ValueError("invalid enrollment")
+    digest = hashlib.sha256(code.encode()).hexdigest()
+    with conn.transaction(), conn.cursor() as cur:
+        account = _principal(conn, cur, "parent", token)
+        cur.execute("""SELECT c.id FROM children c JOIN child_access a ON a.child_id=c.id
+                       JOIN family_members m ON m.id=a.member_id
+                       WHERE c.id=%s AND m.account_id=%s AND m.ended_at IS NULL
+                         AND a.role='guardian' FOR UPDATE OF c FOR SHARE OF a,m""", (child_id, account))
+        if cur.fetchone() is None:
+            raise ClassDenied()
+        cur.execute("""SELECT i.class_id FROM class_invites i
+                       JOIN teaching t ON t.id=i.issuer_id AND t.class_id=i.class_id
+                       WHERE i.token_digest=%s AND i.revoked_at IS NULL
+                         AND i.expires_at>clock_timestamp() AND t.ended_at IS NULL""", (digest,))
+        invite = cur.fetchone()
+        if not invite:
+            raise ClassDenied()
+        class_id = invite[0]
+        cur.execute("SELECT id FROM classrooms WHERE id=%s FOR SHARE", (class_id,))
+        # Recheck after taking the class lock, since invite rotation locks the class first.
+        cur.execute("""SELECT 1 FROM class_invites i JOIN teaching t ON t.id=i.issuer_id
+                       WHERE i.token_digest=%s AND i.class_id=%s AND i.revoked_at IS NULL
+                         AND i.expires_at>clock_timestamp() AND t.ended_at IS NULL
+                       FOR SHARE OF i,t""", (digest, class_id))
+        if cur.fetchone() is None:
+            raise ClassDenied()
+        cur.execute("""SELECT id,status FROM enrollments WHERE child_id=%s AND class_id=%s
+                       AND status IN ('pending','active') FOR UPDATE""", (child_id, class_id))
+        current = cur.fetchone()
+        if current:
+            cur.execute("""SELECT purpose FROM class_grants WHERE enrollment_id=%s
+                           AND revoked_at IS NULL""", (current[0],))
+            if {r[0] for r in cur.fetchall()} != set(purposes):
+                raise ClassConflict()
+            return current[0], current[1]
+        enrollment = uuid.uuid4().hex
+        cur.execute("INSERT INTO enrollments(id,child_id,class_id,status) VALUES (%s,%s,%s,'pending')",
+                    (enrollment, child_id, class_id))
+        for purpose in purposes:
+            cur.execute("""INSERT INTO class_grants(id,enrollment_id,child_id,class_id,purpose,given_by)
+                           VALUES (%s,%s,%s,%s,%s,%s)""",
+                        (uuid.uuid4().hex, enrollment, child_id, class_id, purpose, account))
+        return enrollment, "pending"
+
+
+def decide_enrollment(conn, token, enrollment_id, approved):
+    if type(approved) is not bool:
+        raise ValueError("invalid decision")
+    with conn.transaction(), conn.cursor() as cur:
+        account = _principal(conn, cur, "teacher", token)
+        cur.execute("""SELECT e.class_id FROM enrollments e JOIN teaching t ON t.class_id=e.class_id
+                       WHERE e.id=%s AND t.account_id=%s AND t.role='lead' AND t.ended_at IS NULL""", (enrollment_id, account))
+        row = cur.fetchone()
+        if not row:
+            raise ClassDenied()
+        cur.execute("SELECT id FROM classrooms WHERE id=%s FOR SHARE", (row[0],))
+        cur.execute("""SELECT id FROM teaching WHERE class_id=%s AND account_id=%s
+                       AND role='lead' AND ended_at IS NULL FOR SHARE""", (row[0], account))
+        if not cur.fetchone():
+            raise ClassDenied()
+        cur.execute("SELECT status FROM enrollments WHERE id=%s FOR UPDATE", (enrollment_id,))
+        status = cur.fetchone()[0]
+        target = "active" if approved else "rejected"
+        if status == target:
+            return target
+        if status != "pending":
+            raise ClassConflict()
+        cur.execute("UPDATE enrollments SET status=%s WHERE id=%s", (target, enrollment_id))
+        if not approved:
+            cur.execute("UPDATE class_grants SET revoked_at=now() WHERE enrollment_id=%s AND revoked_at IS NULL",
+                        (enrollment_id,))
+        return target
+
+
+def leave_class(conn, token, enrollment_id):
+    with conn.transaction(), conn.cursor() as cur:
+        account = _principal(conn, cur, "parent", token)
+        cur.execute("""SELECT e.id,e.status FROM enrollments e JOIN child_access a ON a.child_id=e.child_id
+                       JOIN family_members m ON m.id=a.member_id AND m.family_id=a.family_id
+                       WHERE e.id=%s AND m.account_id=%s AND m.ended_at IS NULL AND a.role='guardian'
+                       FOR UPDATE OF e FOR SHARE OF a,m""", (enrollment_id, account))
+        row = cur.fetchone()
+        if not row:
+            raise ClassDenied()
+        if row[1] == "ended":
+            return "ended"
+        if row[1] not in ("pending", "active"):
+            raise ClassConflict()
+        cur.execute("UPDATE enrollments SET status='ended' WHERE id=%s", (enrollment_id,))
+        cur.execute("UPDATE class_grants SET revoked_at=now() WHERE enrollment_id=%s AND revoked_at IS NULL",
+                    (enrollment_id,))
+        return "ended"
