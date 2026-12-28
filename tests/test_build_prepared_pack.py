@@ -104,6 +104,39 @@ class BuildPreparedPackTests(unittest.TestCase):
             finally:
                 pending.close()
 
+    def test_confirmed_live_transcript_plays_matching_recording(self):
+        self.build()
+        pack = PackInstaller(self.root / "library").install(self.output)
+        _, _, knowledge = prepare_child_story(pack, self.plan_path, "test-voice")
+        with OfflineReader(library_root=self.root / "library", book_id=pack.book_id,
+                edition_id=pack.edition_id, pack_revision=1, child_id="test-child", session_id="test-session",
+                sqlite_path=self.root / "progress.sqlite3", sink=lambda data: len(data)) as reader:
+            early = PendingQuestionStore(":memory:")
+            try:
+                result = reader.handle_reading_question(event_id="early", question="纸船票向哪里",
+                    pending_store=early, upload_binding=UploadBinding("test-child", pack.book_id, pack.edition_id,
+                        1, "test-profile", "test-pack"), knowledge_entries=knowledge("seg-001"), spoken=True)
+                self.assertFalse(result.is_answered)
+            finally:
+                early.close()
+            for _ in range(2):
+                while reader.is_playing:
+                    reader.step()
+                self.assertTrue(reader.go_next())
+            pending = PendingQuestionStore(":memory:")
+            try:
+                for i, question in enumerate(("小船票上哪里", "只船挑向哪里", "纸船票向哪里")):
+                    result = reader.handle_reading_question(event_id=f"live-transcript-{i}", question=question,
+                        pending_store=pending, upload_binding=UploadBinding("test-child", pack.book_id, pack.edition_id,
+                            1, "test-profile", "test-pack"), knowledge_entries=knowledge("seg-003"), spoken=True)
+                    self.assertTrue(result.is_answered)
+                    self.assertEqual(result.answer, self.plan["entries"][1]["text"])
+                    output = Mock()
+                    make_prepared_answer_player(reader, voice_id="test-voice", output_factory=Mock(return_value=output))(result)
+                    output.write.assert_called()
+            finally:
+                pending.close()
+
     def test_invalid_entries_rejected(self):
         original = json.dumps(self.plan)
         for field, value in (("segmentId", "missing"), ("quote", "没有这句话"),
