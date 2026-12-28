@@ -62,6 +62,18 @@ def play_source_prompt(tts, text, *, device, output_factory=AlsaPcmOutput):
         raise
 
 
+def play_practice_clip(pcm, *, device, output_factory=AlsaPcmOutput):
+    """Play validated mono 16 kHz PCM through the owned output."""
+    output = output_factory(sample_rate=16000, channels=1, device=device)
+    try:
+        for offset in range(0, len(pcm), 4096):
+            output.write(pcm[offset:offset + 4096])
+        output.close()
+    except BaseException:
+        output.abort()
+        raise
+
+
 class AlsaOfflineReader(OfflineReader):
     """Own the narration sink for exactly the lifetime of this reader."""
 

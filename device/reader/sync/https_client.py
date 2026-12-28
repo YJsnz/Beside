@@ -380,7 +380,7 @@ def _call_read(read: Callable[..., Any], amount: int) -> Tuple[bool, Any]:
         return False, None
 
 
-def _respond(response: Any, allowed_status=(200,)) -> bytes:
+def _respond(response: Any, allowed_status=(200,), max_bytes=MAX_RESPONSE_BYTES) -> bytes:
     """Validate status and read a bounded response body; caller closes it."""
     status = _extract_status(response)
     if status is None:
@@ -393,7 +393,7 @@ def _respond(response: Any, allowed_status=(200,)) -> bytes:
         raise HttpStatusError(status)
 
     declared_length = _declared_content_length(response)
-    if declared_length is not None and declared_length > MAX_RESPONSE_BYTES:
+    if declared_length is not None and declared_length > max_bytes:
         raise ResponseTooLarge("response body exceeds size limit")
 
     read = getattr(response, "read", None)
@@ -402,7 +402,7 @@ def _respond(response: Any, allowed_status=(200,)) -> bytes:
 
     chunks: List[bytes] = []
     total = 0
-    limit = MAX_RESPONSE_BYTES + 1
+    limit = max_bytes + 1
     while total < limit:
         amount = min(_READ_CHUNK_SIZE, limit - total)
         ok, chunk = _call_read(read, amount)
@@ -417,7 +417,7 @@ def _respond(response: Any, allowed_status=(200,)) -> bytes:
             break
         chunks.append(data)
         total += len(data)
-        if total > MAX_RESPONSE_BYTES:
+        if total > max_bytes:
             raise ResponseTooLarge("response body exceeds size limit")
     return b"".join(chunks)
 
@@ -564,8 +564,9 @@ class ReadingHttpsClient:
             return RedirectError(status_code)
         return HttpStatusError(status_code)
 
-    def _send(self, headers: Dict[str, str], body: bytes, *, method="POST", query=None, allowed_status=(200,)) -> bytes:
-        if method not in ("POST", "GET"):
+    def _send(self, headers: Dict[str, str], body: bytes, *, method="POST", query=None, allowed_status=(200,),
+              max_response_bytes=MAX_RESPONSE_BYTES) -> bytes:
+        if method not in ("POST", "GET", "PUT"):
             raise RequestValidationError("unsupported request method")
         url = self.endpoint_url + ("?" + urlencode(query) if query else "")
         failure: Optional[ReadingSyncError] = None
@@ -583,7 +584,7 @@ class ReadingHttpsClient:
             else:
                 request = urllib.request.Request(
                     url,
-                    data=body if method == "POST" else None,
+                    data=body if method in ("POST", "PUT") else None,
                     headers=dict(headers),
                     method=method,
                 )
@@ -610,7 +611,7 @@ class ReadingHttpsClient:
             raise NetworkError("network request failed")
 
         try:
-            return _respond(response, allowed_status)
+            return _respond(response, allowed_status, max_response_bytes)
         finally:
             _close_response(response)
 

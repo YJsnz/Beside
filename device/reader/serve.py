@@ -21,7 +21,7 @@ from .dialogue.evidence import EvidenceIndex
 from .dialogue.pending_questions import PendingQuestionStore
 from .dialogue.question_sync import QuestionSyncClient
 from .dialogue.prepared_voice import DEFAULT_PREPARED_VOICE_ID, make_hybrid_answer_player
-from .host import make_alsa_reader_factory, play_source_prompt
+from .host import make_alsa_reader_factory, play_source_prompt, play_practice_clip
 from .library.installer import PackInstaller
 from .library.installer import PackInstallError
 from .library.pack_client import PackManifestClient, PackClientError
@@ -50,6 +50,7 @@ from .sync.book_tags import SyncedBookTags
 from .sync.reminders import ReminderInbox
 from .sync.idle_reminders import IdleReminders
 from .sync.history_encouragement import EncouragementClient, IdleEncouragements
+from .sync.practice_replies import PracticeReplyClient, IdlePracticeReplies
 
 
 def device_token():
@@ -267,7 +268,7 @@ def prepare_authorized_packs(settings, token_provider):
 
 def run_session(runtime, nfc, recognizer, monitor_factory, stop, *, child_id=None,
                 dynamic_client=None, follow_microphone=None, commands=None, speak_source=None,
-                idle_reminders=None, idle_encouragements=None,
+                idle_reminders=None, idle_encouragements=None, idle_practice_replies=None,
                 on_status=lambda *_: None):
     """Own the reader loop. Only status codes, never questions or UIDs, leave it."""
     def announce_source(label, *, initial=False):
@@ -353,6 +354,9 @@ def run_session(runtime, nfc, recognizer, monitor_factory, stop, *, child_id=Non
             if idle_encouragements is not None and runtime.modes is None and runtime.source_label is None:
                 if idle_encouragements.tick(runtime.child_id, idle=True):
                     on_status("encouragement", "processed")
+            if idle_practice_replies is not None and runtime.modes is None and runtime.source_label is None:
+                if idle_practice_replies.tick(runtime.child_id, idle=True):
+                    on_status("practice_reply", "processed")
             if not count:
                 stop.wait(.01)
     finally:
@@ -422,6 +426,7 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
         nfc = RetryingNfc(Pn532Reader(device=settings.i2c_device, addr=settings.i2c_address), on_status=on_status)
         reminders = None
         encouragements = None
+        practice_replies = None
         receipt_path = settings.state_dir / "reminder-receipts.sqlite3"
         if settings.sync_interval_seconds is not None and tts is not None:
             inbox = ReminderInbox(receipt_path, replica)
@@ -442,6 +447,10 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
             stack.callback(encouragements.close)
 
         if settings.sync_interval_seconds is not None:
+            practice_replies = IdlePracticeReplies(settings.state_dir / "practice-reply-receipts.sqlite3",
+                settings.scope, access, PracticeReplyClient(settings.api_url, device_token),
+                lambda pcm: play_practice_clip(pcm, device=settings.audio_output, output_factory=output_factory))
+            stack.callback(practice_replies.close)
             sync_stop = threading.Event()
 
             def sync_once():
@@ -477,6 +486,7 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
             dynamic_client=dynamic, follow_microphone=AlsaStreamingInput(settings.audio_input),
             idle_reminders=reminders,
             idle_encouragements=encouragements,
+            idle_practice_replies=practice_replies,
             speak_source=(lambda text: play_source_prompt(tts, text, device=settings.audio_output,
                            output_factory=output_factory)) if tts is not None else None,
             commands=commands, on_status=on_status)
