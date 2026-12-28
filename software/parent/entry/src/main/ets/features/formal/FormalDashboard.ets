@@ -54,6 +54,12 @@ class WeeklyReport {
   effectiveMs: number = 0; questions: number = 0; days: WeeklyDay[] = [];
   categories: WeeklyCategory[] = []; records: WeeklyRecord[] = []; nextBefore: string | null = null;
 }
+class AssistantTurn { sequence: number = 0; speaker: string = ''; body: string = ''; }
+class AssistantSession { id: string = ''; createdAt: string = ''; }
+class AssistantList { items: AssistantSession[] = []; }
+class AssistantContext { id: string = ''; turns: AssistantTurn[] = []; }
+class AssistantRequest { requestId: string = ''; body: string = ''; packId: string | null = null; }
+class AssistantAnswer { answer: AssistantTurn = new AssistantTurn(); }
 class QuestionItem {
   id: string = ''; childId: string = ''; nickname: string = ''; title: string = '';
   segmentId: string = ''; page: number = 0; sourceText: string = ''; question: string = '';
@@ -170,6 +176,16 @@ export struct FormalDashboard {
   @State weeklyFilter: string = 'all';
   @State weeklyRecordId: string = '';
   private weeklyGeneration: number = 0;
+  @State assistantSessions: AssistantSession[] = [];
+  @State assistantId: string = '';
+  @State assistantTurns: AssistantTurn[] = [];
+  @State assistantDraft: string = '';
+  @State assistantPack: string = '';
+  @State assistantChoosePack: boolean = false;
+  @State assistantPending: string = '';
+  private assistantPendingBody: string = '';
+  private assistantPendingPack: string = '';
+  private assistantGeneration: number = 0;
   private token: string = '';
   private endpoint: string = '';
   private requestKey: string = '';
@@ -179,7 +195,9 @@ export struct FormalDashboard {
   private timer: number = -1;
 
   onVisibilityChanged(): void {
-    if (!this.foreground) { this.clearDiscussionCache(); this.clearInvitation(); this.clearCategory(); this.clearWeekly(); }
+    if (!this.foreground) {
+      this.clearDiscussionCache(); this.clearInvitation(); this.clearCategory(); this.clearWeekly(); this.clearAssistant();
+    }
     else if (this.signedIn && !this.busy) { this.reload(); }
   }
 
@@ -204,7 +222,7 @@ export struct FormalDashboard {
   }
   aboutToDisappear(): void {
     this.active = false; clearInterval(this.timer); this.token = ''; this.password = '';
-    this.clearInvitation();
+    this.clearInvitation(); this.clearAssistant(); this.clearCategory(); this.clearWeekly();
     this.clearDiscussionCache(); this.questionItems = [];
   }
 
@@ -212,7 +230,7 @@ export struct FormalDashboard {
     const client = http.createHttp();
     try {
       const options: http.HttpRequestOptions = {
-        method: method, connectTimeout: 5000, readTimeout: 10000,
+        method: method, connectTimeout: 5000, readTimeout: path.endsWith('/turns') ? 25000 : 10000,
         header: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + this.token, 'Idempotency-Key': key },
         extraData: body
       };
@@ -374,6 +392,83 @@ export struct FormalDashboard {
     this.busy = true; this.message = '';
     try { await this.fetchWeekly(week, append); }
     catch (e) { this.message = e instanceof Error ? e.message : '周报加载失败'; }
+    finally { this.busy = false; }
+  }
+
+  clearAssistant(): void {
+    this.assistantGeneration++;
+    this.assistantSessions = []; this.assistantId = ''; this.assistantTurns = [];
+    this.assistantDraft = ''; this.assistantPack = ''; this.assistantPending = ''; this.assistantChoosePack = false;
+    this.assistantPendingBody = ''; this.assistantPendingPack = '';
+  }
+
+  async assistantList(): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (this.busy || !child) { return; }
+    this.busy = true; this.message = '';
+    const generation = this.assistantGeneration;
+    try {
+      const path = '/v1/children/' + encodeURIComponent(child.id) + '/assistant/sessions';
+      const raw = await this.request(path, http.RequestMethod.GET);
+      const list = JSON.parse(raw) as AssistantList;
+      if (!Array.isArray(list.items)) { throw new Error('会话列表格式错误'); }
+      if (!this.foreground || generation !== this.assistantGeneration ||
+        !sameTimelineChild(this.active, this.data.children[this.selected]?.id || '', child.id)) { return; }
+      this.assistantSessions = list.items;
+      if (!this.assistantId && list.items.length > 0) {
+        const context = await this.request(path + '/' + encodeURIComponent(list.items[0].id), http.RequestMethod.GET);
+        const result = JSON.parse(context) as AssistantContext;
+        if (this.foreground && generation === this.assistantGeneration) {
+          this.assistantId = result.id; this.assistantTurns = result.turns;
+        }
+      }
+    } catch (e) { this.message = e instanceof Error ? e.message : '加载会话失败'; }
+    finally { this.busy = false; }
+  }
+
+  async assistantOpen(id: string): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (this.busy || !child || this.assistantPending) { return; }
+    this.busy = true; this.message = '';
+    const generation = ++this.assistantGeneration;
+    try {
+      const path = '/v1/children/' + encodeURIComponent(child.id) + '/assistant/sessions';
+      const raw = id ? await this.request(path + '/' + encodeURIComponent(id), http.RequestMethod.GET)
+        : await this.request(path, http.RequestMethod.POST);
+      const result = JSON.parse(raw) as AssistantContext;
+      if (!result.id || !Array.isArray(result.turns)) { throw new Error('会话格式错误'); }
+      if (!this.foreground || generation !== this.assistantGeneration ||
+        !sameTimelineChild(this.active, this.data.children[this.selected]?.id || '', child.id)) { return; }
+      this.assistantId = result.id; this.assistantTurns = result.turns; this.assistantDraft = ''; this.assistantPack = '';
+      if (!id) {
+        const entry = new AssistantSession(); entry.id = result.id; entry.createdAt = '新会话';
+        this.assistantSessions = [entry, ...this.assistantSessions];
+      }
+    } catch (e) { this.message = e instanceof Error ? e.message : '打开会话失败'; }
+    finally { this.busy = false; }
+  }
+
+  async assistantSend(): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (this.busy || !child || !this.assistantId || !this.assistantDraft.trim()) { return; }
+    if (!this.assistantPending) {
+      this.assistantPending = Date.now().toString() + '-' + Math.floor(Math.random() * 1000000).toString();
+      this.assistantPendingBody = this.assistantDraft.trim(); this.assistantPendingPack = this.assistantPack;
+    }
+    const body = new AssistantRequest(); body.requestId = this.assistantPending;
+    body.body = this.assistantPendingBody; body.packId = this.assistantPendingPack || null;
+    this.busy = true; this.message = '';
+    const generation = this.assistantGeneration;
+    try {
+      const path = '/v1/children/' + encodeURIComponent(child.id) + '/assistant/sessions/' + encodeURIComponent(this.assistantId);
+      await this.request(path + '/turns', http.RequestMethod.POST, JSON.stringify(body));
+      const raw = await this.request(path, http.RequestMethod.GET);
+      const result = JSON.parse(raw) as AssistantContext;
+      if (!this.foreground || generation !== this.assistantGeneration ||
+        !sameTimelineChild(this.active, this.data.children[this.selected]?.id || '', child.id)) { return; }
+      this.assistantTurns = result.turns; this.assistantDraft = ''; this.assistantPending = '';
+      this.assistantPendingBody = ''; this.assistantPendingPack = '';
+    } catch (e) { this.message = '回答暂未确认，可重试同一问题'; }
     finally { this.busy = false; }
   }
 
@@ -777,6 +872,7 @@ export struct FormalDashboard {
       try { await clearSession(this.role); } catch (e) { this.message = '本机安全存储清理失败，请检查系统存储'; }
       this.clearDiscussionCache(); this.questionItems = []; this.draftId = ''; this.revokeQuestionId = '';
       this.clearCategory(); this.categoryWeek = ''; this.clearWeekly(); this.weeklyWeek = ''; this.weeklyFilter = 'all';
+      this.clearAssistant();
       this.token = ''; this.password = ''; this.signedIn = false; this.data = new Dashboard();
       this.selected = 0; this.tab = 0; this.confirm = false; this.requestKey = ''; this.busy = false;
       this.editPlanId = ''; this.cancelPlanId = '';
@@ -1014,6 +1110,8 @@ export struct FormalDashboard {
               if (this.tab === 5) { this.loadCategory(this.categoryWeek || this.data.weekStart); }
               this.clearWeekly(); this.weeklyFilter = 'all';
               if (this.tab === 6) { this.loadWeekly(this.weeklyWeek || this.data.weekStart); }
+              this.clearAssistant();
+              if (this.tab === 7) { this.assistantList(); }
             })
         }, (c: Child, i: number) => c.id + ':' + (i === this.selected).toString())
         if (this.data.children.length === 0) {
@@ -1068,6 +1166,53 @@ export struct FormalDashboard {
         }
       }
     }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 })
+  }
+  @Builder
+  ParentAssistant() {
+    Column({ space: 10 }) {
+      this.Title('家长阅读助手')
+      Text('对话仅供当前监护人使用，不计入孩子的阅读记录。').fontSize(13).fontColor(MUTED)
+      Button('新建咨询').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy && !this.assistantPending)
+        .onClick(() => { this.assistantOpen(''); })
+      if (this.assistantSessions.length === 0) {
+        Button('加载咨询列表').enabled(!this.busy).onClick(() => { this.assistantList(); })
+      }
+      ForEach(this.assistantSessions.slice(0, 10), (s: AssistantSession) => {
+        Button((this.assistantId === s.id ? '✓ ' : '') + '咨询 · ' + s.createdAt.slice(0, 10))
+          .backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy && !this.assistantPending)
+          .onClick(() => { this.assistantOpen(s.id); })
+      }, (s: AssistantSession) => s.id + ':' + (this.assistantId === s.id).toString())
+      if (this.assistantId) {
+        Scroll() {
+          Column({ space: 8 }) {
+            ForEach(this.assistantTurns, (t: AssistantTurn) => {
+              Column({ space: 4 }) {
+                Text(t.speaker === 'user' ? '家长' : '阅读助手').fontSize(12).fontColor(ACCENT)
+                Text(t.body).fontSize(15).fontColor(INK).width('100%')
+              }.width('100%').padding(10).backgroundColor(t.speaker === 'user' ? TINT : Color.White).borderRadius(12)
+            }, (t: AssistantTurn) => t.sequence.toString())
+          }.width('100%')
+        }.height(280).width('100%').scrollBar(BarState.Auto)
+        Button(this.assistantChoosePack ? '收起绘本' : '选择绘本 · ' +
+          (this.assistantPack ? this.packTitle(this.assistantPack) : '沿用上文'))
+          .backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy && !this.assistantPending)
+          .onClick(() => { this.assistantChoosePack = !this.assistantChoosePack; })
+        if (this.assistantChoosePack) {
+          Button('沿用上文').enabled(!this.busy && !this.assistantPending)
+            .onClick(() => { this.assistantPack = ''; this.assistantChoosePack = false; })
+          ForEach(this.data.packs, (p: Pack) => {
+            Button(p.title).width('100%').backgroundColor(TINT).fontColor(ACCENT)
+              .enabled(!this.busy && !this.assistantPending)
+              .onClick(() => { this.assistantPack = p.id; this.assistantChoosePack = false; })
+          }, (p: Pack) => p.id)
+        }
+        TextArea({ text: this.assistantDraft, placeholder: '输入阅读咨询或继续追问' })
+          .height(90).enabled(!this.busy && !this.assistantPending)
+          .onChange((v: string) => { this.assistantDraft = v.slice(0, 4000); })
+        Button(this.assistantPending ? '重试同一问题' : '发送咨询').backgroundColor(ACCENT).fontColor(Color.White)
+          .enabled(!this.busy && !!this.assistantDraft.trim()).onClick(() => { this.assistantSend(); })
+      }
+    }.width('100%').padding(12)
   }
   @Builder
   WeeklyReportView() {
@@ -1335,6 +1480,8 @@ export struct FormalDashboard {
                 .enabled(!this.busy).onClick(() => { this.tab = 5; this.loadCategory(this.categoryWeek || this.data.weekStart); })
               Button('多维周报').backgroundColor(this.tab === 6 ? TINT : '#F3F6FA').fontColor(ACCENT)
                 .enabled(!this.busy).onClick(() => { this.tab = 6; this.loadWeekly(this.weeklyWeek || this.data.weekStart); })
+              Button('阅读助手').backgroundColor(this.tab === 7 ? TINT : '#F3F6FA').fontColor(ACCENT)
+                .enabled(!this.busy).onClick(() => { this.tab = 7; this.assistantList(); })
             }
             if (this.tab === 1) { this.Catalog() }
             else if (this.tab === 2 && this.role === 'parent') { this.DevicePairing() }
@@ -1342,6 +1489,7 @@ export struct FormalDashboard {
             else if (this.tab === 4 && this.role === 'parent') { this.Discussions() }
             else if (this.tab === 5 && this.role === 'parent') { this.CategoryComparison() }
             else if (this.tab === 6 && this.role === 'parent') { this.WeeklyReportView() }
+            else if (this.tab === 7 && this.role === 'parent') { this.ParentAssistant() }
             else if (this.role === 'parent') { this.ParentReport() }
             else { this.TeacherBoard() }
           }

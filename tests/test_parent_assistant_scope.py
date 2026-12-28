@@ -1,5 +1,6 @@
 """P04-01：家长助手按监护人和孩子隔离。"""
 import hashlib
+import json
 import os
 from pathlib import Path
 import sys
@@ -52,12 +53,44 @@ class AssistantScopeTests(unittest.TestCase):
                         session_context(c, token, child, sid)
                 from fastapi.testclient import TestClient
                 from app.main import app
+                manifest = json.dumps({"title": "池塘纸船", "segments": [
+                    {"segmentId": "s1", "page": 1, "text": "纸船漂向荷叶旁边。"}]},
+                    ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+                digest = hashlib.sha256(manifest).hexdigest()
+                c.execute("INSERT INTO story_packs VALUES ('pack','book','edition',1,%s)", (digest,))
+                c.execute("""INSERT INTO story_pack_publications
+                    (pack_id,manifest_bytes,manifest_sha256,visibility,review_reference,expires_at)
+                    VALUES ('pack',%s,%s,'public','review',now()+interval '1 day')""", (manifest, digest))
+                prompts = []
+                class FakeProvider:
+                    async def __aenter__(self): return self
+                    async def __aexit__(self, *args): return False
+                    async def generate(self, messages, **kwargs):
+                        prompts.append(messages)
+                        return {"text": "可以请孩子找找荷叶。"}
                 url = make_conninfo(os.environ["BESIDE_TEST_DATABASE_URL"], options="-c search_path=" + schema)
-                with patch.dict(os.environ, {"DATABASE_URL": url}), TestClient(app) as client:
+                with patch.dict(os.environ, {"DATABASE_URL": url}), \
+                     patch("app.ai.parent_assistant.routes.DeepSeekTextProvider", FakeProvider), TestClient(app) as client:
                     path = "/v1/children/one/assistant/sessions/" + sid
                     self.assertEqual(client.get(path, headers={"Authorization": "Bearer " + "B" * 43}).status_code, 403)
                     self.assertEqual(client.get(path, headers={"Authorization": "Bearer " + "A" * 43}).status_code, 200)
                     self.assertEqual(client.get(path).status_code, 401)
+                    created = client.post("/v1/children/one/assistant/sessions",
+                        headers={"Authorization": "Bearer " + "A" * 43}).json()["id"]
+                    turn_path = "/v1/children/one/assistant/sessions/" + created + "/turns"
+                    headers = {"Authorization": "Bearer " + "A" * 43}
+                    first = {"requestId": "r1", "body": "怎么陪读？", "packId": "pack"}
+                    self.assertEqual(client.post(turn_path, headers=headers, json=first).status_code, 200)
+                    second = {"requestId": "r2", "body": "再给一个问题，联系 test@example.com", "packId": None}
+                    self.assertEqual(client.post(turn_path, headers=headers, json=second).status_code, 200)
+                    self.assertEqual(client.post(turn_path, headers=headers, json=second).status_code, 200)
+                    self.assertEqual(len(prompts), 2)
+                    context = json.loads(prompts[1][1]["content"])
+                    self.assertEqual(context["books"][0]["title"], "池塘纸船")
+                    self.assertEqual(len(context["turns"]), 3)
+                    self.assertNotIn("test@example.com", prompts[1][1]["content"])
+                    self.assertEqual(c.execute("SELECT count(*) FROM reading_sessions").fetchone()[0], 0)
+                    self.assertEqual(c.execute("SELECT count(*) FROM question_requests").fetchone()[0], 0)
                 c.execute("DELETE FROM child_access WHERE member_id='m' AND child_id='one'")
                 with self.assertRaises(PermissionError):
                     session_context(c, "A" * 43, "one", sid)

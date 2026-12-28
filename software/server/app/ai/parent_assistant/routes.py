@@ -1,4 +1,6 @@
 """Guardian-only assistant session endpoints."""
+import asyncio
+import json
 import os
 
 import psycopg
@@ -8,6 +10,9 @@ from starlette.concurrency import run_in_threadpool
 
 from ...questions.answer_routes import _token, _error, HEADERS
 from .sessions import create_session, list_sessions, session_context
+from .dialogue import prepare_turn, finish_turn, generate_answer
+from ..provider.deepseek import DeepSeekTextProvider, DeepSeekError
+from ...plans.routes import _read_limited_body, _unique_object, _reject_constant
 
 router = APIRouter()
 
@@ -40,5 +45,28 @@ async def context(child_id: str, session_id: str, request: Request):
     try:
         result = await run_in_threadpool(_run, session_context, _token(request), child_id, session_id)
         return JSONResponse(result, headers=HEADERS)
+    except Exception as exc:
+        return _error(exc)
+
+
+@router.post("/v1/children/{child_id}/assistant/sessions/{session_id}/turns")
+async def send_turn(child_id: str, session_id: str, request: Request):
+    try:
+        token = _token(request)
+        body = json.loads((await _read_limited_body(request)).decode("utf-8"),
+                          object_pairs_hook=_unique_object, parse_constant=_reject_constant)
+        if type(body) is not dict or set(body) != {"requestId", "body", "packId"}:
+            raise ValueError()
+        prepared = await run_in_threadpool(_run, prepare_turn, token, child_id, session_id,
+                                           body["requestId"], body["body"], body["packId"])
+        if "answer" in prepared:
+            return JSONResponse(prepared, headers=HEADERS)
+        try:
+            async with DeepSeekTextProvider() as provider:
+                answer = await asyncio.wait_for(generate_answer(prepared["context"], provider), 20)
+        except (DeepSeekError, TimeoutError, OSError):
+            return JSONResponse({"detail": "assistant unavailable"}, 503, headers=HEADERS)
+        result = await run_in_threadpool(_run, finish_turn, token, child_id, session_id, body["requestId"], answer)
+        return JSONResponse({"answer": result}, headers=HEADERS)
     except Exception as exc:
         return _error(exc)
