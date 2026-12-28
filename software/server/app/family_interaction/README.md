@@ -6,6 +6,16 @@
 
 **验收目标**　未获许可时不返回录音或播放地址。
 
+## 教师任务页段练习
+
+监护人通过 `GET /v1/children/{child_id}/task-practice` 查看当前孩子仍获授权的
+教师任务及其指定页段。每项包含任务分配编号、朗读或背诵类型、页段原文和该监护人
+已保存的选择。通过 `PUT /v1/children/{child_id}/task-practice/{assignment_id}`
+提交 `expectedRevision` 与按原书顺序排列的 `segmentIds`，每次最多 50 段。
+初次版本为 0，保存后递增。重复提交相同选择返回原版本，过期修改返回 409。
+服务重新核对孩子关系、班级授权、任务状态和书包版本，拒绝范围外页段与额外文本。
+撤权或取消任务后不再展示或接受选择。选择按监护人和任务分配分别保存。
+
 ## 亲子脚本
 
 监护人通过 `POST /v1/children/{child_id}/family-reading/script` 提交

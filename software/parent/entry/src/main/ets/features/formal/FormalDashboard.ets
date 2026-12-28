@@ -169,6 +169,14 @@ class Child {
 class Task { id: string = ''; revision: number = 0; total: number = 0; completed: number = 0; reading: number = 0; }
 class Classroom { id: string = ''; name: string = ''; tasks: Task[] = []; }
 class Pack { id: string = ''; title: string = ''; segmentIds: string[] = []; }
+class PracticeSegment { id: string = ''; page: number = 0; text: string = ''; }
+class TaskPractice {
+  assignmentId: string = ''; packId: string = ''; title: string = ''; activityMode: string = 'reading';
+  segments: PracticeSegment[] = []; revision: number = 0; selected: string[] = [];
+}
+class TaskPracticeList { items: TaskPractice[] = []; }
+class TaskPracticeBody { expectedRevision: number = 0; segmentIds: string[] = []; }
+class TaskPracticeResult { revision: number = 0; selected: string[] = []; }
 class Dashboard {
   application: string = ''; weekStart: string = ''; accountId: string = ''; children: Child[] = [];
   classes: Classroom[] = []; packs: Pack[] = [];
@@ -448,6 +456,10 @@ export struct FormalDashboard {
   private familyCreateKey: string = '';
   private familyCreateSignature: string = '';
   private familyPending: FamilyReadingSubmit | null = null;
+  @State practices: TaskPractice[] = [];
+  @State practiceId: string = '';
+  @State practiceSegments: string[] = [];
+  private practiceGeneration: number = 0;
   @State recommendationBooks: RecommendationBook[] = [];
   @State suggestions: Suggestion[] = [];
   @State recommendationStart: string = '';
@@ -471,7 +483,7 @@ export struct FormalDashboard {
     if (!this.foreground) {
       this.clearTag();
       this.clearHistory();
-      this.clearDiscussionCache(); this.clearInvitation(); this.clearCategory(); this.clearWeekly(); this.clearAssistant();
+      this.clearDiscussionCache(); this.clearInvitation(); this.clearCategory(); this.clearWeekly(); this.clearAssistant(); this.clearPractice();
       this.clearRecommendations();
     }
     else if (this.signedIn && !this.busy) { this.reload(); }
@@ -479,7 +491,11 @@ export struct FormalDashboard {
 
   aboutToAppear(): void {
     this.active = true;
-    this.timer = setInterval(() => { if (this.foreground && this.signedIn && !this.busy && !this.confirm && !this.cancelPlanId && !this.editPlanId && !this.weeklyRecordId) { this.reload(); } }, 15000);
+    this.timer = setInterval(() => {
+      if (this.foreground && this.signedIn && !this.busy && !this.confirm && !this.cancelPlanId && !this.editPlanId && !this.weeklyRecordId && !this.practiceId) {
+        if (this.tab === 11) { this.loadPractice(); } else { this.reload(); }
+      }
+    }, 15000);
     this.restoreSession();
   }
 
@@ -499,7 +515,7 @@ export struct FormalDashboard {
   aboutToDisappear(): void {
     this.active = false; clearInterval(this.timer); this.token = ''; this.password = '';
     this.clearHistory();
-    this.clearInvitation(); this.clearAssistant(); this.clearCategory(); this.clearWeekly(); this.clearRecommendations();
+    this.clearInvitation(); this.clearAssistant(); this.clearPractice(); this.clearCategory(); this.clearWeekly(); this.clearRecommendations();
     this.clearDiscussionCache(); this.questionItems = [];
   }
 
@@ -518,7 +534,7 @@ export struct FormalDashboard {
         if (result.responseCode === 401) {
           this.token = ''; this.signedIn = false; this.data = new Dashboard(); this.clearDiscussionCache();
           this.clearHistory();
-          this.clearAssistant(); this.clearCategory(); this.clearWeekly(); this.clearInvitation();
+          this.clearAssistant(); this.clearPractice(); this.clearCategory(); this.clearWeekly(); this.clearInvitation();
           this.clearRecommendations();
           try { await clearSession(this.role); } catch (e) { this.message = '安全存储清理失败'; }
         }
@@ -548,7 +564,7 @@ export struct FormalDashboard {
       const child = next.children[this.selected];
       if ((child ? child.id : '') !== (oldId || '')) {
         this.clearHistory();
-        this.clearAssistant(); this.clearCategory(); this.clearWeekly(); this.clearRecommendations();
+        this.clearAssistant(); this.clearPractice(); this.clearCategory(); this.clearWeekly(); this.clearRecommendations();
       }
       else if (child && this.discussionHistorySearched) {
         await this.revalidateDiscussionHistory(child.id);
@@ -799,6 +815,9 @@ export struct FormalDashboard {
     if (this.tab === 8 && this.role === 'parent' && this.foreground && this.signedIn && !this.suggestionEdit) {
       await this.loadRecommendations();
     }
+    if (this.tab === 11 && this.role === 'parent' && this.foreground && this.signedIn && !this.practiceId) {
+      await this.loadPractice();
+    }
   }
 
   clearCategory(): void {
@@ -1030,6 +1049,63 @@ export struct FormalDashboard {
     this.familyReveal = false;
     this.familyCreateKey = ''; this.familyCreateSignature = ''; this.familyPending = null;
     this.familySendingPending = false; this.familyExitConfirm = false;
+  }
+
+  clearPractice(): void {
+    this.practiceGeneration++; this.practices = []; this.practiceId = ''; this.practiceSegments = [];
+  }
+
+  async loadPractice(): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (!child || this.busy) { return; }
+    const generation = this.practiceGeneration;
+    this.busy = true; this.message = '';
+    try {
+      const raw = await this.request('/v1/children/' + encodeURIComponent(child.id) + '/task-practice', http.RequestMethod.GET);
+      const result = JSON.parse(raw) as TaskPracticeList;
+      if (!this.foreground || generation !== this.practiceGeneration) { return; }
+      if (JSON.stringify(this.practices) !== JSON.stringify(result.items)) {
+        this.practices = result.items; this.practiceId = ''; this.practiceSegments = [];
+      }
+    } catch (e) {
+      if (generation === this.practiceGeneration) { this.practices = []; this.message = '任务页段加载失败'; }
+    } finally { this.busy = false; }
+  }
+
+  openPractice(item: TaskPractice): void {
+    this.practiceId = item.assignmentId; this.practiceSegments = item.selected.slice();
+  }
+
+  togglePractice(item: TaskPractice, id: string): void {
+    const selected = this.practiceSegments.slice();
+    const index = selected.indexOf(id);
+    if (index >= 0) { selected.splice(index, 1); }
+    else if (selected.length < 50) { selected.push(id); }
+    else { this.message = '每次最多选择 50 段'; return; }
+    this.practiceSegments = item.segments.filter((s: PracticeSegment) => selected.indexOf(s.id) >= 0)
+      .map((s: PracticeSegment) => s.id);
+  }
+
+  async savePractice(item: TaskPractice): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (!child || this.busy || this.practiceSegments.length === 0) { return; }
+    const body = new TaskPracticeBody();
+    body.expectedRevision = item.revision; body.segmentIds = this.practiceSegments.slice();
+    const generation = this.practiceGeneration;
+    this.busy = true; this.message = '';
+    try {
+      const raw = await this.request('/v1/children/' + encodeURIComponent(child.id) + '/task-practice/' +
+        encodeURIComponent(item.assignmentId), http.RequestMethod.PUT, JSON.stringify(body));
+      const result = JSON.parse(raw) as TaskPracticeResult;
+      if (!this.foreground || generation !== this.practiceGeneration) { return; }
+      this.practices = this.practices.map((p: TaskPractice) => {
+        if (p.assignmentId === item.assignmentId) { p.revision = result.revision; p.selected = result.selected; }
+        return p;
+      });
+      this.practiceId = ''; this.practiceSegments = []; this.message = '练习页段已保存';
+    } catch (e) {
+      if (generation === this.practiceGeneration) { this.message = '保存失败，请刷新任务后重试'; }
+    } finally { this.busy = false; }
   }
 
   familyPath(child: string): string {
@@ -1675,7 +1751,7 @@ export struct FormalDashboard {
       this.clearDiscussionCache(); this.questionItems = []; this.draftId = ''; this.revokeQuestionId = '';
       this.clearCategory(); this.categoryWeek = ''; this.clearWeekly(); this.weeklyWeek = ''; this.weeklyFilter = 'all';
       this.clearHistory();
-      this.clearAssistant();
+      this.clearAssistant(); this.clearPractice();
       this.clearRecommendations();
       this.token = ''; this.password = ''; this.signedIn = false; this.data = new Dashboard();
       this.selected = 0; this.tab = 0; this.confirm = false; this.requestKey = ''; this.busy = false;
@@ -1916,7 +1992,7 @@ export struct FormalDashboard {
               if (this.tab === 5) { this.loadCategory(this.categoryWeek || this.data.weekStart); }
               this.clearWeekly(); this.weeklyFilter = 'all';
               if (this.tab === 6) { this.loadWeekly(this.weeklyWeek || this.data.weekStart); }
-              this.clearAssistant();
+              this.clearAssistant(); this.clearPractice();
               if (this.tab === 7) { this.assistantList(); }
               if (this.tab === 9) { this.loadFamilyReading(); }
               this.clearRecommendations();
@@ -1940,6 +2016,37 @@ export struct FormalDashboard {
         if (this.data.classes.length === 0) { Text('暂无任教班级') }
       }
     }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 })
+  }
+  @Builder
+  TaskPracticeView() {
+    Column({ space: 10 }) {
+      this.Title('读给爸爸妈妈听')
+      Text('从老师为当前孩子指定的页段中选择练习内容。').fontSize(13).fontColor(MUTED)
+      Button('刷新任务页段').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+        .onClick(() => { this.loadPractice(); })
+      if (this.practices.length === 0) { Text('暂无可选择的任务页段').fontColor(MUTED) }
+      ForEach(this.practices, (item: TaskPractice) => {
+        Column({ space: 8 }) {
+          Text(item.title + ' · ' + (item.activityMode === 'recitation' ? '背诵' : '朗读'))
+            .fontSize(16).fontColor(INK).fontWeight(FontWeight.Bold)
+          Text('已保存 ' + item.selected.length + ' 段').fontSize(13).fontColor(MUTED)
+          if (this.practiceId !== item.assignmentId) {
+            Button('选择练习页段').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+              .onClick(() => { this.openPractice(item); })
+          } else {
+            ForEach(item.segments, (s: PracticeSegment) => {
+              Button((this.practiceSegments.indexOf(s.id) >= 0 ? '✓ ' : '') + '第 ' + s.page + ' 页 · ' + s.text)
+                .width('100%').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+                .onClick(() => { this.togglePractice(item, s.id); })
+            }, (s: PracticeSegment) => s.id + ':' + (this.practiceSegments.indexOf(s.id) >= 0).toString())
+            Button('保存所选页段').backgroundColor(ACCENT).fontColor(Color.White)
+              .enabled(!this.busy && this.practiceSegments.length > 0).onClick(() => { this.savePractice(item); })
+            Button('取消选择').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+              .onClick(() => { this.practiceId = ''; this.practiceSegments = []; })
+          }
+        }.width('100%').padding(12).backgroundColor('#F3F6FA').borderRadius(16)
+      }, (item: TaskPractice) => item.assignmentId + ':' + item.revision.toString())
+    }.width('100%').padding(16).backgroundColor(Color.White).borderRadius(22)
   }
   @Builder
   Catalog() {
@@ -2637,6 +2744,8 @@ export struct FormalDashboard {
                 .enabled(!this.busy).onClick(() => { this.tab = 8; this.loadRecommendations(); })
               Button('亲子共读').backgroundColor(this.tab === 9 ? TINT : '#F3F6FA').fontColor(ACCENT)
                 .enabled(!this.busy).onClick(() => { this.tab = 9; this.loadFamilyReading(); })
+              Button('读给爸爸妈妈听').backgroundColor(this.tab === 11 ? TINT : '#F3F6FA').fontColor(ACCENT)
+                .enabled(!this.busy).onClick(() => { this.tab = 11; this.loadPractice(); })
             }
             if (this.tab === 1) { this.Catalog() }
             else if (this.tab === 2 && this.role === 'parent') { this.DevicePairing() }
@@ -2648,6 +2757,7 @@ export struct FormalDashboard {
             else if (this.tab === 8 && this.role === 'parent') { this.Recommendations() }
             else if (this.tab === 9 && this.role === 'parent') { this.FamilyReadingView() }
             else if (this.tab === 10) { this.NotificationInbox() }
+            else if (this.tab === 11 && this.role === 'parent') { this.TaskPracticeView() }
             else if (this.role === 'parent') { this.ParentReport() }
             else { this.TeacherBoard() }
           }

@@ -196,6 +196,31 @@ class DashboardDatabaseTests(unittest.TestCase):
             self.assertEqual(revised.status_code, 200, revised.text)
             self.assertEqual(task_view()["activityMode"], "reading")
             self.assertEqual(client.patch(path, headers=teacher, json=revision).status_code, 409)
+            assignment = c.execute("SELECT id FROM assignments WHERE task_id=%s AND status='pending'",
+                                   (task_id,)).fetchone()[0]
+            practice_path = "/v1/children/c/task-practice"
+            self.assertEqual(client.get(practice_path, headers=teacher).status_code, 401)
+            self.assertEqual(client.get("/v1/children/d/task-practice", headers=parent).status_code, 403)
+            items = client.get(practice_path, headers=parent).json()["items"]
+            item = next(p for p in items if p["assignmentId"] == assignment)
+            self.assertEqual([s["id"] for s in item["segments"]], ["s1"])
+            selection = {"expectedRevision": 0, "segmentIds": ["s1"]}
+            endpoint = practice_path + "/" + assignment
+            saved = client.put(endpoint, headers=parent, json=selection)
+            self.assertEqual(saved.status_code, 200, saved.text)
+            self.assertEqual(saved.json(), {"revision": 1, "selected": ["s1"]})
+            self.assertEqual(client.put(endpoint, headers=parent, json=selection).json(), saved.json())
+            self.assertEqual(client.put(endpoint, headers=parent,
+                json=dict(selection, segmentIds=["outside"])).status_code, 400)
+            self.assertEqual(client.put(endpoint, headers=parent,
+                json=dict(selection, text="任意文本")).status_code, 400)
+            self.assertEqual(client.put(endpoint, headers=parent,
+                json=dict(selection, expectedRevision=3)).status_code, 409)
+            self.assertEqual(client.put(endpoint, headers=parent,
+                json=dict(selection, segmentIds=["x" * 10000])).status_code, 413)
+            c.execute("UPDATE class_grants SET revoked_at=now() WHERE id='grant'")
+            self.assertEqual(client.put(endpoint, headers=parent, json=selection).status_code, 403)
+            self.assertEqual(client.get(practice_path, headers=parent).json()["items"], [])
             self.assertEqual(client.post("/v1/auth/parent/logout", headers=parent).status_code, 200)
             self.assertEqual(client.get("/v1/app/parent/dashboard", headers=parent).status_code, 401)
         c.execute("INSERT INTO family_members(id,family_id,account_id) VALUES ('m2','f','q')")
