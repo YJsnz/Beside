@@ -42,16 +42,17 @@ class QuestionAnswerTests(unittest.TestCase):
     def test_parent_evidence_and_http(self):
         c = self.conn
         password = hash_password("test-password")
-        c.execute("INSERT INTO accounts(id,auth_subject) VALUES ('p','p'),('other','other')")
-        for account, token in [("p", "A"*43), ("other", "B"*43)]:
+        c.execute("INSERT INTO accounts(id,auth_subject) VALUES ('p','p'),('other','other'),('t','t')")
+        for account, token in [("p", "A"*43), ("other", "B"*43), ("t", "C"*43)]:
             c.execute("""INSERT INTO account_password_credentials
                 (id,account_id,algorithm,iterations,salt,password_digest)
                 VALUES (%s,%s,'pbkdf2_sha256',600000,%s,%s)""",
                 (account, account, password.salt, password.password_digest))
             c.execute("""INSERT INTO app_sessions
                 (id,account_id,password_credential_id,application,token_digest,expires_at)
-                VALUES (%s,%s,%s,'parent',%s,now()+interval '1 hour')""",
-                (account, account, account, hashlib.sha256(token.encode()).hexdigest()))
+                VALUES (%s,%s,%s,%s,%s,now()+interval '1 hour')""",
+                (account, account, account, "teacher" if account == "t" else "parent",
+                 hashlib.sha256(token.encode()).hexdigest()))
         c.execute("INSERT INTO families VALUES ('f','Family')")
         c.execute("INSERT INTO family_members(id,family_id,account_id) VALUES ('m','f','p')")
         c.execute("INSERT INTO children VALUES ('c','f','Child')")
@@ -71,6 +72,32 @@ class QuestionAnswerTests(unittest.TestCase):
             VALUES ('q','d','event','profile','c','f','pack','s1','纸船漂向哪里')""")
         self.assertEqual(question_inbox(c, "parent", "A"*43)["items"][0]["page"], 1)
         self.assertEqual(question_inbox(c, "parent", "B"*43)["items"], [])
+        c.execute("INSERT INTO classrooms(id,name) VALUES ('class','Class')")
+        c.execute("INSERT INTO teaching(id,account_id,class_id,role) VALUES ('teach','t','class','teacher')")
+        c.execute("INSERT INTO enrollments VALUES ('en','c','class','active')")
+        c.execute("""INSERT INTO class_grants(id,enrollment_id,child_id,class_id,purpose,given_by)
+            VALUES ('fg','en','c','class','task_feedback','p'),
+                   ('qg','en','c','class','question_text','p')""")
+        c.execute("INSERT INTO tasks(id,class_id) VALUES ('task','class')")
+        c.execute("""INSERT INTO task_revisions(task_id,revision,class_id,author_teaching_id,pack_id,rules)
+            VALUES ('task',1,'class','teach','pack','{}')""")
+        c.execute("""INSERT INTO assignments(id,task_id,revision,pack_id,class_id,child_id,enrollment_id,feedback_grant_id)
+            VALUES ('assign','task',1,'pack','class','c','en','fg')""")
+        c.execute("""INSERT INTO question_requests
+            (id,device_id,source_event_id,profile_id,child_id,family_id,pack_id,segment_id,question_text,assignment_id)
+            VALUES ('qt','d','event2','profile','c','f','pack','s1','纸船漂向哪里','assign')""")
+        c.execute("""INSERT INTO question_teacher_deliveries
+            (id,question_id,child_id,family_id,pack_id,grant_id,enrollment_id,class_id)
+            VALUES ('delivery','qt','c','f','pack','qg','en','class')""")
+        self.assertEqual([q["id"] for q in question_inbox(c, "teacher", "C"*43)["items"]], ["qt"])
+        with self.assertRaises(PermissionError):
+            submit_answer(c, "teacher", "C"*43, "q", 0, "荷叶旁", "荷叶旁边")
+        self.assertEqual(submit_answer(c, "teacher", "C"*43, "qt", 0, "荷叶旁", "荷叶旁边")["revision"], 1)
+        self.assertEqual(submit_answer(c, "parent", "A"*43, "qt", 1, "荷叶旁边", "荷叶旁边")["revision"], 2)
+        c.execute("UPDATE class_grants SET revoked_at=now() WHERE id='qg'")
+        self.assertEqual(question_inbox(c, "teacher", "C"*43)["items"], [])
+        with self.assertRaises(PermissionError):
+            submit_answer(c, "teacher", "C"*43, "qt", 2, "荷叶旁", "荷叶旁边")
         with self.assertRaises(PermissionError):
             submit_answer(c, "parent", "B"*43, "q", 0, "荷叶旁", "荷叶旁边")
         with self.assertRaises(ValueError):
