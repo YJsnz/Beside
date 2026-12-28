@@ -9,6 +9,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..dashboard.service import DashboardUnauthorized
 from . import service
+from ..consents import class_sharing
 
 router = APIRouter()
 
@@ -28,6 +29,26 @@ class EnrollmentBody(BaseModel):
 class DecisionBody(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     approved: StrictBool
+
+
+class SharingBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    enabled: StrictBool
+    expectedGrantId: str | None
+
+
+@router.get("/v1/parent/enrollments/{enrollment_id}/sharing-permissions")
+async def sharing_permissions(enrollment_id: str, authorization: str | None = Header(default=None)):
+    status, content = await run_in_threadpool(_run, authorization, class_sharing.list_permissions, enrollment_id)
+    return JSONResponse(content, status, headers={"Cache-Control": "no-store"})
+
+
+@router.put("/v1/parent/enrollments/{enrollment_id}/sharing-permissions/{purpose}")
+async def update_sharing_permission(enrollment_id: str, purpose: str, body: SharingBody,
+                                    authorization: str | None = Header(default=None)):
+    status, content = await run_in_threadpool(_run, authorization, class_sharing.set_permission,
+        enrollment_id, purpose, body.enabled, body.expectedGrantId)
+    return JSONResponse(content, status, headers={"Cache-Control": "no-store"})
 
 
 def _run(authorization, operation, *args):

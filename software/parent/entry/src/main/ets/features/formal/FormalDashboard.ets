@@ -22,6 +22,9 @@ class ChildBody { child_nickname: string = ''; }
 class ChildResult { child_id: string = ''; }
 class Enrollment { id: string = ''; className: string = ''; status: string = ''; questionGranted: boolean = false; }
 class EnrollmentBody { childId: string = ''; code: string = ''; purposes: string[] = []; }
+class SharingItem { purpose: string = ''; grantId: string | null = null; expiresAt: string | null = null; }
+class SharingPage { items: SharingItem[] = []; }
+class SharingBody { enabled: boolean = false; expectedGrantId: string | null = null; }
 class ClaimBody { family_id: string = ''; device_id: string = ''; code: string = ''; }
 class PairedDevice {
   challengeId: string = ''; deviceId: string = ''; status: string = ''; bindingId: string = '';
@@ -409,6 +412,10 @@ export struct FormalDashboard {
   @State joinMemory: boolean = false;
   @State leaveId: string = '';
   @State revokeQuestionId: string = '';
+  @State sharingEnrollment: string = '';
+  @State sharingChild: string = '';
+  @State sharingItems: SharingItem[] = [];
+  @State sharingConfirm: string = '';
   @State timelineExtra: TimelineEntry[] = [];
   @State timelineCursor: string = '';
   @State timelineLoaded: boolean = false;
@@ -539,6 +546,7 @@ export struct FormalDashboard {
 
   onVisibilityChanged(): void {
     if (!this.foreground) {
+      this.clearSharing();
       this.clearTag();
       this.clearHistory();
       this.clearDiscussionCache(); this.clearInvitation(); this.clearCategory(); this.clearWeekly(); this.clearAssistant(); this.clearPractice();
@@ -629,6 +637,7 @@ export struct FormalDashboard {
     if (this.role === 'parent') {
       const child = next.children[this.selected];
       if ((child ? child.id : '') !== (oldId || '')) {
+        this.clearSharing();
         this.clearHistory();
         this.clearAssistant(); this.clearPractice(); this.clearCategory(); this.clearWeekly(); this.clearRecommendations();
       }
@@ -1749,10 +1758,54 @@ export struct FormalDashboard {
     this.busy = true; this.message = '';
     try {
       await this.request('/v1/parent/enrollments/' + encodeURIComponent(id) + '/revoke-question', http.RequestMethod.POST);
-      this.clearDiscussionCache(); this.revokeQuestionId = '';
+      this.clearDiscussionCache(); this.clearSharing(); this.revokeQuestionId = '';
       try { await this.refresh(); this.message = '已撤回提问授权，任务授权保留'; }
       catch (e) { this.message = '已撤回，请刷新'; }
     } catch (e) { this.message = e instanceof Error ? e.message : '撤回失败'; }
+    finally { this.busy = false; }
+  }
+
+  clearSharing(): void {
+    this.sharingEnrollment = ''; this.sharingChild = ''; this.sharingItems = []; this.sharingConfirm = '';
+  }
+
+  sharingLabel(purpose: string): string {
+    if (purpose === 'question_text') { return '向本班教师分享提问文字'; }
+    if (purpose === 'class_board') { return '允许匿名共读展示'; }
+    if (purpose === 'memory_replay') { return '允许共读内容回放'; }
+    return '未知用途';
+  }
+
+  async loadSharing(id: string): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (this.busy || !child) { return; }
+    if (this.sharingEnrollment === id) { this.clearSharing(); return; }
+    this.clearSharing(); this.busy = true; this.message = '';
+    try {
+      const raw = await this.request('/v1/parent/enrollments/' + encodeURIComponent(id) + '/sharing-permissions', http.RequestMethod.GET);
+      const page = JSON.parse(raw) as SharingPage;
+      if (!Array.isArray(page.items) || page.items.length !== 3) { throw new Error('许可格式错误'); }
+      if (this.active && this.foreground && this.data.children[this.selected]?.id === child.id) {
+        this.sharingEnrollment = id; this.sharingChild = child.id; this.sharingItems = page.items;
+      }
+    } catch (e) { this.clearSharing(); this.message = '加载分享许可失败'; }
+    finally { this.busy = false; }
+  }
+
+  async updateSharing(item: SharingItem): Promise<void> {
+    const id = this.sharingEnrollment; const child = this.data.children[this.selected];
+    if (this.busy || !id || !child || child.id !== this.sharingChild) { return; }
+    const body = new SharingBody(); body.enabled = !item.grantId; body.expectedGrantId = item.grantId;
+    this.busy = true; this.message = '';
+    try {
+      const raw = await this.request('/v1/parent/enrollments/' + encodeURIComponent(id) + '/sharing-permissions/' +
+        encodeURIComponent(item.purpose), http.RequestMethod.PUT, JSON.stringify(body));
+      const page = JSON.parse(raw) as SharingPage;
+      if (!Array.isArray(page.items)) { throw new Error('许可格式错误'); }
+      this.clearDiscussionCache(); this.sharingItems = page.items; this.sharingConfirm = '';
+      try { await this.refresh(); this.message = body.enabled ? '已单独授权' : '已撤回该用途许可'; }
+      catch (e) { this.message = '许可已更新，请刷新'; }
+    } catch (e) { this.clearSharing(); this.clearDiscussionCache(); this.message = '许可更新未确认，请重新加载'; }
     finally { this.busy = false; }
   }
 
@@ -2121,6 +2174,7 @@ export struct FormalDashboard {
     finally {
       try { await clearSession(this.role); } catch (e) { this.message = '本机安全存储清理失败，请检查系统存储'; }
       this.clearDiscussionCache(); this.questionItems = []; this.draftId = ''; this.revokeQuestionId = '';
+      this.clearSharing();
       this.clearCategory(); this.categoryWeek = ''; this.clearWeekly(); this.weeklyWeek = ''; this.weeklyFilter = 'all';
       this.clearHistory();
       this.clearAssistant(); this.clearPractice();
@@ -2357,6 +2411,7 @@ export struct FormalDashboard {
           Button(c.nickname).width('100%').backgroundColor(i === this.selected ? TINT : '#F3F6FA').fontColor(i === this.selected ? ACCENT : MUTED).border({ width: 1, color: i === this.selected ? '#76DA84' : '#F3F6FA' })
             .enabled(!this.busy).onClick(() => {
               this.selected = i; this.confirm = false; this.cancelPlanId = ''; this.editPlanId = '';
+              this.clearSharing();
               this.clearHistory();
               this.timelineExtra = []; this.timelineLoaded = false; this.timelineCursor = c.timelineNext || '';
               this.joinCode = ''; this.joinQuestion = false; this.joinBoard = false; this.joinMemory = false; this.leaveId = '';
@@ -2953,6 +3008,24 @@ export struct FormalDashboard {
         ForEach(this.data.children[this.selected].enrollments, (e: Enrollment) => {
           Column({ space: 6 }) {
             Text(e.className + (e.status === 'active' ? ' · 已入班' : ' · 等待审批'))
+            Button(this.sharingEnrollment === e.id ? '收起分享许可' : '管理本班分享许可')
+              .backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy).onClick(() => { this.loadSharing(e.id); })
+            if (this.sharingEnrollment === e.id && this.sharingChild === this.data.children[this.selected].id) {
+              Text('接收范围为该班当前任教教师。各用途单独授权，孩子仍可拒绝分享。').fontSize(12).fontColor(MUTED)
+              ForEach(this.sharingItems, (item: SharingItem) => {
+                Column({ space: 4 }) {
+                  Text(this.sharingLabel(item.purpose) + (item.grantId ? ' · 已允许' : ' · 未允许')).fontSize(14)
+                  if (this.sharingConfirm === item.purpose) {
+                    Button(item.grantId ? '确认撤回' : '确认允许').backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy)
+                      .onClick(() => { this.updateSharing(item); })
+                    Button('取消').backgroundColor(TINT).fontColor(ACCENT).onClick(() => { this.sharingConfirm = ''; })
+                  } else {
+                    Button(item.grantId ? '撤回此用途' : '允许此用途').backgroundColor(TINT).fontColor(ACCENT)
+                      .enabled(!this.busy).onClick(() => { this.sharingConfirm = item.purpose; })
+                  }
+                }
+              }, (item: SharingItem) => item.purpose + ':' + (item.grantId || '') + ':' + this.sharingConfirm)
+            }
             if (e.questionGranted) {
               if (this.revokeQuestionId === e.id) {
                 Button('确认撤回提问及相关讨论授权').backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy)
@@ -2973,7 +3046,9 @@ export struct FormalDashboard {
             }
           }.width('100%').padding(8).backgroundColor(TINT).borderRadius(10)
         }, (e: Enrollment) => e.id + ':' + e.status + ':' + e.questionGranted.toString() + ':' +
-          (this.leaveId === e.id).toString() + ':' + (this.revokeQuestionId === e.id).toString())
+          (this.leaveId === e.id).toString() + ':' + (this.revokeQuestionId === e.id).toString() + ':' +
+          (this.sharingEnrollment === e.id).toString() + ':' + this.sharingConfirm + ':' +
+          this.sharingItems.map((s: SharingItem) => s.purpose + (s.grantId || '')).join(','))
         Text('申请入班将授权教师查看该孩子的班级任务进度。其他内容需单独选择。')
           .fontSize(13).fontColor(MUTED)
         TextInput({ text: this.joinCode, placeholder: '八位班码' }).enabled(!this.busy)

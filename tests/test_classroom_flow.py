@@ -337,7 +337,7 @@ class ClassroomFlowTests(unittest.TestCase):
                 from types import SimpleNamespace
                 settings = SimpleNamespace(api_url="https://example.invalid", state_dir=root / "prepare",
                     replica_path=root / "prepare" / "replica.sqlite", library_root=root / "prepared-library",
-                    scope=device["binding_id"], voice_id=manifest["narrationId"])
+                    scope=device["binding_id"], voice_id=manifest["narrationId"], sync_book_tags=False)
                 with patch.object(serve, "ChangePullClient", side_effect=lambda u, t: ChangePullClient(u, t, transport=transport)), \
                      patch.object(serve, "PackManifestClient", side_effect=lambda u, t: PackManifestClient(u, t, transport=transport)), \
                      patch.object(serve, "AssetDownloader", side_effect=lambda u, t: AssetDownloader(u, t, transport=transport)), \
