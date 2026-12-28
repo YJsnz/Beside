@@ -4,6 +4,7 @@ import uuid
 from psycopg.rows import dict_row
 
 from ..questions.answers import _id, _principal
+from ..sync.outbox import queue_change
 
 
 def _eligible(cur, role, account, kind=None, source_id=None):
@@ -126,7 +127,7 @@ def send_message(conn, role, token, thread_id, client_id, body):
     body.encode("utf-8")
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         account = _principal(conn, cur, role, token)
-        _thread(cur, role, account, thread_id, lock=True)
+        thread, _ = _thread(cur, role, account, thread_id, lock=True)
         cur.execute("""SELECT sequence,body FROM discussion_messages
             WHERE discussion_id=%s AND sender_id=%s AND client_id=%s""", (thread_id, account, client_id))
         existing = cur.fetchone()
@@ -139,6 +140,9 @@ def send_message(conn, role, token, thread_id, client_id, body):
         sequence = cur.fetchone()["next"]
         cur.execute("""INSERT INTO discussion_messages(discussion_id,sequence,sender_id,client_id,body)
             VALUES (%s,%s,%s,%s,%s)""", (thread_id, sequence, account, client_id, body))
+        recipient = thread["teacher_id"] if role == "parent" else thread["guardian_id"]
+        if recipient != account:
+            queue_change(cur, recipient, "discussion", thread_id)
         return {"sequence": sequence}
 
 

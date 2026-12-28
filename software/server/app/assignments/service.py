@@ -11,6 +11,7 @@ from psycopg.types.json import Jsonb
 from ..auth.sessions import authenticate_session
 from ..plans.service import _verify_publication_manifest
 from ..dashboard.service import DashboardUnauthorized
+from ..sync.outbox import queue_task_change
 
 
 class TaskDenied(Exception):
@@ -132,6 +133,7 @@ def publish_task(conn, token, class_id, pack_id, request_key, segment_ids=None, 
                             (uuid.uuid4().hex, assignment, profile["id"], recipient["child_id"], pack_id))
         cur.execute("""INSERT INTO class_task_requests(account_id,request_key,fingerprint,task_id)
                        VALUES (%s,%s,%s,%s)""", (principal.account_id, request_key, fingerprint, task))
+        queue_task_change(cur, task)
         return {"taskId": task, "revision": 1}
 
 
@@ -154,6 +156,7 @@ def cancel_task(conn, token, task_id):
             raise TaskDenied()
         if task["cancelled_at"] is None:
             cur.execute("UPDATE tasks SET cancelled_at=now() WHERE id=%s", (task_id,))
+            queue_task_change(cur, task_id)
         return {"taskId": task_id, "status": "cancelled"}
 
 
@@ -252,4 +255,5 @@ def revise_task(conn, token, task_id, expected_revision, pack_id, segment_ids, c
                 cur.execute("""INSERT INTO deliveries(id,assignment_id,profile_id,child_id,pack_id,status)
                     VALUES (%s,%s,%s,%s,%s,'queued')""",
                     (uuid.uuid4().hex, assignment, profile["id"], recipient["child_id"], pack_id))
+        queue_task_change(cur, task_id)
         return {"taskId": task_id, "revision": revision, "preserved": len(started), "assigned": len(recipients)}

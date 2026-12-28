@@ -81,8 +81,22 @@ class DashboardDatabaseTests(unittest.TestCase):
         c.execute("INSERT INTO device_bindings(id,device_id,family_id) VALUES ('binding','dev','f')")
         c.execute("INSERT INTO device_profiles(id,binding_id,child_id,family_id) VALUES ('profile','binding','c','f')")
         device_token = issue_device_credential(c, "dev", "binding", expires_at=datetime.now(timezone.utc)+timedelta(hours=1))
+        c.execute("""CREATE FUNCTION fail_notification() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'injected outbox failure'; END $$""")
+        c.execute("""CREATE TRIGGER fail_notification BEFORE INSERT ON notification_outbox
+            FOR EACH ROW EXECUTE FUNCTION fail_notification()""")
+        with self.assertRaises(psycopg.errors.RaiseException):
+            publish_task(c, "C"*43, "class", "pack", "failed-request")
+        for table in ("tasks", "assignments", "sync_heads", "changes", "notification_outbox"):
+            self.assertEqual(c.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table))).fetchone()[0], 0)
+        c.execute("DROP TRIGGER fail_notification ON notification_outbox")
+        c.execute("DROP FUNCTION fail_notification()")
         task = publish_task(c, "C"*43, "class", "pack", "request1")
         self.assertEqual(task, publish_task(c, "C"*43, "class", "pack", "request1"))
+        notices = c.execute("""SELECT h.scope_id,h.last_cursor,ch.kind,ch.resource_id
+            FROM sync_heads h JOIN changes ch USING(scope_id)
+            JOIN notification_outbox n USING(scope_id,cursor_value)""").fetchall()
+        self.assertEqual(notices, [("account:p", 1, "class_task", task["taskId"])])
         with self.assertRaises(TaskConflict):
             publish_task(c, "C"*43, "class", "other", "request1")
         with self.assertRaises(TaskDenied):
