@@ -53,6 +53,7 @@ from .sync.reminders import ReminderInbox
 from .sync.idle_reminders import IdleReminders
 from .sync.history_encouragement import EncouragementClient, IdleEncouragements
 from .sync.daily_limits import DailyLimitCache, refresh_daily_limits
+from .sync.unread_observations import UnreadObservationClient, report_unread_observations
 from .sync.practice_replies import PracticeReplyClient, IdlePracticeReplies
 from .sync.practice_capture import (PracticeCaptureClient, PracticeOutbox,
                                     capture_authorized_clip, transcript_summary)
@@ -260,6 +261,10 @@ def upload_reading_batch(settings, token_provider):
                                  journal_path, access, settings.api_url, token_provider)
         except (OSError, ValueError, sqlite3.Error, ReadingSyncError):
             # Keep the last policy until expiry and retry on the next sync.
+            preserved += 1
+        try:
+            report_unread_observations(journal_path, access, UnreadObservationClient(settings.api_url, token_provider))
+        except (OSError, ValueError, sqlite3.Error, ReadingSyncError):
             preserved += 1
         return acknowledged, preserved
 
