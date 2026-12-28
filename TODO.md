@@ -99,6 +99,7 @@
 - [x] READ-74 语音 · 恢复失败的常驻合成进程 → 失败当次不重播，下次请求按原配置重启，丢弃旧缓冲，主动关闭后不重启。
 - [x] READ-75 服务 · 为已核验回答提供流式童声 → 设备鉴权、书包音色及授权复核，短时票据绑定答案，服务端流式输出并拒绝任意文本。
 - [x] READ-76 设备 · 接入同音色远程回答和内存缓存 → 校验票据及音色，首块即播，仅完整结果可复用，断流及会话变化安全停止。
+- [x] READ-77 联调 · 验证动态语音响应速度 → 隔离服务和设备贯通，测量首块、缓存命中和失败行为，区分测试音频与真实童声。
 - [ ] READ-10 真机 · 验收选定童声与主动问答 → 获授权的同音色全文和动态语音可用后，现场确认完整性、音色及延迟。
 
 ## 工程准备
@@ -885,6 +886,7 @@
 | 2026-12-28 | READ-74 | Windows、K1 Mini Ubuntu 24.04.5 | test_tts_restart、test_streaming_answer、test_sherpa_tts 板端 13 项通过，模拟进程故障和缓冲清理，验证跨请求重启、关闭保护与真实 AISHELL-3 合成。 |
 | 2026-12-28 | READ-75 | Windows | test_voice_provider、test_voice_routes、test_reader_answer_routes、test_reader_dynamic_e2e 共 19 项通过，模拟供应商验证授权、单次票据和流结束标志。 |
 | 2026-12-28 | READ-76 | Windows | K1 Mini Ubuntu 隔离目录运行 test_remote_voice、test_dynamic_answer_client、test_reader_serve、test_spoken_question 共 35 项通过，模拟流式输入、缓存隔离、截断和换人。 |
+| 2026-12-28 | READ-77 | Windows | test_voice_e2e、test_voice_routes 和 test_remote_voice 共 15 项通过。模拟模型、供应商和输出，FastAPI TestClient 两轮首写 25.4 和 12.8 ms，重新鉴权且只请求一次合成。非真机延迟。 |
 
 ## 首次推送的提交编号对照
 
