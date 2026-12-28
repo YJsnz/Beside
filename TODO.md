@@ -101,6 +101,7 @@
 - [x] READ-76 设备 · 接入同音色远程回答和内存缓存 → 校验票据及音色，首块即播，仅完整结果可复用，断流及会话变化安全停止。
 - [x] READ-77 联调 · 验证动态语音响应速度 → 隔离服务和设备贯通，测量首块、缓存命中和失败行为，区分测试音频与真实童声。
 - [x] READ-78 语音 · 构建开发机常驻 ZipVoice 参考音色合成 → 加载本地授权参考与匹配文本，复用模型，按短句输出 24 kHz PCM，实测首块耗时并生成内部试听样本。
+- [x] READ-79 性能 · 启动时预热常驻童声模型 → 仅显式配置时预热，不阻塞其他后端模式，测试预热后新句首块和失败隔离。
 - [ ] READ-10 真机 · 验收选定童声与主动问答 → 获授权的同音色全文和动态语音可用后，现场确认完整性、音色及延迟。
 
 ## 工程准备
@@ -889,6 +890,7 @@
 | 2026-12-28 | READ-76 | Windows | K1 Mini Ubuntu 隔离目录运行 test_remote_voice、test_dynamic_answer_client、test_reader_serve、test_spoken_question 共 35 项通过，模拟流式输入、缓存隔离、截断和换人。 |
 | 2026-12-28 | READ-77 | Windows | test_voice_e2e、test_voice_routes 和 test_remote_voice 共 15 项通过。模拟模型、供应商和输出，FastAPI TestClient 两轮首写 25.4 和 12.8 ms，重新鉴权且只请求一次合成。非真机延迟。 |
 | 2026-12-28 | READ-78 | Windows | 真实 ZipVoice int8，2.90 秒参考、6 线程、2 步，preview 首块 6.92 秒。test_zipvoice_e2e 真实模型配模拟问答及输出，冷启动与命中首写 7812/32.9 ms。K1 转写两句符合预期读音，音色待人工试听。 |
+| 2026-12-28 | READ-79 | Windows | test_zipvoice_warmup 等 6 模块 27 项通过。真实 warmup_zipvoice 成功，同进程两条不同短句首块 2.30 和 2.53 秒。未计入识别、模型问答、网络、提示音及播放。 |
 
 ## 首次推送的提交编号对照
 
