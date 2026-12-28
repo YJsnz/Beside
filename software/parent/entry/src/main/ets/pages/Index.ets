@@ -1,0 +1,308 @@
+import { DemoState, initialState, simulate, BOOKS, VERSIONS, validEndpoint, copyState } from '../features/demo/DemoState';
+import { requestState } from '../features/demo/DemoService';
+
+const ORANGE: string = '#ED6F21';
+const INK: string = '#182431';
+const MUTED: string = '#667587';
+const BG: string = '#F1F3F5';
+
+@Entry
+@Component
+struct Index {
+  @State page: number = 0;
+  @State state: DemoState = initialState();
+  @State remote: boolean = false;
+  @State base: string = 'http://127.0.0.1:8765';
+  @State token: string = '';
+  @State status: string = '本地模拟';
+  @State message: string = '';
+  @State selectedDay: number = -1;
+  @State busy: boolean = false;
+  @State settings: boolean = false;
+  private connectedBase: string = '';
+  private connectedToken: string = '';
+  private timer: number = -1;
+  private generation: number = 0;
+  private active: boolean = false;
+
+  aboutToAppear(): void {
+    this.active = true;
+    this.timer = setInterval(() => { this.tick(); }, 3000);
+  }
+  aboutToDisappear(): void {
+    this.active = false;
+    this.generation++;
+    clearInterval(this.timer);
+  }
+  async tick(): Promise<void> {
+    if (!this.active || this.busy) { return; }
+    if (!this.remote) {
+      if (this.state.phase === 'reading') {
+        const s: DemoState = copyState(this.state);
+        s.seconds += 3;
+        this.state = s;
+      }
+      return;
+    }
+    const generation = this.generation;
+    this.busy = true;
+    try {
+      const s = await requestState(this.connectedBase, this.connectedToken);
+      if (this.active && generation === this.generation) {
+        this.state = s;
+        this.status = s.online ? '服务已连接' : '设备离线';
+        if (this.message === '无法获取状态，请检查地址、令牌和网络后重试。') { this.message = ''; }
+      }
+    } catch (e) {
+      if (generation === this.generation) { this.status = '连接失败'; this.message = '无法获取状态，请检查地址、令牌和网络后重试。'; }
+    } finally { if (generation === this.generation) { this.busy = false; } }
+  }
+  async action(kind: string, value: string): Promise<void> {
+    if (this.state.hardware || this.busy || (this.remote && (!this.state.online || this.status !== '服务已连接'))) { this.message = '当前状态不允许模拟操作'; return; }
+    if (!this.remote) {
+      this.state = simulate(this.state, kind, value);
+      this.message = kind === 'finish' ? '阅读已完成，周报已更新' : '模拟操作已完成';
+      return;
+    }
+    const generation = this.generation;
+    this.busy = true;
+    try {
+      const s = await requestState(this.connectedBase, this.connectedToken, kind, kind === 'version' ? value : '', this.state.taskId);
+      if (generation === this.generation && this.active) {
+        this.state = s; this.status = s.online ? '服务已连接' : '设备离线'; this.message = '操作已完成';
+      }
+    } catch (e) {
+      if (generation === this.generation) { this.message = '操作失败，请刷新状态后重试。'; this.status = '连接失败'; }
+    } finally { if (generation === this.generation) { this.busy = false; } }
+  }
+  connect(): void {
+    if (!validEndpoint(this.base) || !this.token.trim()) {
+      this.message = '请输入 HTTPS 或本机 HTTP 地址及角色令牌'; return;
+    }
+    this.connectedBase = this.base; this.connectedToken = this.token.trim();
+    this.generation++; this.busy = false; this.remote = true; this.state = initialState();
+    const empty: DemoState = initialState();
+    empty.online = false; empty.phase = 'idle'; empty.book = ''; empty.days = [0,0,0,0,0,0,0]; empty.total = 0;
+    this.state = empty;
+    this.status = '连接中'; this.settings = false; this.message = '';
+    this.tick();
+  }
+  local(): void {
+    this.generation++; this.busy = false; this.connectedToken = ''; this.token = ''; this.remote = false; this.state = initialState();
+    this.status = '本地模拟'; this.settings = false; this.message = '';
+  }
+  fmt(n: number): string {
+    const m: number = Math.floor(n / 60);
+    const s: number = Math.floor(n % 60);
+    return (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
+  }
+  duration(n: number): string {
+    const seconds: number = Math.floor(n);
+    const hours: number = Math.floor(seconds / 3600);
+    const minutes: number = Math.floor((seconds % 3600) / 60);
+    const rest: number = seconds % 60;
+    return (hours > 0 ? hours + ' 小时 ' : '') + (minutes > 0 ? minutes + ' 分 ' : '') + rest + ' 秒';
+  }
+  maxDay(): number {
+    let max: number = 1;
+    this.state.days.forEach((n: number) => { max = Math.max(max, n); });
+    return max;
+  }
+  phaseLabel(): string {
+    if (this.state.phase === 'reading') { return '播放中'; }
+    if (this.state.phase === 'finished') { return '已完成'; }
+    return '待机';
+  }
+  @Builder
+  Pill(label: string, color: string, bg: string) {
+    Text(label).fontSize(12).fontColor(color).padding({ left: 10, right: 10, top: 4, bottom: 4 }).backgroundColor(bg).borderRadius(12)
+  }
+  @Builder
+  CardTitle(title: string, label: string) {
+    Row() {
+      Text(title).fontSize(16).fontWeight(FontWeight.Bold).fontColor(INK).layoutWeight(1)
+      Text(label).fontSize(12).fontColor(MUTED)
+    }.width('100%')
+  }
+  @Builder
+  Home() {
+    Column({ space: 12 }) {
+      Row() {
+        Text(this.remote ? '联调数据' : '模拟数据').fontSize(12).fontColor('#B25E09')
+          .backgroundColor('#FFF3E0').borderRadius(12).padding(6)
+        Blank()
+        Button('连接设置').fontSize(13).fontColor(ORANGE).backgroundColor('#FDF1E7')
+          .onClick(() => { this.settings = true; this.message = ''; })
+      }.width('100%')
+      Column({ space: 8 }) {
+        Row() {
+          Text('朵朵的阅读星球 🌍').fontSize(19).fontWeight(FontWeight.Bold).fontColor(INK).layoutWeight(1)
+          Text(this.state.online ? '在线' : '离线').fontSize(12).fontColor(this.state.online ? '#168348' : MUTED)
+            .padding({ left: 10, right: 10, top: 4, bottom: 4 }).backgroundColor(this.state.online ? '#E6F6EC' : BG).borderRadius(12)
+        }.width('100%')
+        Text(this.status + ' · ' + (this.state.hardware ? '真机只读' : '阅读设备')).fontSize(13).fontColor(MUTED).width('100%')
+      }.padding(16).backgroundColor(Color.White).borderRadius(16).width('100%')
+      if (this.state.phase !== 'idle' && this.state.book) {
+        Column({ space: 7 }) {
+          Row() {
+            Text('📚 本周阅读任务').fontSize(16).fontWeight(FontWeight.Bold).fontColor(INK).layoutWeight(1)
+            Text(this.state.phase === 'finished' ? '已完成' : '阅读任务').fontSize(12).fontColor('#7A4FD4')
+              .padding({ left: 10, right: 10, top: 4, bottom: 4 }).backgroundColor('#F3ECFD').borderRadius(12)
+          }.width('100%')
+          Text('《' + this.state.book + '》 · 适龄 3–6 岁').fontSize(14).fontColor(MUTED).width('100%')
+        }.padding(16).backgroundColor('#FBF7FF').border({ width: 1, color: '#D9BFFA' }).borderRadius(16).width('100%')
+      }
+      Column({ space: 10 }) {
+        Row() {
+          Text('🎙️ 正在播放').fontSize(16).fontWeight(FontWeight.Bold).fontColor(INK).layoutWeight(1)
+          Text(this.phaseLabel()).fontSize(12).fontColor('#B25E09')
+            .padding({ left: 10, right: 10, top: 4, bottom: 4 }).backgroundColor('#FDF1E7').borderRadius(12)
+        }.width('100%')
+        Text(this.state.book ? '《' + this.state.book + '》 · ' + this.state.version : '等待设备放绘本…')
+          .fontSize(16).fontColor(INK).width('100%')
+        Text('阅读时长 ' + this.fmt(this.state.seconds) + ' · 互动 ' + this.state.questions + ' 次')
+          .fontSize(13).fontColor(MUTED).width('100%')
+        Progress({ value: this.state.phase === 'finished' ? 100 : this.state.phase === 'reading' ? Math.min(96, 35 + this.state.seconds / 8) : 0, total: 100 })
+          .color(ORANGE).height(8)
+        if (this.state.phase === 'reading' && !this.state.hardware) {
+          Row({ space: 5 }) {
+            ForEach(VERSIONS, (v: string) => {
+              Button(v).fontSize(12).layoutWeight(1).fontColor(this.state.version === v ? ORANGE : MUTED)
+                .backgroundColor(this.state.version === v ? '#FDF1E7' : BG)
+                .onClick(() => { this.action('version', v); })
+            }, (v: string) => v)
+          }.width('100%')
+        }
+        ForEach(this.state.events.slice(0, 2), (event: string) => {
+          Text(event).fontSize(13).fontColor('#6B5844').backgroundColor('#FFFBF5').padding(10).borderRadius(10).width('100%')
+        }, (event: string, index: number) => index + event)
+      }.padding(16).backgroundColor(Color.White).borderRadius(16).width('100%')
+      if (!this.state.hardware) {
+        Row({ space: 8 }) {
+          Button('💬 模拟孩子提问').layoutWeight(1).backgroundColor('#E7EFFE').fontColor('#275CAA')
+            .enabled(this.state.phase === 'reading' && !this.busy)
+            .onClick(() => { this.action('qa', ''); })
+          Button('⏹ 结束阅读').layoutWeight(1).backgroundColor(ORANGE)
+            .enabled(this.state.phase === 'reading' && !this.busy)
+            .onClick(() => { this.action('finish', ''); })
+        }.width('100%')
+        if (this.state.phase !== 'reading' && (!this.remote || this.state.online)) {
+          Button('模拟刷书开始阅读').backgroundColor(ORANGE).width('100%')
+            .onClick(() => { this.action('scan', this.state.book || BOOKS[0]); })
+        }
+      }
+    }.width('100%')
+  }
+  @Builder
+  BooksPage() {
+    Column({ space: 12 }) {
+      Column({ space: 8 }) {
+        this.CardTitle('📚 我的绘本库', '4 本绘本')
+        Text('已绑定绘本与待审核内容').fontSize(13).fontColor(MUTED).width('100%')
+      }.padding(16).backgroundColor(Color.White).borderRadius(16).width('100%')
+      if (this.state.hardware) {
+        Column({ space: 8 }) {
+          Text(this.state.book || '暂无可用绘本').fontSize(16).fontColor(INK)
+          Text(this.state.version ? '当前可用 · ' + this.state.version : '暂无可用版本').fontSize(13).fontColor(MUTED)
+        }.alignItems(HorizontalAlign.Start).padding(16).backgroundColor(Color.White).borderRadius(16).width('100%')
+      } else {
+      Column() {
+        ForEach(BOOKS, (book: string, i: number) => {
+          Row({ space: 10 }) {
+            Text(['⛵','🌙','🐛','🐘'][i]).fontSize(24).width(44).height(44)
+              .textAlign(TextAlign.Center).backgroundColor(['#DCE9FF','#DCE9FF','#FFE3D1','#E2F5E7'][i]).borderRadius(10)
+            Column({ space: 4 }) {
+              Text(book).fontSize(16).fontColor(INK).fontWeight(FontWeight.Medium)
+              Text(i === 3 ? '新绘本 · 待生成讲解内容' : '已绑定 · 支持多种讲解').fontSize(12).fontColor(MUTED)
+            }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+            this.Pill(i === 3 ? '待审核' : '已绑定', i === 3 ? '#275CAA' : '#168348', i === 3 ? '#E7EFFE' : '#E6F6EC')
+          }.width('100%').padding({ top: 12, bottom: 12 })
+          .onClick(() => {
+            if (i === 3) { this.message = '绘本尚未审核，不能播放'; }
+            else if (this.remote) { this.message = '联调模式请在设备端选择绘本'; }
+            else { this.action('scan', book); this.page = 0; }
+          })
+          Divider().color('#EDF0F4')
+        }, (book: string) => book)
+      }.padding({ left: 14, right: 14 }).backgroundColor(Color.White).borderRadius(16).width('100%')
+      Button('＋ 扫一扫绑定新绘本').backgroundColor(ORANGE).width('100%')
+        .onClick(() => { this.message = '贴标录入为演示入口，请在设备端完成实际绑定。'; })
+      }
+    }.width('100%')
+  }
+  @Builder
+  WeekPage() {
+    Column({ space: 12 }) {
+      Column({ space: 10 }) {
+        Row() {
+          Text('📊 本周阅读报告').fontSize(16).fontWeight(FontWeight.Bold).fontColor(INK).layoutWeight(1)
+          Text(this.state.phase === 'finished' ? '刚更新' : this.status).fontSize(12).fontColor(MUTED)
+        }.width('100%')
+        Row({ space: 6 }) {
+          ForEach(this.state.days, (day: number, i: number) => {
+            Column({ space: 5 }) {
+              Blank()
+              Column().width('75%').height(Math.max(2, day / this.maxDay() * 70))
+                .backgroundColor(this.selectedDay === i ? '#B94B12' : ORANGE).borderRadius(5)
+              Text(['一','二','三','四','五','六','日'][i]).fontSize(12).fontColor(MUTED)
+            }.height(100).layoutWeight(1).onClick(() => { this.selectedDay = i; })
+          }, (day: number, i: number) => i + ':' + day + ':' + this.maxDay() + ':' + this.selectedDay)
+        }.width('100%')
+        Text(this.selectedDay >= 0 ? '周' + ['一','二','三','四','五','六','日'][this.selectedDay] + ' · ' + this.fmt(this.state.days[this.selectedDay]) : '每日阅读时长 · 本周 ' + this.duration(this.state.days.reduce((a: number, b: number) => a + b, 0)))
+          .fontSize(13).fontColor(MUTED)
+        Text('已完成 ' + this.state.completed + ' / ' + this.state.total).fontSize(14).fontColor(INK)
+      }.padding(16).backgroundColor(Color.White).borderRadius(16).width('100%')
+      Column({ space: 8 }) {
+        Text('❤️ 兴趣画像').fontSize(16).fontWeight(FontWeight.Bold).fontColor(INK).width('100%')
+        Text(this.remote ? '当前协议未提供兴趣分类数据' : '自然科学 42%   童话故事 35%   动物 23%')
+          .fontSize(14).fontColor(ORANGE).width('100%')
+      }.padding(16).backgroundColor(Color.White).borderRadius(16).width('100%')
+      Column({ space: 8 }) {
+        Text('🌱 成长建议').fontSize(16).fontWeight(FontWeight.Bold).fontColor(INK).width('100%')
+        Text(this.remote ? '暂无服务端建议' : '模拟建议 · 可尝试互动版故事，引导孩子复述。')
+          .fontSize(14).fontColor(MUTED).width('100%')
+      }.padding(16).backgroundColor(Color.White).borderRadius(16).width('100%')
+    }.width('100%')
+  }
+  @Builder
+  SettingsPage() {
+    Column({ space: 12 }) {
+      Text('联调设置').fontSize(22).fontWeight(FontWeight.Bold).fontColor(INK)
+      Text('使用 HTTPS，或通过端口映射访问本机 HTTP。令牌仅保留在当前运行期间。').fontSize(14).fontColor(MUTED)
+      TextInput({ text: this.base, placeholder: '服务基址' }).onChange((v: string) => { this.base = v.trim(); })
+      TextInput({ text: this.token, placeholder: '家长角色令牌' }).type(InputType.Password)
+        .onChange((v: string) => { this.token = v; })
+      Button('连接服务').backgroundColor(ORANGE).width('100%').onClick(() => { this.connect(); })
+      Button('使用本地模拟').backgroundColor('#E7EFFE').fontColor('#275CAA').width('100%').onClick(() => { this.local(); })
+      Button('返回').backgroundColor(BG).fontColor(INK).width('100%').onClick(() => { this.settings = false; this.message = ''; })
+    }.width('100%').padding(16).backgroundColor(Color.White).borderRadius(16)
+  }
+  build() {
+    Column() {
+      Row() {
+        Text('Beside · 家长端').fontSize(20).fontWeight(FontWeight.Bold).fontColor(INK).layoutWeight(1)
+        Text(this.status).fontSize(12).fontColor(MUTED)
+      }.width('100%').padding(16).backgroundColor(Color.White)
+      Scroll() {
+        Column({ space: 10 }) {
+          if (this.message) {
+            Text(this.message).fontSize(13).fontColor('#87501A').backgroundColor('#FFF3E0').padding(10).borderRadius(10).width('100%')
+          }
+          if (this.settings) { this.SettingsPage() }
+          else if (this.page === 0) { this.Home() }
+          else if (this.page === 1) { this.BooksPage() }
+          else { this.WeekPage() }
+        }.width('100%').padding(14)
+      }.layoutWeight(1).width('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
+      Row() {
+        ForEach(['首页','绘本库','周报'], (label: string, i: number) => {
+          Column({ space: 2 }) {
+            Text(['🏠','📚','📊'][i]).fontSize(22)
+            Text(label).fontSize(12).fontColor(this.page === i ? ORANGE : MUTED)
+              .fontWeight(this.page === i ? FontWeight.Bold : FontWeight.Normal)
+          }.layoutWeight(1).padding(8).onClick(() => { this.page = i; this.settings = false; this.message = ''; })
+        }, (label: string) => label)
+      }.width('100%').backgroundColor(Color.White)
+    }.width('100%').height('100%').backgroundColor(BG)
+  }
+}
