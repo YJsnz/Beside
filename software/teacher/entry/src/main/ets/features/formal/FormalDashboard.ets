@@ -8,6 +8,9 @@ function validEndpoint(url: string): boolean {
 
 class LoginBody { auth_subject: string = ''; password: string = ''; }
 class LoginResult { token: string = ''; }
+class ClassBody { name: string = ''; }
+class ClassResult { classId: string = ''; }
+class InviteResult { code: string = ''; validHours: number = 0; }
 class Recent { id: string = ''; bookId: string = ''; startedAt: string = ''; finished: boolean = false; effectiveMs: number = 0; }
 class Plan { id: string = ''; packId: string = ''; startDate: string = ''; endDate: string = ''; }
 class Child {
@@ -41,6 +44,10 @@ export struct FormalDashboard {
   @State confirm: boolean = false;
   @State taskFilter: number = 0;
   @State detailId: string = '';
+  @State className: string = '';
+  @State inviteCode: string = '';
+  @State inviteClassId: string = '';
+  private classRequestKey: string = '';
   private token: string = '';
   private endpoint: string = '';
   private requestKey: string = '';
@@ -73,6 +80,43 @@ export struct FormalDashboard {
       if (typeof result.result !== 'string') { throw new Error('服务响应格式错误'); }
       return result.result;
     } finally { client.destroy(); }
+  }
+
+  async createClassroom(): Promise<void> {
+    if (this.busy) { return; }
+    if (!this.className.trim() || this.className.length > 100) { this.message = '请输入班级名称'; return; }
+    if (!this.classRequestKey) {
+      this.classRequestKey = Date.now().toString() + Math.floor(Math.random() * 1000000).toString();
+    }
+    const body = new ClassBody(); body.name = this.className.trim();
+    this.busy = true; this.message = '';
+    try {
+      const raw = await this.request('/v1/teacher/classes', http.RequestMethod.POST, JSON.stringify(body), this.classRequestKey);
+      const result = JSON.parse(raw) as ClassResult;
+      this.className = ''; this.classRequestKey = ''; this.inviteCode = '';
+      try {
+        await this.refresh();
+        const index = this.data.classes.findIndex((c: Classroom) => c.id === result.classId);
+        if (index >= 0) { this.selected = index; }
+        this.message = '班级已创建';
+      } catch (e) { this.message = '班级已创建，请刷新'; }
+    } catch (e) { this.message = e instanceof Error ? e.message : '创建失败，可重试'; }
+    finally { this.busy = false; }
+  }
+
+  async createInvite(): Promise<void> {
+    const classroom = this.data.classes[this.selected];
+    if (this.busy || !classroom) { return; }
+    this.busy = true; this.message = ''; this.inviteCode = '';
+    try {
+      const raw = await this.request('/v1/teacher/classes/' + encodeURIComponent(classroom.id) + '/invite',
+        http.RequestMethod.POST);
+      const result = JSON.parse(raw) as InviteResult;
+      this.inviteCode = result.code;
+      this.inviteClassId = classroom.id;
+      this.message = '班码有效期 ' + result.validHours + ' 小时，旧班码已停用';
+    } catch (e) { this.message = e instanceof Error ? e.message : '生成班码失败'; }
+    finally { this.busy = false; }
   }
   async refresh(): Promise<void> {
     const raw = await this.request('/v1/app/' + this.role + '/dashboard', http.RequestMethod.GET);
@@ -132,6 +176,7 @@ export struct FormalDashboard {
     finally {
       this.token = ''; this.password = ''; this.signedIn = false; this.data = new Dashboard();
       this.selected = 0; this.tab = 0; this.confirm = false; this.requestKey = ''; this.busy = false;
+      this.className = ''; this.classRequestKey = ''; this.inviteCode = ''; this.inviteClassId = '';
     }
   }
   prepare(): void {
@@ -209,6 +254,24 @@ export struct FormalDashboard {
     }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 })
   }
   @Builder
+  ClassManagement() {
+    Column({ space: 10 }) {
+      this.Title('班级管理')
+      TextInput({ text: this.className, placeholder: '班级名称' }).enabled(!this.busy)
+        .onChange((v: string) => { if (v !== this.className) { this.className = v; this.classRequestKey = ''; } })
+      Button('创建班级').backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy)
+        .onClick(() => { this.createClassroom(); })
+      if (this.data.classes[this.selected]) {
+        Text('当前班级 · ' + this.data.classes[this.selected].name).fontSize(15)
+        Button('生成 24 小时班码').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+          .onClick(() => { this.createInvite(); })
+        if (this.inviteCode && this.inviteClassId === this.data.classes[this.selected].id) {
+          Text('班码 ' + this.inviteCode).fontSize(22).fontWeight(FontWeight.Bold)
+        }
+      }
+    }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22)
+  }
+  @Builder
   Selector() {
     Column({ space: 8 }) {
       this.Title(this.role === 'parent' ? '选择孩子' : '选择班级')
@@ -221,7 +284,7 @@ export struct FormalDashboard {
       } else {
         ForEach(this.data.classes, (c: Classroom, i: number) => {
           Button(c.name).width('100%').backgroundColor(i === this.selected ? TINT : '#F3F6FA').fontColor(i === this.selected ? ACCENT : MUTED).border({ width: 1, color: i === this.selected ? '#76DA84' : '#F3F6FA' })
-            .enabled(!this.busy).onClick(() => { this.selected = i; this.confirm = false; this.detailId = ''; })
+            .enabled(!this.busy).onClick(() => { this.selected = i; this.confirm = false; this.detailId = ''; this.inviteCode = ''; })
         }, (c: Classroom, i: number) => c.id + ':' + (i === this.selected).toString())
         if (this.data.classes.length === 0) { Text('暂无任教班级') }
       }
@@ -343,8 +406,13 @@ export struct FormalDashboard {
               Button(this.role === 'parent' ? '绘本库' : '发布任务')
                 .backgroundColor(this.tab === 1 ? TINT : '#F3F6FA').fontColor(this.tab === 1 ? ACCENT : MUTED).border({ width: 1, color: this.tab === 1 ? '#76DA84' : '#F3F6FA' })
                 .onClick(() => { this.tab = 1; })
+              if (this.role === 'teacher') {
+                Button('班级管理').backgroundColor(this.tab === 2 ? TINT : '#F3F6FA').fontColor(ACCENT)
+                  .onClick(() => { this.tab = 2; })
+              }
             }
             if (this.tab === 1) { this.Catalog() }
+            else if (this.tab === 2 && this.role === 'teacher') { this.ClassManagement() }
             else if (this.role === 'parent') { this.ParentReport() }
             else { this.TeacherBoard() }
           }

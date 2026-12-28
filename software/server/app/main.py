@@ -13,6 +13,7 @@ from .ai.reader_qa.routes import router as reader_answer_router
 from .ai.reader_qa.zipvoice_warmup import warmup_zipvoice
 
 from .auth.routes import router as auth_router
+from .classrooms.routes import router as classrooms_router
 from .dashboard.routes import router as dashboard_router
 from .assignments.routes import router as assignments_router
 from .catalog.asset_routes import router as asset_router
@@ -37,6 +38,7 @@ async def lifespan(app):
 app = FastAPI(title="SYS-01", lifespan=lifespan)
 app.include_router(reader_answer_router)
 app.include_router(auth_router)
+app.include_router(classrooms_router)
 app.include_router(dashboard_router)
 app.include_router(assignments_router)
 app.include_router(asset_router)
