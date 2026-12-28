@@ -266,6 +266,41 @@ def create_family(
     )
 
 
+def add_child(conn, account_id, family_id, idempotency_key, nickname):
+    """Create a child and guardian grant atomically for the active family administrator."""
+    account_id = validate_id(account_id, field="account_id")
+    family_id = validate_id(family_id, field="family_id")
+    key = validate_idempotency_key(idempotency_key)
+    nickname = validate_child_nickname(nickname)
+    # The same scoped request always addresses the same child, including after a lost response.
+    child_id = str(uuid.uuid5(uuid.NAMESPACE_URL, json.dumps(
+        ["beside:add-child", account_id, family_id, key], separators=(",", ":"))))
+    with conn.transaction(), conn.cursor() as cur:
+        _require_active_account(cur, account_id)
+        cur.execute("SELECT id FROM families WHERE id=%s FOR UPDATE", (family_id,))
+        if cur.fetchone() is None:
+            raise NotFound()
+        cur.execute("""SELECT id FROM family_members WHERE family_id=%s AND account_id=%s
+                       AND is_admin AND ended_at IS NULL FOR SHARE""", (family_id, account_id))
+        member = cur.fetchone()
+        if member is None:
+            raise Forbidden()
+        cur.execute("""INSERT INTO children(id,family_id,nickname) VALUES (%s,%s,%s)
+                       ON CONFLICT (id) DO NOTHING RETURNING id""", (child_id, family_id, nickname))
+        if cur.fetchone() is not None:
+            cur.execute("""INSERT INTO child_access(member_id,child_id,family_id,role)
+                           VALUES (%s,%s,%s,'guardian')""", (member[0], child_id, family_id))
+        else:
+            cur.execute("""SELECT c.nickname FROM children c JOIN child_access a
+                           ON a.child_id=c.id AND a.family_id=c.family_id
+                           WHERE c.id=%s AND c.family_id=%s AND a.member_id=%s AND a.role='guardian'""",
+                        (child_id, family_id, member[0]))
+            existing = cur.fetchone()
+            if existing is None or existing[0] != nickname:
+                raise IdempotencyConflict()
+    return child_id
+
+
 def remove_guardian(
     conn,
     account_id: object,

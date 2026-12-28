@@ -415,6 +415,53 @@ async def post_family(request: Request) -> JSONResponse:
     )
 
 
+def _add_child_sync(token, family_id, key, nickname):
+    connection = _open_connection()
+    if connection is None:
+        return 503, {"detail": "service unavailable"}, None
+    try:
+        with connection.transaction():
+            principal, failure = _authenticated_principal(connection, token)
+            if failure is not None:
+                return failure
+            try:
+                child_id = service.add_child(connection, principal.account_id, family_id, key, nickname)
+            except service.UnauthorizedPrincipal:
+                return _unauthorized()
+            except (service.Forbidden, service.NotFound):
+                return 403, {"detail": "forbidden"}, None
+            except service.IdempotencyConflict:
+                return 409, {"detail": "idempotency conflict"}, None
+            except service.InvalidFamilyInput:
+                return 400, {"detail": "invalid request"}, None
+            return 201, {"child_id": child_id}, {"Cache-Control": "no-store"}
+    except Exception:
+        return 503, {"detail": "service unavailable"}, None
+    finally:
+        _close_quietly(connection)
+
+
+@router.post("/v1/families/{family_id}/children")
+async def post_child(family_id: str, request: Request) -> JSONResponse:
+    token = _extract_bearer_token(request.headers.get("authorization"))
+    if token is None:
+        return JSONResponse({"detail": "unauthorized"}, 401)
+    try:
+        family_id = service.validate_id(family_id, field="family_id")
+        key = service.validate_idempotency_key(request.headers.get("idempotency-key"))
+        raw = await _read_limited_body(request)
+        payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=_reject_constant)
+        if type(payload) is not dict or set(payload) != {"child_nickname"}:
+            raise ValueError()
+        nickname = service.validate_child_nickname(payload["child_nickname"])
+    except _BodyTooLarge:
+        return JSONResponse({"detail": "payload too large"}, 413)
+    except (ValueError, UnicodeError, RecursionError):
+        return JSONResponse({"detail": "invalid request"}, 400)
+    status, content, headers = await run_in_threadpool(_add_child_sync, token, family_id, key, nickname)
+    return JSONResponse(content, status, headers=headers)
+
+
 @router.delete(
     "/v1/families/{family_id}/children/{child_id}/guardians/{member_id}"
 )

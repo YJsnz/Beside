@@ -10,3 +10,6 @@
 接口在事务内锁定账号与会话后重新鉴权。移除关系不会删除家庭成员或其他孩子的权限。迁移 007 增加幂等表及监护关系保护，成员和授权身份字段不可转移。账号禁用仍可执行，家庭恢复与管理员移交由后续业务处理。
 
 在隔离 PostgreSQL 中设置 BESIDE_TEST_DATABASE_URL 后运行 `python -m unittest discover -s tests -p test_family_creation.py`。
+## 添加孩子
+
+`POST /v1/families/{family_id}/children` 接受家长会话、`Idempotency-Key` 和 `child_nickname`。仅当前家庭管理员可创建儿童及其监护关系。相同账号、家庭和请求键重试返回同一档案，内容变化返回 409。撤销的监护权限不会因重试而恢复。

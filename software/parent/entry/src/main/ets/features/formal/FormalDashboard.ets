@@ -2,6 +2,7 @@ import { ReadingCharacter } from '../design/ReadingCharacter';
 import { ACCENT, INK, MUTED, PAPER, TINT, LINE, WARM } from '../design/Design';
 import { http } from '@kit.NetworkKit';
 import { buildPlanBody, localPlanDate, validPlanRange } from './PlanDates';
+import { selectionIndex } from './Selection';
 function validEndpoint(url: string): boolean {
   return /^https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?$/.test(url) ||
     /^http:\/\/(127\.0\.0\.1|localhost)(:[0-9]+)?$/.test(url);
@@ -10,6 +11,8 @@ function validEndpoint(url: string): boolean {
 class LoginBody { auth_subject: string = ''; password: string = ''; }
 class LoginResult { token: string = ''; }
 class FamilyBody { family_label: string = ''; child_nickname: string = ''; }
+class ChildBody { child_nickname: string = ''; }
+class ChildResult { child_id: string = ''; }
 class ClaimBody { family_id: string = ''; device_id: string = ''; code: string = ''; }
 class PairedDevice {
   challengeId: string = ''; deviceId: string = ''; status: string = ''; bindingId: string = '';
@@ -70,10 +73,12 @@ export struct FormalDashboard {
   @State familyIndex: number = 0;
   @State deviceId: string = '';
   @State pairingCode: string = '';
+  @State newChildName: string = '';
   private token: string = '';
   private endpoint: string = '';
   private requestKey: string = '';
   private familyRequestKey: string = '';
+  private childRequestKey: string = '';
   private active: boolean = true;
   private timer: number = -1;
 
@@ -115,16 +120,9 @@ export struct FormalDashboard {
     const oldFamily = this.data.families?.[this.familyIndex]?.id;
     this.data = next;
     this.familyIndex = oldFamily ? Math.max(0, next.families.findIndex((f: Family) => f.id === oldFamily)) : 0;
-    this.selected = 0;
-    if (oldId) {
-      if (this.role === 'parent') {
-        const i = next.children.findIndex((c: Child) => c.id === oldId);
-        if (i >= 0) { this.selected = i; }
-      } else {
-        const i = next.classes.findIndex((c: Classroom) => c.id === oldId);
-        if (i >= 0) { this.selected = i; }
-      }
-    }
+    const ids = this.role === 'parent' ? next.children.map((c: Child) => c.id) :
+      next.classes.map((c: Classroom) => c.id);
+    this.selected = selectionIndex(ids, oldId || '');
     this.packIndex = 0;
     if (oldPack) {
       const index = next.packs.findIndex((p: Pack) => p.id === oldPack);
@@ -208,6 +206,32 @@ export struct FormalDashboard {
     finally { this.busy = false; }
   }
 
+  async createChildProfile(): Promise<void> {
+    const family = this.data.families[this.familyIndex];
+    if (this.busy || !family) { return; }
+    if (!this.newChildName.trim() || this.newChildName.length > 100) {
+      this.message = '请输入孩子昵称'; return;
+    }
+    if (!this.childRequestKey) {
+      this.childRequestKey = Date.now().toString() + '-' + Math.floor(Math.random() * 1000000).toString();
+    }
+    const body = new ChildBody(); body.child_nickname = this.newChildName.trim();
+    this.busy = true; this.message = '';
+    try {
+      const raw = await this.request('/v1/families/' + encodeURIComponent(family.id) + '/children',
+        http.RequestMethod.POST, JSON.stringify(body), this.childRequestKey);
+      const child = JSON.parse(raw) as ChildResult;
+      this.newChildName = ''; this.childRequestKey = '';
+      try {
+        await this.refresh();
+        const index = this.data.children.findIndex((c: Child) => c.id === child.child_id);
+        if (index >= 0) { this.selected = index; }
+        this.message = '孩子档案已创建';
+      } catch (e) { this.message = '档案已创建，请刷新'; }
+    } catch (e) { this.message = e instanceof Error ? e.message : '创建失败，可重试'; }
+    finally { this.busy = false; }
+  }
+
   async logout(): Promise<void> {
     if (this.busy) { return; }
     this.busy = true;
@@ -219,6 +243,7 @@ export struct FormalDashboard {
       this.editPlanId = ''; this.cancelPlanId = '';
       this.familyRequestKey = ''; this.familyLabel = ''; this.childNickname = '';
       this.deviceId = ''; this.pairingCode = ''; this.familyIndex = 0;
+      this.newChildName = ''; this.childRequestKey = '';
     }
   }
   prepare(): void {
@@ -358,9 +383,17 @@ export struct FormalDashboard {
       ForEach(this.data.families, (f: Family, i: number) => {
         Button((i === this.familyIndex ? '✓ ' : '') + f.label).width('100%')
           .backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
-          .onClick(() => { this.familyIndex = i; this.pairingCode = ''; })
+          .onClick(() => {
+            if (this.familyIndex !== i) { this.newChildName = ''; this.childRequestKey = ''; }
+            this.familyIndex = i; this.pairingCode = '';
+          })
       }, (f: Family, i: number) => f.id + ':' + (i === this.familyIndex).toString())
       if (this.data.families[this.familyIndex]) {
+        Text('添加孩子').fontSize(16).fontWeight(FontWeight.Bold)
+        TextInput({ text: this.newChildName, placeholder: '孩子昵称' }).enabled(!this.busy)
+          .onChange((v: string) => { if (v !== this.newChildName) { this.newChildName = v; this.childRequestKey = ''; } })
+        Button('创建孩子档案').backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy)
+          .onClick(() => { this.createChildProfile(); })
         ForEach(this.data.families[this.familyIndex].devices, (d: PairedDevice) => {
           Column({ space: 6 }) {
             Text(d.deviceId + (d.status === 'bound' ? ' · 已绑定' : ' · 等待设备确认'))

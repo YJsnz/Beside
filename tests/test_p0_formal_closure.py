@@ -60,6 +60,17 @@ class FormalClosureTests(unittest.TestCase):
         self.assertEqual(children[0]["nickname"], body["child_nickname"])
         self.assertEqual(f.conn.execute("SELECT count(*) FROM child_access WHERE child_id=%s AND role='guardian'",
                                         (children[0]["id"],)).fetchone()[0], 1)
+        path = "/v1/families/" + created.json()["family_id"] + "/children"
+        child_headers = dict(headers, **{"Idempotency-Key": "second-child"})
+        second = f.client.post(path, headers=child_headers, json={"child_nickname": "第二个孩子"})
+        self.assertEqual(second.status_code, 201, second.text)
+        retry = f.client.post(path, headers=child_headers, json={"child_nickname": "第二个孩子"})
+        self.assertEqual(retry.json(), second.json())
+        self.assertEqual(f.client.post(path, headers=child_headers, json={"child_nickname": "其他孩子"}).status_code, 409)
+        self.assertEqual(f.client.post("/v1/families/unknown/children", headers=child_headers,
+                                       json={"child_nickname": "不允许"}).status_code, 403)
+        children = f.client.get("/v1/app/parent/dashboard", headers=headers).json()["children"]
+        self.assertEqual({c["id"] for c in children}, {created.json()["child_id"], second.json()["child_id"]})
 
     def test_parent_pairing_dashboard_waits_for_device_confirmation(self):
         from app.auth.passwords import hash_password
