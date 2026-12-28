@@ -1,7 +1,9 @@
 """Read only dashboard projections, scoped to the current application account."""
 from datetime import datetime, timedelta, timezone
+import json
 
 from ..auth.sessions import authenticate_session
+from ..plans.service import _verify_publication_manifest
 
 
 class DashboardUnauthorized(Exception):
@@ -25,7 +27,19 @@ def dashboard(conn, application, token, now=None):
         if authenticate_session(conn, application, token) != principal:
             raise DashboardUnauthorized()
         result = {"application": application, "weekStart": monday.isoformat(),
-                  "children": [], "classes": []}
+                  "children": [], "classes": [], "packs": []}
+        cur.execute("""
+            SELECT s.id,s.manifest_key,p.manifest_bytes,p.manifest_sha256
+            FROM story_packs s JOIN story_pack_publications p ON p.pack_id=s.id
+            WHERE p.visibility='public' AND p.expires_at>now()
+            ORDER BY s.id LIMIT 100
+        """)
+        for pack_id, key, raw, digest in cur.fetchall():
+            publication = {"manifest_key": key, "manifest_bytes": raw, "manifest_sha256": digest}
+            segments = _verify_publication_manifest(publication)
+            manifest = json.loads(bytes(raw))
+            result["packs"].append({"id": pack_id, "title": str(manifest.get("title") or manifest.get("bookId") or pack_id),
+                                    "segmentIds": list(segments)})
         if application == "parent":
             cur.execute("""
                 SELECT DISTINCT c.id, c.nickname FROM children c

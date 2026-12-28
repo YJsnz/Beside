@@ -1,5 +1,6 @@
 """PostgreSQL integration tests. Set BESIDE_TEST_DATABASE_URL to a disposable database."""
 import hashlib
+import json
 import os
 import unittest
 import uuid
@@ -10,6 +11,7 @@ import psycopg
 from psycopg import sql
 
 from software.server.app.dashboard.service import dashboard, DashboardUnauthorized
+from software.server.app.assignments.service import publish_task, TaskDenied, TaskConflict
 
 
 @unittest.skipUnless(os.environ.get("BESIDE_TEST_DATABASE_URL"), "需要隔离 PostgreSQL")
@@ -59,12 +61,32 @@ class DashboardDatabaseTests(unittest.TestCase):
         self.assertEqual([x["id"] for x in dashboard(c, "teacher", "C"*43)["classes"]], ["class"])
         with self.assertRaises(DashboardUnauthorized):
             dashboard(c, "teacher", "A"*43)
+        manifest = json.dumps({"segments": [{"segmentId": "s1", "page": 1}]},
+                              sort_keys=True, separators=(",", ":")).encode()
+        digest = hashlib.sha256(manifest).hexdigest()
+        c.execute("INSERT INTO story_packs VALUES ('pack','book','edition',1,%s)", (digest,))
+        c.execute("""INSERT INTO story_pack_publications
+            (pack_id,manifest_bytes,manifest_sha256,visibility,review_reference,expires_at)
+            VALUES ('pack',%s,%s,'public','test',now()+interval '1 day')""", (manifest, digest))
+        c.execute("INSERT INTO enrollments VALUES ('en','c','class','active')")
+        c.execute("""INSERT INTO class_grants(id,enrollment_id,child_id,class_id,purpose,given_by)
+                     VALUES ('grant','en','c','class','task_feedback','p')""")
+        task = publish_task(c, "C"*43, "class", "pack", "request1")
+        self.assertEqual(task, publish_task(c, "C"*43, "class", "pack", "request1"))
+        with self.assertRaises(TaskConflict):
+            publish_task(c, "C"*43, "class", "other", "request1")
+        with self.assertRaises(TaskDenied):
+            publish_task(c, "C"*43, "other", "pack", "request2")
+        self.assertEqual(c.execute("SELECT count(*) FROM assignments").fetchone()[0], 1)
+        self.assertEqual(dashboard(c, "teacher", "C"*43)["classes"][0]["tasks"][0]["total"], 1)
         c.execute("INSERT INTO family_members(id,family_id,account_id) VALUES ('m2','f','q')")
         c.execute("INSERT INTO child_access VALUES ('m2','c','f','guardian')")
         c.execute("DELETE FROM child_access WHERE member_id='m' AND child_id='c'")
         self.assertEqual(dashboard(c, "parent", "A"*43)["children"], [])
         c.execute("UPDATE teaching SET ended_at=now() WHERE id='teach'")
         self.assertEqual(dashboard(c, "teacher", "C"*43)["classes"], [])
+        with self.assertRaises(TaskDenied):
+            publish_task(c, "C"*43, "class", "pack", "request1")
         c.execute("UPDATE app_sessions SET revoked_at=now() WHERE id='p'")
         with self.assertRaises(DashboardUnauthorized):
             dashboard(c, "parent", "A"*43)

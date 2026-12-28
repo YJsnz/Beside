@@ -1,0 +1,45 @@
+"""Authenticated classroom task publication."""
+import os
+
+import psycopg
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
+
+from .service import publish_task, TaskDenied, TaskConflict, DashboardUnauthorized
+from ..plans.routes import _read_limited_body, _BodyTooLarge, _unique_object, _reject_constant
+import json
+
+router = APIRouter()
+
+
+def _publish(token, data):
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True, connect_timeout=2) as conn:
+        return publish_task(conn, token, data["classId"], data["packId"], data["requestKey"])
+
+
+@router.post("/v1/teacher/tasks")
+async def post_task(request: Request):
+    parts = request.headers.get("authorization", "").split()
+    headers = {"Cache-Control": "no-store"}
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return JSONResponse({"detail": "unauthorized"}, 401, headers=headers)
+    try:
+        data = json.loads((await _read_limited_body(request)).decode("utf8"),
+                          object_pairs_hook=_unique_object, parse_constant=_reject_constant)
+        if type(data) is not dict or set(data) != {"classId", "packId", "requestKey"}:
+            raise ValueError()
+        result = await run_in_threadpool(_publish, parts[1], data)
+    except _BodyTooLarge:
+        return JSONResponse({"detail": "payload too large"}, 413, headers=headers)
+    except (ValueError, UnicodeError, RecursionError):
+        return JSONResponse({"detail": "invalid request"}, 400, headers=headers)
+    except DashboardUnauthorized:
+        return JSONResponse({"detail": "unauthorized"}, 401, headers=headers)
+    except TaskDenied:
+        return JSONResponse({"detail": "forbidden"}, 403, headers=headers)
+    except TaskConflict:
+        return JSONResponse({"detail": "conflict"}, 409, headers=headers)
+    except Exception:
+        return JSONResponse({"detail": "service unavailable"}, 503, headers=headers)
+    return JSONResponse(result, headers=headers)
