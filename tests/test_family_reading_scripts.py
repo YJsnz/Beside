@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sys
 import unittest
@@ -17,6 +18,7 @@ from app.family_interaction.scripts import reading_script
 from app.family_interaction.sessions import create_session, get_session, list_sessions, answer_session, exit_session
 from app.ai.reader_qa.reviewed_knowledge import publish_reviewed_knowledge
 from app.auth.passwords import hash_password
+from app.dashboard.weekly import weekly_report
 
 
 @unittest.skipUnless(os.environ.get("BESIDE_TEST_DATABASE_URL"), "需要隔离 PostgreSQL")
@@ -104,6 +106,16 @@ class FamilyReadingScriptTests(unittest.TestCase):
         self.assertEqual(exit_session(c, "A"*43, "c", other["id"])["status"], "exited")
         self.assertEqual(len(list_sessions(c, "A"*43, "c")["items"]), 2)
         self.assertEqual(c.execute("SELECT count(*) FROM reading_sessions").fetchone()[0], 0)
+        now = datetime.now(timezone.utc) + timedelta(seconds=2)
+        monday = now.date() - timedelta(days=now.weekday())
+        report = weekly_report(c, "A"*43, "c", monday.isoformat(), now)
+        family = report["familyReading"]
+        self.assertEqual((family["completed"], family["exited"], family["answers"]), (1, 1, 3))
+        self.assertEqual(family["feedback"], {"understood": 3, "rethink": 0, "unsure": 0})
+        self.assertEqual((report["effectiveMs"], report["questions"], report["recordCount"]), (0, 0, 0))
+        old = weekly_report(c, "A"*43, "c", (monday - timedelta(days=7)).isoformat(), now)
+        self.assertEqual(old["familyReading"]["answers"], 0)
+        self.assertEqual(weekly_report(c, "B"*43, "oc", monday.isoformat(), now)["familyReading"]["completed"], 0)
         c.execute("UPDATE reviewed_reader_knowledge SET revoked_at=now() WHERE id='k1'")
         self.assertIsNone(reading_script(c, "A"*43, "c", "pack", ["s1"])["items"][0]["knowledgeId"])
         with self.assertRaises(RuntimeError):

@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 from .categories import authorize_child, week_bounds
 from ..questions.answers import _id
+from ..family_interaction.reports import family_reading_week
 
 
 def _micros(delta):
@@ -80,6 +81,7 @@ def weekly_report(conn, token, child_id, week, now=None, before=None):
             WHERE s.child_id=%s AND e.kind='question' AND e.occurred_at>=%s AND e.occurred_at<%s""",
             (child_id, start, end))
         questions = cur.fetchall()
+        family_reading = family_reading_week(conn, cur, token, child_id, start, end)
     def record(sid, pack, book, started, source, category):
         if sid not in records:
             records[sid] = {"sessionId": sid, "packId": pack, "bookId": book,
@@ -102,6 +104,10 @@ def weekly_report(conn, token, child_id, week, now=None, before=None):
         record(sid, pack, book, started, source, category)["questions"] += 1
         if updated is None or received > updated:
             updated = received
+    if family_reading and family_reading["updatedAt"]:
+        family_updated = datetime.fromisoformat(family_reading["updatedAt"])
+        if updated is None or family_updated > updated:
+            updated = family_updated
     ordered = sorted(records.values(), key=lambda r: (r["startedAt"], r["sessionId"]), reverse=True)
     if before is not None:
         index = next((i for i, r in enumerate(ordered) if r["sessionId"] == before), None)
@@ -114,5 +120,6 @@ def weekly_report(conn, token, child_id, week, now=None, before=None):
             "recordCount": len(records),
             "effectiveMs": sum(d["effectiveMs"] for d in days),
             "questions": sum(d["questions"] for d in days), "days": days,
+            "familyReading": family_reading,
             "categories": [{"category": k, "effectiveMs": v} for k, v in sorted(categories.items())],
             "records": page, "nextBefore": page[-1]["sessionId"] if len(ordered) > 30 else None}

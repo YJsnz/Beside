@@ -50,10 +50,17 @@ class WeeklyRecord {
   sessionId: string = ''; packId: string = ''; bookId: string = ''; startedAt: string = '';
   source: string = ''; category: string = ''; effectiveMs: number = 0; questions: number = 0;
 }
+class FamilyFeedbackCounts { understood: number = 0; rethink: number = 0; unsure: number = 0; }
+class FamilyWeeklyRecord { id: string = ''; packId: string = ''; status: string = ''; finishedAt: string = ''; answers: number = 0; }
+class FamilyWeeklyReport {
+  completed: number = 0; exited: number = 0; answers: number = 0; feedback: FamilyFeedbackCounts = new FamilyFeedbackCounts();
+  records: FamilyWeeklyRecord[] = []; updatedAt: string | null = null;
+}
 class WeeklyReport {
   weekStart: string = ''; asOf: string = ''; updatedAt: string | null = null;
   effectiveMs: number = 0; questions: number = 0; days: WeeklyDay[] = [];
   categories: WeeklyCategory[] = []; records: WeeklyRecord[] = []; nextBefore: string | null = null;
+  familyReading: FamilyWeeklyReport | null = null;
 }
 class AssistantTurn { sequence: number = 0; speaker: string = ''; body: string = ''; }
 class AssistantSession { id: string = ''; createdAt: string = ''; }
@@ -1841,6 +1848,21 @@ export struct FormalDashboard {
           Text(d.date + ' · ' + Math.round(d.effectiveMs / 60000) + ' 分钟 · ' + d.questions + ' 次提问')
             .fontSize(13).fontColor(MUTED)
         }, (d: WeeklyDay) => d.date)
+        if (this.weeklyReport.familyReading) {
+          this.Title('亲子共读统计')
+          Text('已完成 ' + (this.weeklyReport.familyReading?.completed || 0).toString() + ' 次 · 中途退出 ' +
+            (this.weeklyReport.familyReading?.exited || 0).toString() + ' 次 · 作答 ' +
+            (this.weeklyReport.familyReading?.answers || 0).toString() + ' 轮').fontColor(INK)
+          Text('说到重点 ' + (this.weeklyReport.familyReading?.feedback.understood || 0).toString() + ' · 继续思考 ' +
+            (this.weeklyReport.familyReading?.feedback.rethink || 0).toString() + ' · 暂不确定 ' +
+            (this.weeklyReport.familyReading?.feedback.unsure || 0).toString()).fontColor(MUTED).fontSize(13)
+          Text('按共读结束时间统计，独立于阅读时长和真实提问。').fontColor(MUTED).fontSize(12)
+          ForEach(this.weeklyReport.familyReading?.records || [], (r: FamilyWeeklyRecord) => {
+            Button(this.packTitle(r.packId) + ' · ' + (r.status === 'completed' ? '完成' : '退出') +
+              ' · ' + r.finishedAt.slice(0, 10)).backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+              .onClick(() => { this.tab = 9; this.openFamilyReading(r.id); })
+          }, (r: FamilyWeeklyRecord) => r.id)
+        }
         Button('解读周报并给出亲子建议').backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy)
           .onClick(() => { this.interpretWeekly(); })
         if (this.interpretationLoaded) {
