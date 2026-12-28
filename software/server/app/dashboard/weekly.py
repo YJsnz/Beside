@@ -111,6 +111,7 @@ def weekly_report(conn, token, child_id, week, now=None, before=None):
     page = ordered[:30]
     return {"weekStart": monday.isoformat(), "asOf": end.isoformat(),
             "updatedAt": updated.astimezone(timezone.utc).isoformat() if updated else None,
+            "recordCount": len(records),
             "effectiveMs": sum(d["effectiveMs"] for d in days),
             "questions": sum(d["questions"] for d in days), "days": days,
             "categories": [{"category": k, "effectiveMs": v} for k, v in sorted(categories.items())],

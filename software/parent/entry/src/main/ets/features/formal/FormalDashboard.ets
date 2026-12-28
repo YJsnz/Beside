@@ -60,6 +60,13 @@ class AssistantList { items: AssistantSession[] = []; }
 class AssistantContext { id: string = ''; turns: AssistantTurn[] = []; }
 class AssistantRequest { requestId: string = ''; body: string = ''; packId: string | null = null; }
 class AssistantAnswer { answer: AssistantTurn = new AssistantTurn(); }
+class EvidenceMetric { id: string = ''; value: number = 0; unit: string = ''; }
+class ReportEvidence {
+  weekStart: string = ''; updatedAt: string | null = null; recordCount: number = 0; metrics: EvidenceMetric[] = [];
+}
+class ReportSuggestion { metric: string = ''; advice: string = ''; }
+class Interpretation { evidence: ReportEvidence = new ReportEvidence(); insufficient: boolean = true; suggestions: ReportSuggestion[] = []; }
+class WeekBody { week: string = ''; }
 class QuestionItem {
   id: string = ''; childId: string = ''; nickname: string = ''; title: string = '';
   segmentId: string = ''; page: number = 0; sourceText: string = ''; question: string = '';
@@ -175,6 +182,8 @@ export struct FormalDashboard {
   @State weeklyLoaded: boolean = false;
   @State weeklyFilter: string = 'all';
   @State weeklyRecordId: string = '';
+  @State interpretation: Interpretation = new Interpretation();
+  @State interpretationLoaded: boolean = false;
   private weeklyGeneration: number = 0;
   @State assistantSessions: AssistantSession[] = [];
   @State assistantId: string = '';
@@ -230,7 +239,8 @@ export struct FormalDashboard {
     const client = http.createHttp();
     try {
       const options: http.HttpRequestOptions = {
-        method: method, connectTimeout: 5000, readTimeout: path.endsWith('/turns') ? 25000 : 10000,
+        method: method, connectTimeout: 5000,
+        readTimeout: path.endsWith('/turns') || path.endsWith('/report-interpretation') ? 25000 : 10000,
         header: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + this.token, 'Idempotency-Key': key },
         extraData: body
       };
@@ -363,12 +373,15 @@ export struct FormalDashboard {
   clearWeekly(): void {
     this.weeklyGeneration++;
     this.weeklyReport = new WeeklyReport(); this.weeklyLoaded = false; this.weeklyRecordId = '';
+    this.interpretation = new Interpretation(); this.interpretationLoaded = false;
   }
 
   async fetchWeekly(week: string, append: boolean = false): Promise<void> {
     const child = this.data.children[this.selected];
     const cursor = append ? this.weeklyReport.nextBefore : null;
     const existing = append ? this.weeklyReport.records.slice() : [];
+    const oldInterpretation = this.interpretation;
+    const hadInterpretation = this.interpretationLoaded;
     this.clearWeekly();
     if (!child || !shiftWeek(week, 0) || (append && !cursor)) { return; }
     this.weeklyWeek = week;
@@ -385,6 +398,10 @@ export struct FormalDashboard {
     report.records = existing.concat(report.records.filter((r: WeeklyRecord) =>
       !existing.some((old: WeeklyRecord) => old.sessionId === r.sessionId)));
     this.weeklyReport = report; this.weeklyLoaded = true;
+    if (hadInterpretation && oldInterpretation.evidence.weekStart === week &&
+      oldInterpretation.evidence.updatedAt === report.updatedAt) {
+      this.interpretation = oldInterpretation; this.interpretationLoaded = true;
+    }
   }
 
   async loadWeekly(week: string, append: boolean = false): Promise<void> {
@@ -393,6 +410,39 @@ export struct FormalDashboard {
     try { await this.fetchWeekly(week, append); }
     catch (e) { this.message = e instanceof Error ? e.message : '周报加载失败'; }
     finally { this.busy = false; }
+  }
+
+  async interpretWeekly(): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (this.busy || !child || !this.weeklyLoaded) { return; }
+    this.busy = true; this.message = ''; this.interpretationLoaded = false;
+    const generation = this.weeklyGeneration;
+    try {
+      const body = new WeekBody(); body.week = this.weeklyWeek;
+      const raw = await this.request('/v1/children/' + encodeURIComponent(child.id) +
+        '/assistant/report-interpretation', http.RequestMethod.POST, JSON.stringify(body));
+      const result = JSON.parse(raw) as Interpretation;
+      if (!Array.isArray(result.suggestions) || result.evidence.weekStart !== this.weeklyWeek) {
+        throw new Error('解读格式错误');
+      }
+      if (this.foreground && generation === this.weeklyGeneration &&
+        sameTimelineChild(this.active, this.data.children[this.selected]?.id || '', child.id)) {
+        this.interpretation = result; this.interpretationLoaded = true;
+      }
+    } catch (e) { this.message = e instanceof Error ? e.message : '周报解读失败'; }
+    finally { this.busy = false; }
+  }
+
+  metricLabel(id: string): string {
+    if (id === 'time') { return '有效阅读时长'; }
+    if (id === 'questions') { return '真实提问'; }
+    return id.startsWith('category:') ? categoryName(id.slice(9)) : '统计依据';
+  }
+
+  metricValue(id: string): string {
+    const metric = this.interpretation.evidence.metrics.find((m: EvidenceMetric) => m.id === id);
+    if (!metric) { return ''; }
+    return metric.unit === 'ms' ? Math.round(metric.value / 60000) + ' 分钟' : metric.value + ' 次';
   }
 
   clearAssistant(): void {
@@ -1244,6 +1294,21 @@ export struct FormalDashboard {
           Text(d.date + ' · ' + Math.round(d.effectiveMs / 60000) + ' 分钟 · ' + d.questions + ' 次提问')
             .fontSize(13).fontColor(MUTED)
         }, (d: WeeklyDay) => d.date)
+        Button('解读周报并给出亲子建议').backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy)
+          .onClick(() => { this.interpretWeekly(); })
+        if (this.interpretationLoaded) {
+          if (this.interpretation.insufficient) {
+            Text('本周记录较少，暂不足以生成个性化解读。可以一起回顾喜欢的书页。').fontColor(MUTED)
+          } else {
+            ForEach(this.interpretation.suggestions, (s: ReportSuggestion, i: number) => {
+              Column({ space: 5 }) {
+                Text(s.advice).fontColor(INK).fontSize(14)
+                Button('查看依据 · ' + this.metricLabel(s.metric) + ' ' + this.metricValue(s.metric))
+                  .backgroundColor(TINT).fontColor(ACCENT).onClick(() => { this.weeklyFilter = s.metric; })
+              }.width('100%').padding(8).backgroundColor(Color.White).borderRadius(12)
+            }, (s: ReportSuggestion, i: number) => s.metric + ':' + i.toString())
+          }
+        }
         this.Title('对应阅读记录')
         Button('显示全部记录').backgroundColor(TINT).fontColor(ACCENT).onClick(() => { this.weeklyFilter = 'all'; })
         ForEach(this.weeklyReport.records, (r: WeeklyRecord) => {

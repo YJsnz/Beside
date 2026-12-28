@@ -1,6 +1,7 @@
 """P04-01：家长助手按监护人和孩子隔离。"""
 import hashlib
 import json
+from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 import sys
@@ -91,6 +92,15 @@ class AssistantScopeTests(unittest.TestCase):
                     self.assertNotIn("test@example.com", prompts[1][1]["content"])
                     self.assertEqual(c.execute("SELECT count(*) FROM reading_sessions").fetchone()[0], 0)
                     self.assertEqual(c.execute("SELECT count(*) FROM question_requests").fetchone()[0], 0)
+                    now = datetime.now(timezone.utc).date()
+                    week = (now - timedelta(days=now.weekday())).isoformat()
+                    report_path = "/v1/children/one/assistant/report-interpretation"
+                    response = client.post(report_path, headers=headers, json={"week": week})
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertTrue(response.json()["insufficient"])
+                    self.assertEqual(response.json()["evidence"]["metrics"][0]["value"], 0)
+                    self.assertEqual(client.post(report_path, headers={"Authorization": "Bearer " + "C" * 43},
+                        json={"week": week}).status_code, 403)
                 c.execute("DELETE FROM child_access WHERE member_id='m' AND child_id='one'")
                 with self.assertRaises(PermissionError):
                     session_context(c, "A" * 43, "one", sid)
