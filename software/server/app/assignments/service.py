@@ -21,7 +21,7 @@ class TaskConflict(Exception):
     """The request key was already used for different input."""
 
 
-def publish_task(conn, token, class_id, pack_id, request_key, segment_ids=None, child_ids=None, due_date=None):
+def _validate_selection(class_id, pack_id, request_key, segment_ids, child_ids, due_date):
     for value in (class_id, pack_id, request_key):
         if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", value):
             raise ValueError("invalid identifier")
@@ -34,6 +34,10 @@ def publish_task(conn, token, class_id, pack_id, request_key, segment_ids=None, 
         if not isinstance(due_date, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", due_date):
             raise ValueError("invalid deadline")
         date.fromisoformat(due_date)
+
+
+def publish_task(conn, token, class_id, pack_id, request_key, segment_ids=None, child_ids=None, due_date=None):
+    _validate_selection(class_id, pack_id, request_key, segment_ids, child_ids, due_date)
     fingerprint_data = [class_id, pack_id]
     if any(v is not None for v in (segment_ids, child_ids, due_date)):
         fingerprint_data.extend([segment_ids, child_ids, due_date])
@@ -134,3 +138,75 @@ def cancel_task(conn, token, task_id):
         if task["cancelled_at"] is None:
             cur.execute("UPDATE tasks SET cancelled_at=now() WHERE id=%s", (task_id,))
         return {"taskId": task_id, "status": "cancelled"}
+
+
+def revise_task(conn, token, task_id, expected_revision, pack_id, segment_ids, child_ids, due_date):
+    _validate_selection(task_id, pack_id, "revision", segment_ids, child_ids, due_date)
+    if type(expected_revision) is not int or expected_revision < 1 or any(
+            v is None for v in (segment_ids, child_ids, due_date)):
+        raise ValueError("invalid revision")
+    with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        principal = authenticate_session(conn, "teacher", token)
+        if principal is None:
+            raise DashboardUnauthorized()
+        cur.execute("SELECT id FROM accounts WHERE id=%s FOR SHARE", (principal.account_id,))
+        cur.execute("SELECT id FROM app_sessions WHERE id=%s FOR SHARE", (principal.session_id,))
+        if authenticate_session(conn, "teacher", token) != principal:
+            raise DashboardUnauthorized()
+        cur.execute("""SELECT t.class_id,t.cancelled_at,h.id AS teacher_id FROM tasks t
+            JOIN teaching h ON h.class_id=t.class_id AND h.account_id=%s AND h.ended_at IS NULL
+            WHERE t.id=%s FOR UPDATE OF t FOR SHARE OF h""", (principal.account_id, task_id))
+        task = cur.fetchone()
+        if not task:
+            raise TaskDenied()
+        if task["cancelled_at"] is not None:
+            raise TaskConflict()
+        cur.execute("SELECT max(revision) AS revision FROM task_revisions WHERE task_id=%s", (task_id,))
+        if cur.fetchone()["revision"] != expected_revision:
+            raise TaskConflict()
+        cur.execute("""SELECT sp.manifest_key,p.manifest_bytes,p.manifest_sha256 FROM story_packs sp
+            JOIN story_pack_publications p ON p.pack_id=sp.id WHERE sp.id=%s
+              AND p.visibility='public' AND p.expires_at>now() FOR SHARE OF sp,p""", (pack_id,))
+        publication = cur.fetchone()
+        if not publication:
+            raise TaskDenied()
+        segments = _verify_publication_manifest(publication)
+        if set(segment_ids) - set(segments):
+            raise TaskDenied()
+        cur.execute("""SELECT e.id AS enrollment_id,e.child_id,g.id AS grant_id FROM enrollments e
+            JOIN class_grants g ON g.enrollment_id=e.id AND g.purpose='task_feedback'
+              AND g.revoked_at IS NULL AND g.granted_at<=now() AND (g.expires_at IS NULL OR g.expires_at>now())
+            WHERE e.class_id=%s AND e.status='active' ORDER BY e.id FOR SHARE OF e,g""", (task["class_id"],))
+        roster = {r["child_id"]: r for r in cur.fetchall()}
+        if set(child_ids) - set(roster):
+            raise TaskDenied()
+        cur.execute("SELECT id,child_id,status,enrollment_id,feedback_grant_id FROM assignments WHERE task_id=%s FOR UPDATE", (task_id,))
+        previous = cur.fetchall()
+        started = {a["child_id"] for a in previous if a["status"] in ("reading", "completed")
+                   and a["child_id"] in roster and a["enrollment_id"] == roster[a["child_id"]]["enrollment_id"]
+                   and a["feedback_grant_id"] == roster[a["child_id"]]["grant_id"]}
+        recipients = [roster[c] for c in child_ids if c not in started]
+        if not recipients:
+            raise TaskConflict()
+        pending = [a["id"] for a in previous if a["status"] == "pending"]
+        if pending:
+            cur.execute("UPDATE assignments SET status='cancelled' WHERE id=ANY(%s)", (pending,))
+            cur.execute("UPDATE deliveries SET status='cancelled' WHERE assignment_id=ANY(%s)", (pending,))
+        revision = expected_revision + 1
+        selected = [s for s in segments if s in segment_ids]
+        cur.execute("""INSERT INTO task_revisions(task_id,revision,class_id,author_teaching_id,pack_id,rules)
+            VALUES (%s,%s,%s,%s,%s,%s)""", (task_id, revision, task["class_id"], task["teacher_id"], pack_id,
+            Jsonb({"segmentIds": selected, "completion": "all", "dueDate": due_date})))
+        for recipient in recipients:
+            assignment = uuid.uuid4().hex
+            cur.execute("""INSERT INTO assignments(id,task_id,revision,pack_id,class_id,child_id,enrollment_id,feedback_grant_id)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""", (assignment, task_id, revision, pack_id, task["class_id"],
+                recipient["child_id"], recipient["enrollment_id"], recipient["grant_id"]))
+            cur.execute("""SELECT p.id FROM device_profiles p JOIN device_bindings b ON b.id=p.binding_id
+                JOIN devices d ON d.id=b.device_id WHERE p.child_id=%s AND p.ended_at IS NULL
+                AND b.ended_at IS NULL AND d.state='ready' ORDER BY p.id FOR SHARE OF p,b,d""", (recipient["child_id"],))
+            for profile in cur.fetchall():
+                cur.execute("""INSERT INTO deliveries(id,assignment_id,profile_id,child_id,pack_id,status)
+                    VALUES (%s,%s,%s,%s,%s,'queued')""",
+                    (uuid.uuid4().hex, assignment, profile["id"], recipient["child_id"], pack_id))
+        return {"taskId": task_id, "revision": revision, "preserved": len(started), "assigned": len(recipients)}

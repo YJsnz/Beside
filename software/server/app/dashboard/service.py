@@ -200,6 +200,10 @@ def dashboard(conn, application, token, now=None):
                 # Batch student details for the already-authorized task projection.
                 details = {(task["id"], task["revision"]): [] for task in tasks}
                 if details:
+                    cur.execute("""SELECT task_id,max(revision) FROM task_revisions
+                        WHERE task_id=ANY(%s) GROUP BY task_id""",
+                        (list({task["id"] for task in tasks}),))
+                    revisions = dict(cur.fetchall())
                     cur.execute("""
                         SELECT a.task_id,a.revision,c.id,c.nickname,a.status FROM assignments a
                         JOIN children c ON c.id=a.child_id
@@ -216,6 +220,7 @@ def dashboard(conn, application, token, now=None):
                             details[(task_id, revision)].append({"childId": child, "nickname": nickname, "status": status})
                 for task in tasks:
                     task["students"] = details[(task["id"], task["revision"])]
+                    task["currentRevision"] = revisions[task["id"]]
                 cur.execute("""SELECT e.id,c.nickname,e.status,c.id FROM enrollments e
                     JOIN children c ON c.id=e.child_id WHERE e.class_id=%s
                       AND e.status IN ('pending','active')

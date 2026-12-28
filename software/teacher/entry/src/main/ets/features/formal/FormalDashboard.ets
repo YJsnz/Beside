@@ -22,7 +22,7 @@ class Child {
 class StudentProgress { childId: string = ''; nickname: string = ''; status: string = ''; }
 class Task {
   id: string = ''; packId: string = ''; revision: number = 0; total: number = 0; completed: number = 0;
-  reading: number = 0; segmentIds: string[] = []; dueDate: string = ''; cancelled: boolean = false; students: StudentProgress[] = [];
+  reading: number = 0; segmentIds: string[] = []; dueDate: string = ''; cancelled: boolean = false; students: StudentProgress[] = []; currentRevision: number = 0;
 }
 class Teaching { id: string = ''; accountId: string = ''; role: string = ''; }
 class TeacherInvitation { id: string = ''; className: string = ''; }
@@ -40,6 +40,9 @@ class Dashboard {
 class PublishBody {
   classId: string = ''; packId: string = ''; requestKey: string = '';
   segmentIds: string[] = []; childIds: string[] = []; dueDate: string = '';
+}
+class ReviseBody {
+  expectedRevision: number = 0; packId: string = ''; segmentIds: string[] = []; childIds: string[] = []; dueDate: string = '';
 }
 class PlanBody { pack_id: string = ''; segment_ids: string[] = []; start_date: string = ''; end_date: string = ''; }
 
@@ -69,6 +72,9 @@ export struct FormalDashboard {
   @State taskSegments: string[] = [];
   @State taskChildren: string[] = [];
   @State taskDue: string = '';
+  @State editTaskId: string = '';
+  @State editRevision: number = 0;
+  @State editStarted: string[] = [];
   private classRequestKey: string = '';
   private token: string = '';
   private endpoint: string = '';
@@ -235,7 +241,7 @@ export struct FormalDashboard {
     finally {
       this.token = ''; this.password = ''; this.signedIn = false; this.data = new Dashboard();
       this.selected = 0; this.tab = 0; this.confirm = false; this.requestKey = ''; this.busy = false;
-      this.className = ''; this.classRequestKey = ''; this.inviteCode = ''; this.inviteClassId = '';
+      this.className = ''; this.classRequestKey = ''; this.inviteCode = ''; this.inviteClassId = ''; this.editTaskId = ''; this.editRevision = 0;
     }
   }
   prepare(): void {
@@ -255,6 +261,18 @@ export struct FormalDashboard {
     }
     this.confirm = true;
   }
+  beginTaskEdit(task: Task): void {
+    if (this.busy || task.cancelled || task.revision !== task.currentRevision) { return; }
+    const index = this.data.packs.findIndex((p: Pack) => p.id === task.packId);
+    if (index < 0) { this.message = '绘本已不可用'; return; }
+    this.editTaskId = task.id; this.editRevision = task.revision; this.packIndex = index;
+    this.taskSegments = task.segmentIds.slice();
+    this.taskChildren = task.students.map((s: StudentProgress) => s.childId);
+    this.editStarted = task.students.filter((s: StudentProgress) => s.status !== 'pending')
+      .map((s: StudentProgress) => s.childId);
+    this.taskDue = task.dueDate; this.confirm = true; this.tab = 1;
+    this.message = '修改任务 · 已开始或完成的学生保留原版本';
+  }
   async cancelTask(id: string): Promise<void> {
     if (this.busy || this.cancelId !== id) { return; }
     this.busy = true; this.message = '';
@@ -271,13 +289,19 @@ export struct FormalDashboard {
     const pack = this.data.packs[this.packIndex];
     try {
       if (this.role === 'teacher') {
-        const body = new PublishBody();
-        body.classId = this.data.classes[this.selected].id; body.packId = pack.id; body.requestKey = this.requestKey;
         if (!this.taskSegments.length || !this.taskChildren.length || !/^\d{4}-\d{2}-\d{2}$/.test(this.taskDue)) {
           this.message = '请选择孩子、页段和截止日期'; return;
         }
-        body.segmentIds = this.taskSegments.slice(); body.childIds = this.taskChildren.slice(); body.dueDate = this.taskDue;
-        await this.request('/v1/teacher/tasks', http.RequestMethod.POST, JSON.stringify(body));
+        if (this.editTaskId) {
+          const body = new ReviseBody(); body.expectedRevision = this.editRevision; body.packId = pack.id;
+          body.segmentIds = this.taskSegments.slice(); body.childIds = this.taskChildren.slice(); body.dueDate = this.taskDue;
+          await this.request('/v1/teacher/tasks/' + encodeURIComponent(this.editTaskId), http.RequestMethod.PATCH, JSON.stringify(body));
+        } else {
+          const body = new PublishBody();
+          body.classId = this.data.classes[this.selected].id; body.packId = pack.id; body.requestKey = this.requestKey;
+          body.segmentIds = this.taskSegments.slice(); body.childIds = this.taskChildren.slice(); body.dueDate = this.taskDue;
+          await this.request('/v1/teacher/tasks', http.RequestMethod.POST, JSON.stringify(body));
+        }
       } else {
         const body = new PlanBody();
         body.pack_id = pack.id; body.segment_ids = pack.segmentIds;
@@ -285,9 +309,10 @@ export struct FormalDashboard {
         await this.request('/v1/children/' + this.data.children[this.selected].id + '/family-plans',
           http.RequestMethod.POST, JSON.stringify(body), this.requestKey);
       }
-      this.confirm = false; this.requestKey = '';
+      const revised = this.editTaskId.length > 0;
+      this.confirm = false; this.requestKey = ''; this.editTaskId = ''; this.editRevision = 0;
       this.tab = 0;
-      const success = this.role === 'teacher' ? '任务已发布' : '今日家庭计划已创建';
+      const success = this.role === 'teacher' ? (revised ? '任务已修订' : '任务已发布') : '今日家庭计划已创建';
       try { await this.refresh(); this.message = success; }
       catch (e) { this.message = success + '，看板刷新失败，请稍后刷新'; }
     } catch (e) { this.message = e instanceof Error ? e.message : '操作失败，可重试同一请求'; }
@@ -401,7 +426,7 @@ export struct FormalDashboard {
       } else {
         ForEach(this.data.classes, (c: Classroom, i: number) => {
           Button(c.name).width('100%').backgroundColor(i === this.selected ? TINT : '#F3F6FA').fontColor(i === this.selected ? ACCENT : MUTED).border({ width: 1, color: i === this.selected ? '#76DA84' : '#F3F6FA' })
-            .enabled(!this.busy).onClick(() => { this.selected = i; this.confirm = false; this.detailId = ''; this.inviteCode = ''; })
+            .enabled(!this.busy).onClick(() => { this.selected = i; this.confirm = false; this.editTaskId = ''; this.editRevision = 0; this.detailId = ''; this.inviteCode = ''; })
         }, (c: Classroom, i: number) => c.id + ':' + (i === this.selected).toString())
         if (this.data.classes.length === 0) { Text('暂无任教班级') }
       }
@@ -415,7 +440,10 @@ export struct FormalDashboard {
       ForEach(this.data.packs, (p: Pack, i: number) => {
         Button((i === this.packIndex ? '✓ ' : '') + p.title).width('100%')
           .backgroundColor(i === this.packIndex ? TINT : '#F3F6FA').fontColor(i === this.packIndex ? ACCENT : MUTED).border({ width: 1, color: i === this.packIndex ? '#76DA84' : '#F3F6FA' })
-          .enabled(!this.busy).onClick(() => { this.packIndex = i; this.confirm = false; })
+          .enabled(!this.busy).onClick(() => {
+            this.packIndex = i;
+            if (this.editTaskId) { this.taskSegments = p.segmentIds.slice(); } else { this.confirm = false; }
+          })
       }, (p: Pack, i: number) => p.id + ':' + (i === this.packIndex).toString())
       if (this.data.packs.length > 0) {
         if (!this.confirm) {
@@ -423,8 +451,13 @@ export struct FormalDashboard {
             .enabled(this.role === 'parent' ? this.data.children.length > 0 : this.data.classes.length > 0)
             .onClick(() => { this.prepare(); })
         } else {
-          Text(this.role === 'parent' ? '为所选孩子创建今日全书计划？' : '向所选班级的有效授权成员发布全书任务？')
+          Text(this.editTaskId ? '确认修订任务？未开始的分配将更新，已开始和完成的记录保留原版本。' :
+            this.role === 'parent' ? '为所选孩子创建今日全书计划？' : '确认向所选学生发布任务？')
           if (this.role === 'teacher' && this.data.classes[this.selected]) {
+            if (this.editTaskId) {
+              Text('当前版本 ' + this.editRevision + ' · 已开始或完成 ' + this.editStarted.length +
+                ' 人保留原版，未开始的分配将按新名单调整。').fontSize(13).fontColor(MUTED)
+            }
             Text('选择学生 · 已选 ' + this.taskChildren.length + ' 人').fontWeight(FontWeight.Bold)
             ForEach(this.data.classes[this.selected].enrollments.filter((e: Enrollment) => e.status === 'active'), (e: Enrollment) => {
               Button((this.taskChildren.indexOf(e.childId) >= 0 ? '✓ ' : '') + e.nickname)
@@ -447,7 +480,7 @@ export struct FormalDashboard {
             Text('完成条件 · 所选页段全部读完').fontSize(13).fontColor(MUTED)
           }
           Button('确认提交').borderRadius(22).backgroundColor(ACCENT).fontColor(Color.White).width('100%').enabled(!this.busy).onClick(() => { this.submit(); })
-          Button('取消').backgroundColor(TINT).fontColor(ACCENT).width('100%').enabled(!this.busy).onClick(() => { this.confirm = false; })
+          Button('取消').backgroundColor(TINT).fontColor(ACCENT).width('100%').enabled(!this.busy).onClick(() => { this.confirm = false; this.editTaskId = ''; this.editRevision = 0; })
         }
       }
     }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 })
@@ -513,6 +546,9 @@ export struct FormalDashboard {
                   student.status === 'reading' ? '阅读中' : '待阅读')).fontSize(13).fontColor(MUTED)
               }, (student: StudentProgress) => student.childId + ':' + student.status)
 
+              if (!t.cancelled && t.revision === t.currentRevision) {
+                Button('修改任务').enabled(!this.busy).onClick(() => { this.beginTaskEdit(t); })
+              }
               if (t.cancelled) { Text('已撤销 · 历史记录保留').fontColor(MUTED) }
               else if (this.cancelId === t.id) {
                 Text('撤销后停止设备领取此任务，已读记录保留。').fontSize(13).fontColor(MUTED)
@@ -559,13 +595,13 @@ export struct FormalDashboard {
             this.Selector()
             Row({ space: 8 }) {
               Button('阅读看板').backgroundColor(this.tab === 0 ? TINT : '#F3F6FA').fontColor(this.tab === 0 ? ACCENT : MUTED).border({ width: 1, color: this.tab === 0 ? '#76DA84' : '#F3F6FA' })
-                .onClick(() => { this.tab = 0; this.confirm = false; })
+                .onClick(() => { this.tab = 0; this.confirm = false; this.editTaskId = ''; this.editRevision = 0; })
               Button(this.role === 'parent' ? '绘本库' : '发布任务')
                 .backgroundColor(this.tab === 1 ? TINT : '#F3F6FA').fontColor(this.tab === 1 ? ACCENT : MUTED).border({ width: 1, color: this.tab === 1 ? '#76DA84' : '#F3F6FA' })
                 .onClick(() => { this.tab = 1; })
               if (this.role === 'teacher') {
                 Button('班级管理').backgroundColor(this.tab === 2 ? TINT : '#F3F6FA').fontColor(ACCENT)
-                  .onClick(() => { this.tab = 2; })
+                  .onClick(() => { this.tab = 2; this.confirm = false; this.editTaskId = ''; this.editRevision = 0; })
               }
             }
             if (this.tab === 1) { this.Catalog() }

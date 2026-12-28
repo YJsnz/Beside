@@ -397,6 +397,32 @@ class ClassroomFlowTests(unittest.TestCase):
         self.assertEqual(self.f.conn.execute("SELECT count(*) FROM assignments WHERE task_id=%s",
                                               (task_id,)).fetchone()[0], 1)
 
+        published = self.f.client.post("/v1/teacher/tasks", headers=teacher,
+            json={"classId": classroom, "packId": pack, "requestKey": "revision-test"})
+        self.assertEqual(published.status_code, 200, published.text)
+        task = published.json()["taskId"]
+        self.f.conn.execute("UPDATE assignments SET status='reading' WHERE task_id=%s AND child_id=%s",
+                            (task, children[0]))
+        revision = {"expectedRevision": 1, "packId": pack, "childIds": children,
+                    "segmentIds": [manifest["segments"][-1]["segmentId"]], "dueDate": "2030-02-01"}
+        path = "/v1/teacher/tasks/" + task
+        self.assertEqual(self.f.client.patch(path, headers=parent, json=revision).status_code, 401)
+        self.assertEqual(self.f.client.patch(path, headers=teacher,
+            json=dict(revision, childIds=["unknown"])).status_code, 403)
+        changed = self.f.client.patch(path, headers=teacher, json=revision)
+        self.assertEqual(changed.status_code, 200, changed.text)
+        self.assertEqual((changed.json()["revision"], changed.json()["preserved"], changed.json()["assigned"]), (2, 1, 1))
+        self.assertEqual(self.f.client.patch(path, headers=teacher, json=revision).status_code, 409)
+        rows = self.f.conn.execute("SELECT child_id,revision,status FROM assignments WHERE task_id=%s ORDER BY revision,child_id",
+                                   (task,)).fetchall()
+        self.assertIn((children[0], 1, "reading"), rows)
+        self.assertIn((children[1], 1, "cancelled"), rows)
+        self.assertIn((children[1], 2, "pending"), rows)
+        self.assertEqual(len(rows), 3)
+        board = self.f.client.get("/v1/app/teacher/dashboard", headers=teacher).json()
+        revisions = [t for t in board["classes"][0]["tasks"] if t["id"] == task]
+        self.assertEqual({t["currentRevision"] for t in revisions}, {2})
+
     def test_teacher_invitation_and_departure(self):
         lead = self.account("lead", "teacher")
         teacher = self.account("assistant", "teacher")
