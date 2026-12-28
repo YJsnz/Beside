@@ -19,6 +19,46 @@ from test_spoken_question import Recognizer, Microphone, endpoint
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_synced_book_tag_pins_edition_and_stops_after_rebind(self):
+        from contracts.book_tags import tag_digest
+        from device.reader.sync.book_tags import SyncedBookTags
+        replica = SyncReplica(":memory:", scope="device")
+        self.addCleanup(replica.close)
+        book = self.books[0]
+        binding = {"child_id": "child", "book_id": book, "edition_id": self.sample["editionId"],
+                   "pack_revision": 1, "profile_id": "profile", "pack_id": "pack"}
+        digest = tag_digest(self.uids[0].hex())
+        def grant(id_, pack):
+            return {"kind": "grant", "id": id_, "value": {"binding": dict(binding, pack_id=pack),
+                    "expiresAtMs": 9999999999999, "knowledge": []}}
+        def tag(pack):
+            return {"kind": "book_tag", "id": digest, "value": {"bookId": book,
+                    "editionId": self.sample["editionId"], "packId": pack, "expiresAtMs": 9999999999999}}
+        def apply(old, new, changes):
+            replica.apply({"version": 1, "scope": "device", "mode": "delta", "fromCursor": old,
+                           "nextCursor": new, "changes": changes})
+        apply(None, "1", [grant("g1", "pack"), grant("g2", "otherpack"), tag("pack")])
+        access = ReplicaReaderAccess(replica)
+        runtime = self.runtime
+        runtime.registry = SyncedBookTags(CardRegistry(), replica)
+        runtime.source_access, runtime.authorize_child = access, access.authorize_child
+        self.assertIn(runtime.scan(self.uids[0]), ("opened", "choice_required"))
+        if runtime.modes.awaiting_choice:
+            runtime.choose("continue")
+        self.assertEqual(runtime.access.binding.pack_id, "pack")
+        runtime.step()
+        apply("1", "2", [tag("otherpack")])
+        with self.assertRaises(PermissionError):
+            runtime.step()
+        self.assertIn(runtime.scan(self.uids[0]), ("opened", "choice_required"))
+        if runtime.modes.awaiting_choice:
+            runtime.choose("continue")
+        self.assertEqual(runtime.access.binding.pack_id, "otherpack")
+        apply("2", "3", [{"kind": "book_tag", "id": digest, "value": None}])
+        with self.assertRaises(PermissionError):
+            runtime.step()
+        self.assertEqual(runtime.scan(self.uids[0]), "unregistered")
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)

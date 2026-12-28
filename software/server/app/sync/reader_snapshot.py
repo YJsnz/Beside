@@ -13,7 +13,7 @@ MAX_PAGE_BYTES = 240 * 1024
 OFFLINE_LEASE = timedelta(hours=1)
 
 
-def reader_snapshot(connection, token, cursor=None):
+def reader_snapshot(connection, token, cursor=None, *, include_book_tags=False):
     """Return a replacement snapshot for the credential's binding only.
 
     Every candidate goes through the same authorization and manifest integrity
@@ -141,6 +141,27 @@ def reader_snapshot(connection, token, cursor=None):
             changes.append({"kind": "reminder", "id": id_, "value": {"profileId": profile_id, "assignmentId": assignment_id,
                 "status": "pending", "dueAtMs": int(due.timestamp() * 1000),
                 "expiresAtMs": int(expiry.timestamp() * 1000), "audioId": audio}})
+        if include_book_tags:
+            # Tags never confer access. Only export mappings for currently authorized packs.
+            packs = {}
+            for change in changes:
+                if change["kind"] != "grant":
+                    continue
+                value = change["value"]
+                binding = value["binding"]
+                pack = binding["pack_id"]
+                if pack not in packs or packs[pack]["expiresAtMs"] < value["expiresAtMs"]:
+                    packs[pack] = {"bookId": binding["book_id"], "editionId": binding["edition_id"],
+                                   "packId": pack, "expiresAtMs": value["expiresAtMs"]}
+            with connection.cursor() as cur:
+                cur.execute("""SELECT t.uid_digest,t.pack_id FROM family_book_tags t
+                    JOIN device_bindings b ON b.family_id=t.family_id
+                    WHERE b.id=%s AND b.device_id=%s AND b.ended_at IS NULL AND t.pack_id=ANY(%s)
+                    ORDER BY t.uid_digest LIMIT %s""",
+                    (principal.binding_id, principal.device_id, list(packs), MAX_GRANTS + 1))
+                tags = cur.fetchall()
+            for digest, pack in tags:
+                changes.append({"kind": "book_tag", "id": digest, "value": packs[pack]})
         if len(changes) > MAX_GRANTS:
             raise ValueError("snapshot exceeds device item limit")
         if credentials.authenticate_device(connection, token) != principal:

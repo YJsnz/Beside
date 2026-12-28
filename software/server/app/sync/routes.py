@@ -16,12 +16,12 @@ def _response(status, body):
     return JSONResponse(status_code=status, content=body, headers={"Cache-Control": "no-store"})
 
 
-def load_snapshot(token, cursor):
+def load_snapshot(token, cursor, book_tags=False):
     connection = manifest_routes._open_connection()
     if connection is None:
         raise RuntimeError("unavailable")
     try:
-        return reader_snapshot(connection, token, cursor)
+        return reader_snapshot(connection, token, cursor, include_book_tags=book_tags)
     finally:
         manifest_routes._close_quietly(connection)
 
@@ -33,14 +33,18 @@ async def get_changes(request: Request):
         return _response(401, {"detail": "unauthorized"})
     query = {}
     for key, value in request.query_params.multi_items():
-        if key not in ("cursor", "snapshot") or key in query:
+        if key not in ("cursor", "snapshot", "bookTags") or key in query:
             return _response(400, {"detail": "invalid request"})
         query[key] = value
     cursor = query.get("cursor")
-    if (cursor is not None and not manifest_routes._valid_id(cursor)) or query.get("snapshot", "1") != "1":
+    if ((cursor is not None and not manifest_routes._valid_id(cursor)) or query.get("snapshot", "1") != "1"
+            or query.get("bookTags", "1") != "1"):
         return _response(400, {"detail": "invalid request"})
     try:
-        page = await run_in_threadpool(load_snapshot, token, cursor)
+        if "bookTags" in query:
+            page = await run_in_threadpool(load_snapshot, token, cursor, True)
+        else:
+            page = await run_in_threadpool(load_snapshot, token, cursor)
         return _response(200, page)
     except manifest_access.ManifestCredentialInvalid:
         return _response(401, {"detail": "unauthorized"})

@@ -39,8 +39,9 @@ class BookTagTests(unittest.TestCase):
             (hashlib.sha256(("A" * 43).encode()).hexdigest(),))
         for pack, edition, visibility, family in (("p1", "ed1", "public", None),
                 ("p2", "ed2", "public", None), ("private", "ed3", "family", "other-family")):
-            raw = json.dumps({"title": pack, "segments": [{"segmentId": "s", "page": 1}]},
-                             sort_keys=True, separators=(",", ":")).encode()
+            raw = json.dumps({"title": pack, "bookId": "book", "editionId": edition, "packRevision": 1,
+                              "segments": [{"segmentId": "s", "page": 1, "text": "纸船。"}]},
+                             ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
             digest = hashlib.sha256(raw).hexdigest()
             c.execute("INSERT INTO story_packs VALUES (%s,'book',%s,1,%s)", (pack, edition, digest))
             c.execute("""INSERT INTO story_pack_publications
@@ -93,3 +94,47 @@ class BookTagTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(client.post(path + "bind", headers=headers, json=body).status_code, 400)
             self.assertEqual(client.post(path + "preview", json=body).status_code, 401)
+
+    def test_device_snapshot_scopes_rebind_and_revocation(self):
+        from datetime import datetime, timedelta, timezone
+        from fastapi.testclient import TestClient
+        from app.main import app
+        from app.catalog import book_tags
+        from app.devices.credentials import issue_device_credential
+        from contracts.book_tags import tag_digest
+        from device.reader.session.card_registry import CardRegistry
+        from device.reader.sync.book_tags import SyncedBookTags
+        from device.reader.sync.change_pull import ChangePullClient
+        from device.reader.sync.replica import SyncReplica
+        from urllib.parse import urlsplit
+        from test_question_sync import FakeResponse
+
+        c = self.conn
+        c.execute("INSERT INTO children VALUES ('child','family','孩子')")
+        c.execute("INSERT INTO devices(id,bootstrap_ref) VALUES ('device','boot')")
+        c.execute("INSERT INTO device_bindings(id,device_id,family_id) VALUES ('binding','device','family')")
+        c.execute("INSERT INTO device_profiles(id,binding_id,child_id,family_id) VALUES ('profile','binding','child','family')")
+        c.execute("INSERT INTO device_pack_grants(id,profile_id,pack_id) VALUES ('g1','profile','p1'),('g2','profile','p2')")
+        token = issue_device_credential(c, "device", "binding", expires_at=datetime.now(timezone.utc)+timedelta(hours=1))
+        book_tags.bind(c, "A"*43, "family", "01020304", "p1", 0)
+        c.execute("""INSERT INTO family_book_tags VALUES ('other-family',%s,'p2',1,'other',now())""",
+                  (tag_digest("05060708"),))
+        replica = SyncReplica(":memory:", scope="binding")
+        self.addCleanup(replica.close)
+        registry = SyncedBookTags(CardRegistry(), replica)
+        with patch.dict(os.environ, {"DATABASE_URL": self.url}), TestClient(app) as client:
+            def transport(method, url, headers, body, timeout):
+                parts = urlsplit(url)
+                response = client.get(parts.path + ("?" + parts.query if parts.query else ""), headers=headers)
+                return FakeResponse(response.status_code, response.content)
+            pull = ChangePullClient("https://example.invalid", lambda: token, transport=transport, book_tags=True)
+            pull.pull_once(replica)
+            self.assertEqual(registry.resolve(bytes.fromhex("01020304")).pack_id, "p1")
+            self.assertIsNone(registry.resolve(bytes.fromhex("05060708")))
+            book_tags.bind(c, "A"*43, "family", "01020304", "p2", 1)
+            pull.pull_once(replica)
+            self.assertEqual(registry.resolve(bytes.fromhex("01020304")).edition_id, "ed2")
+            c.execute("UPDATE device_pack_grants SET revoked_at=now() WHERE id='g2'")
+            pull.pull_once(replica)
+            self.assertIsNone(registry.resolve(bytes.fromhex("01020304")))
+            self.assertEqual(replica.items("book_tag"), [])

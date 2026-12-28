@@ -72,6 +72,19 @@ class ServeTests(unittest.TestCase):
         self.config.write_text(json.dumps(self.data), encoding="utf-8")
         self.assertEqual(Settings.load(self.config).sync_interval_seconds, 30)
 
+    def test_synchronized_tags_require_api_and_no_local_book_tags(self):
+        self.data["sync_book_tags"] = True
+        self.config.write_text(json.dumps(self.data), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            Settings.load(self.config)
+        self.data["api_url"] = "https://example.invalid"
+        self.config.write_text(json.dumps(self.data), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            Settings.load(self.config)
+        self.data["cards"] = []
+        self.config.write_text(json.dumps(self.data), encoding="utf-8")
+        self.assertTrue(Settings.load(self.config).sync_book_tags)
+
     def test_speech_monitor_configuration(self):
         for options in ({"floor": 800, "multiplier": 1.8, "consecutive_blocks": 4},
                         {"floor": True}, {"multiplier": 1}, {"consecutive_blocks": 1},

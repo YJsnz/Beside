@@ -48,6 +48,7 @@ class ReaderRuntime:
         self._source_menu = ()
         self._source_index = 0
         self._source_book = self._selected_grant = None
+        self._tag_scan = None
         self.child_id = None
         self.access = None
         self.modes = None
@@ -88,23 +89,37 @@ class ReaderRuntime:
             return "child_selected" if changed else "already_child"
         if card.kind != "book":
             return "unregistered"
+        pack_id = getattr(card, "pack_id", None)
+        edition_id = getattr(card, "edition_id", None)
         if self.source_access is not None:
-            return self._scan_sources(card.object_id)
+            result = self._scan_sources(card.object_id, pack_id, edition_id)
+            if pack_id and result in ("opened", "already_open", "choice_required", "source_choice_required"):
+                self._tag_scan = (uid, card)
+            return result
         access = self._access_for(card.object_id)
-        if access is None:
+        if (access is None or (pack_id and access.binding.pack_id != pack_id)
+                or (edition_id and access.binding.edition_id != edition_id)):
             return "denied"
-        return self._open_access(access)
+        result = self._open_access(access)
+        if pack_id:
+            self._tag_scan = (uid, card)
+        return result
 
-    def _scan_sources(self, book_id):
+    def _scan_sources(self, book_id, pack_id=None, edition_id=None):
         if self.child_id is None or self.authorize_child(self.child_id) is not True:
             return "denied"
-        if self._source_book == book_id and self._source_menu:
+        if (self._source_book == book_id and self._source_menu
+                and all(not pack_id or binding.pack_id == pack_id for _, binding in self._source_menu)):
             return "source_choice_required"
         grants = self.source_access.source_grants(self.child_id, book_id)
         offered = []
         for grant in grants:
+            if pack_id and grant.candidate.scope.pack_id != pack_id:
+                continue
             access = self.source_access.access_for_grant(self.child_id, book_id, grant.grant_id)
             if access is None or access.binding.child_id != self.child_id or access.binding.book_id != book_id:
+                return "denied"
+            if edition_id and access.binding.edition_id != edition_id:
                 return "denied"
             offered.append((grant, access.binding))
         if not offered:
@@ -141,12 +156,18 @@ class ReaderRuntime:
         if not self._source_menu or self.child_id is None:
             raise ValueError("no source selection")
         grant, binding = self._source_menu[self._source_index]
+        tag_scan = self._tag_scan
+        if tag_scan and self.registry.resolve(tag_scan[0]) != tag_scan[1]:
+            self.close_book()
+            return "denied"
         access = self.source_access.access_for_grant(self.child_id, self._source_book, grant.grant_id)
         if (self.authorize_child(self.child_id) is not True or access is None
                 or access.binding != binding or access.grant_id != grant.grant_id):
             self.close_book()
             return "denied"
-        return self._open_access(access, grant.grant_id)
+        result = self._open_access(access, grant.grant_id)
+        self._tag_scan = tag_scan
+        return result
 
     def source_cancel(self):
         self._source_menu, self._source_book, self._source_index = (), None, 0
@@ -188,6 +209,9 @@ class ReaderRuntime:
     def _current(self):
         if self.modes is None or self.access is None:
             raise RuntimeError("no active book")
+        if self._tag_scan and self.registry.resolve(self._tag_scan[0]) != self._tag_scan[1]:
+            self.close_book()
+            raise PermissionError("book tag changed")
         access = self._access_for(self.access.binding.book_id)
         if access is None or access.binding != self.access.binding or access.grant_id != self.access.grant_id:
             if self.knowledge_cache is not None:
@@ -271,6 +295,7 @@ class ReaderRuntime:
 
     def close_book(self):
         self.source_cancel()
+        self._tag_scan = None
         self._selected_grant = None
         if self.game is not None:
             self.game.cancel()

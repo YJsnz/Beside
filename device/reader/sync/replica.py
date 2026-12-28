@@ -3,7 +3,7 @@
 import json
 import sqlite3
 
-KINDS = frozenset({"grant", "plan", "pack", "answer", "reminder", "permission"})
+KINDS = frozenset({"grant", "plan", "pack", "answer", "reminder", "permission", "book_tag"})
 
 
 def _id(value):

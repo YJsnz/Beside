@@ -7,14 +7,17 @@ from . import https_client as https
 
 
 class ChangePullClient:
-    def __init__(self, base_url, token_provider, *, timeout=15, opener=None, transport=None):
+    def __init__(self, base_url, token_provider, *, timeout=15, opener=None, transport=None, book_tags=False):
         self.http = https.ReadingHttpsClient(base_url, token_provider, timeout=timeout,
                                               opener=opener, transport=transport)
         self.http.endpoint_url = self.http.endpoint_url[:-len(https.ENDPOINT_PATH)] + "/v1/changes"
+        self.book_tags = book_tags is True
 
     def pull_once(self, replica):
         cursor = replica.cursor
         query = {"cursor": cursor} if cursor is not None else {}
+        if self.book_tags:
+            query["bookTags"] = "1"
         headers = {"Authorization": "Bearer " + self.http._obtain_token(), "Accept": "application/json"}
         snapshot = False
         try:

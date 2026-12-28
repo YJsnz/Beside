@@ -44,7 +44,7 @@ class ReaderSnapshotDatabaseTests(unittest.TestCase):
         self.fixture.setUp()
         # The published-manifest fixture predates family plans.
         for name in ("012_question_requests.sql", "013_family_plans.sql", "014_family_plan_requests.sql",
-                     "015_question_family_delivery.sql", "019_device_sync_receipts.sql"):
+                     "015_question_family_delivery.sql", "019_device_sync_receipts.sql", "035_class_reminders.sql"):
             self.fixture.conn.execute((manifest_tests.DB_DIR / name).read_text(encoding="utf-8"))
 
     def test_pull_scopes_grants_and_removes_revoked_access(self):

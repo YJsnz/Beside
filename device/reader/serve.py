@@ -46,6 +46,7 @@ from .sync.host_worker import HostSyncWorker
 from .sync.journaled_reader import JournaledReader
 from .sync.reading_journal import ReadingJournal
 from .sync.replica import SyncReplica
+from .sync.book_tags import SyncedBookTags
 from .sync.reminders import ReminderInbox
 from .sync.idle_reminders import IdleReminders
 
@@ -76,6 +77,7 @@ class Settings:
     sync_interval_seconds: int | None = None
     speech_monitor: dict | None = None
     remote_voice: bool = False
+    sync_book_tags: bool = False
 
     @classmethod
     def load(cls, path):
@@ -119,6 +121,10 @@ class Settings:
             raise ValueError("remote voice requires an API URL")
         tts = data.get("tts")
         interval = data.get("sync_interval_seconds")
+        sync_book_tags = data.get("sync_book_tags", False)
+        if (type(sync_book_tags) is not bool or (sync_book_tags and
+                (not url or any(card["kind"] == "book" for card in cards)))):
+            raise ValueError("synchronized book tags require an API and no local book mappings")
         if interval is not None and (type(interval) is not int or not 30 <= interval <= 300 or not url):
             raise ValueError("sync interval requires an API URL and must be 30–300 seconds")
         if tts is not None:
@@ -134,7 +140,8 @@ class Settings:
         return cls(location("library_root"), location("state_dir"), location("replica_path"), location("model_root"),
                    scope, registry, child, string("audio_input", "plughw:CARD=Device,DEV=0"),
                    string("audio_output", "plughw:CARD=Device,DEV=0"), string("i2c_device", "/dev/i2c-3"),
-                   address, voice_id, url, echo, tts, interval, validate_monitor_options(data.get("speech_monitor")), remote_voice)
+                   address, voice_id, url, echo, tts, interval, validate_monitor_options(data.get("speech_monitor")),
+                   remote_voice, sync_book_tags)
 
 
 class RetryingNfc:
@@ -198,7 +205,8 @@ def sync_authorizations(settings, token_provider):
     """Pull one authenticated snapshot without opening hardware."""
     if not settings.api_url:
         raise ValueError("api_url is required for synchronization")
-    client = ChangePullClient(settings.api_url, token_provider)
+    client = (ChangePullClient(settings.api_url, token_provider, book_tags=True) if settings.sync_book_tags
+              else ChangePullClient(settings.api_url, token_provider))
     settings.replica_path.parent.mkdir(parents=True, exist_ok=True)
     replica = SyncReplica(settings.replica_path, scope=settings.scope)
     try:
@@ -403,7 +411,8 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
             tts = stack.enter_context(SherpaTts(settings.tts["python"], settings.tts["model_dir"],
                                                speaker=settings.tts["speaker"]))
         recognizer = stack.enter_context(ZipformerStream(settings.model_root))
-        runtime = ReaderRuntime(settings.registry, authorize_child=access.authorize_child,
+        registry = SyncedBookTags(settings.registry, replica) if settings.sync_book_tags else settings.registry
+        runtime = ReaderRuntime(registry, authorize_child=access.authorize_child,
             resolve_access=access.resolve_access, reader_factory=open_reader, pending_store=pending,
             answer_player_factory=answer_player, source_access=access)
         nfc = RetryingNfc(Pn532Reader(device=settings.i2c_device, addr=settings.i2c_address), on_status=on_status)
