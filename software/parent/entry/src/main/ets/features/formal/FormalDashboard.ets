@@ -77,6 +77,7 @@ export struct FormalDashboard {
       !Array.isArray(next.classes) || !Array.isArray(next.packs)) { throw new Error('看板数据格式错误'); }
     if (!this.active) { return; }
     const oldId = this.role === 'parent' ? this.data.children[this.selected]?.id : this.data.classes[this.selected]?.id;
+    const oldPack = this.data.packs[this.packIndex]?.id;
     this.data = next;
     this.selected = 0;
     if (oldId) {
@@ -89,6 +90,10 @@ export struct FormalDashboard {
       }
     }
     this.packIndex = 0;
+    if (oldPack) {
+      const index = next.packs.findIndex((p: Pack) => p.id === oldPack);
+      if (index >= 0) { this.packIndex = index; }
+    }
   }
   async login(): Promise<void> {
     if (this.busy) { return; }
@@ -181,13 +186,13 @@ export struct FormalDashboard {
         ForEach(this.data.children, (c: Child, i: number) => {
           Button(c.nickname).width('100%').backgroundColor(i === this.selected ? '#ED6F21' : '#667587')
             .enabled(!this.busy).onClick(() => { this.selected = i; this.confirm = false; })
-        }, (c: Child) => c.id)
+        }, (c: Child, i: number) => c.id + ':' + (i === this.selected).toString())
         if (this.data.children.length === 0) { Text('暂无授权孩子') }
       } else {
         ForEach(this.data.classes, (c: Classroom, i: number) => {
           Button(c.name).width('100%').backgroundColor(i === this.selected ? '#7A4FD4' : '#667587')
             .enabled(!this.busy).onClick(() => { this.selected = i; this.confirm = false; })
-        }, (c: Classroom) => c.id)
+        }, (c: Classroom, i: number) => c.id + ':' + (i === this.selected).toString())
         if (this.data.classes.length === 0) { Text('暂无任教班级') }
       }
     }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(16)
@@ -201,7 +206,7 @@ export struct FormalDashboard {
         Button((i === this.packIndex ? '✓ ' : '') + p.title).width('100%')
           .backgroundColor(i === this.packIndex ? '#7A4FD4' : '#667587')
           .enabled(!this.busy).onClick(() => { this.packIndex = i; this.confirm = false; })
-      }, (p: Pack) => p.id)
+      }, (p: Pack, i: number) => p.id + ':' + (i === this.packIndex).toString())
       if (this.data.packs.length > 0) {
         if (!this.confirm) {
           Button(this.role === 'parent' ? '创建今日家庭计划' : '发布班级任务').width('100%')
@@ -238,7 +243,7 @@ export struct FormalDashboard {
         ForEach(this.data.children[this.selected].recent, (r: Recent) => {
           Text(r.bookId + ' · ' + Math.floor(r.effectiveMs / 1000) + ' 秒 · ' +
             (r.finished ? '已完成' : '未完成')).fontSize(14)
-        }, (r: Recent) => r.id)
+        }, (r: Recent) => r.id + ':' + r.finished.toString() + ':' + r.effectiveMs.toString())
       }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(16)
     }
   }
@@ -253,7 +258,7 @@ export struct FormalDashboard {
             Text('已完成 ' + t.completed + ' / ' + t.total + ' · 阅读中 ' + t.reading)
             Progress({ value: t.completed, total: Math.max(1, t.total) }).color('#7A4FD4')
           }.width('100%').padding(10).backgroundColor('#F3ECFD').borderRadius(10)
-        }, (t: Task) => t.id + ':' + t.revision)
+        }, (t: Task) => t.id + ':' + t.revision + ':' + t.completed + ':' + t.reading + ':' + t.total)
         if (this.data.classes[this.selected].tasks.length === 0) { Text('暂无已授权的任务统计') }
       }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(16)
     }
