@@ -104,5 +104,64 @@ def list_discussions(conn, role, token):
                 _, scope = _thread(cur, role, account, thread["id"])
             except PermissionError:
                 continue
-            result.append({"id": thread["id"], **scope})
+            cur.execute("""SELECT count(*) AS unread FROM discussion_messages m
+                WHERE m.discussion_id=%s AND m.sender_id<>%s AND m.sequence>
+                COALESCE((SELECT sequence FROM discussion_read_positions
+                    WHERE discussion_id=%s AND account_id=%s),0)""",
+                (thread["id"], account, thread["id"], account))
+            result.append({"id": thread["id"], **scope, "unread": cur.fetchone()["unread"]})
         return {"items": result}
+
+
+def send_message(conn, role, token, thread_id, client_id, body):
+    _id(client_id)
+    if not isinstance(body, str) or not body.strip() or len(body) > 2000 or "\x00" in body:
+        raise ValueError("invalid message")
+    body.encode("utf-8")
+    with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        account = _principal(conn, cur, role, token)
+        _thread(cur, role, account, thread_id, lock=True)
+        cur.execute("""SELECT sequence,body FROM discussion_messages
+            WHERE discussion_id=%s AND sender_id=%s AND client_id=%s""", (thread_id, account, client_id))
+        existing = cur.fetchone()
+        if existing:
+            if existing["body"] != body:
+                raise RuntimeError("revision conflict")
+            return {"sequence": existing["sequence"]}
+        cur.execute("SELECT COALESCE(max(sequence),0)+1 AS next FROM discussion_messages WHERE discussion_id=%s",
+                    (thread_id,))
+        sequence = cur.fetchone()["next"]
+        cur.execute("""INSERT INTO discussion_messages(discussion_id,sequence,sender_id,client_id,body)
+            VALUES (%s,%s,%s,%s,%s)""", (thread_id, sequence, account, client_id, body))
+        return {"sequence": sequence}
+
+
+def discussion_messages(conn, role, token, thread_id, after=0):
+    if type(after) is not int or after < 0 or after > 2**63 - 1:
+        raise ValueError("invalid message cursor")
+    with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        account = _principal(conn, cur, role, token)
+        _thread(cur, role, account, thread_id)
+        cur.execute("""SELECT sequence,sender_id,body,sent_at FROM discussion_messages
+            WHERE discussion_id=%s AND sequence>%s ORDER BY sequence LIMIT 101""", (thread_id, after))
+        rows = cur.fetchall()
+        return {"items": [{"sequence": r["sequence"], "mine": r["sender_id"] == account,
+                           "body": r["body"], "sentAt": r["sent_at"].isoformat()} for r in rows[:100]],
+                "hasMore": len(rows) > 100}
+
+
+def mark_read(conn, role, token, thread_id, sequence):
+    if type(sequence) is not int or sequence < 0 or sequence > 2**63 - 1:
+        raise ValueError("invalid read position")
+    with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        account = _principal(conn, cur, role, token)
+        _thread(cur, role, account, thread_id, lock=True)
+        cur.execute("SELECT COALESCE(max(sequence),0) AS last FROM discussion_messages WHERE discussion_id=%s",
+                    (thread_id,))
+        if sequence > cur.fetchone()["last"]:
+            raise ValueError("read position exceeds messages")
+        cur.execute("""INSERT INTO discussion_read_positions(discussion_id,account_id,sequence) VALUES (%s,%s,%s)
+            ON CONFLICT (discussion_id,account_id) DO UPDATE SET sequence=
+              GREATEST(discussion_read_positions.sequence,EXCLUDED.sequence) RETURNING sequence""",
+            (thread_id, account, sequence))
+        return {"sequence": cur.fetchone()["sequence"]}

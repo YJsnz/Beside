@@ -17,7 +17,8 @@ from app.auth.passwords import hash_password
 from app.questions.answers import question_inbox, submit_answer, review_inbox, review_answer, publish_answer
 from app.ai.reader_qa.knowledge_export import export_knowledge
 from app.ai.reader_qa.reviewed_knowledge import retrieve_reviewed_knowledge
-from app.discussions.service import discussion_candidates, open_discussion, list_discussions
+from app.discussions.service import (discussion_candidates, open_discussion, list_discussions,
+                                     send_message, discussion_messages, mark_read)
 from device.reader.dialogue.evidence import retrieve_evidence
 
 
@@ -104,6 +105,33 @@ class QuestionAnswerTests(unittest.TestCase):
         self.assertEqual({x["id"] for x in list_discussions(c, "teacher", "C"*43)["items"]},
                          {task_thread, question_thread})
         self.assertEqual(list_discussions(c, "parent", "B"*43)["items"], [])
+        self.assertEqual(send_message(c, "parent", "A"*43, task_thread, "m1", "谢谢老师")["sequence"], 1)
+        self.assertEqual(send_message(c, "parent", "A"*43, task_thread, "m1", "谢谢老师")["sequence"], 1)
+        with self.assertRaises(RuntimeError):
+            send_message(c, "parent", "A"*43, task_thread, "m1", "改写")
+        unread = {x["id"]: x["unread"] for x in list_discussions(c, "teacher", "C"*43)["items"]}
+        self.assertEqual(unread, {task_thread: 1, question_thread: 0})
+        self.assertEqual(mark_read(c, "teacher", "C"*43, task_thread, 1)["sequence"], 1)
+        self.assertEqual(mark_read(c, "teacher", "C"*43, task_thread, 0)["sequence"], 1)
+        send_message(c, "teacher", "C"*43, task_thread, "m2", "不客气")
+        self.assertEqual({x["id"]: x["unread"] for x in list_discussions(c, "parent", "A"*43)["items"]}[task_thread], 1)
+        page = discussion_messages(c, "parent", "A"*43, task_thread)
+        self.assertEqual([x["mine"] for x in page["items"]], [True, False])
+        self.assertEqual(discussion_messages(c, "parent", "A"*43, task_thread, 1)["items"][0]["body"], "不客气")
+        with self.assertRaises(PermissionError):
+            discussion_messages(c, "parent", "B"*43, task_thread)
+        with self.assertRaises(ValueError):
+            mark_read(c, "parent", "A"*43, task_thread, 3)
+        from fastapi.testclient import TestClient
+        from app.main import app
+        url = make_conninfo(os.environ["BESIDE_TEST_DATABASE_URL"], options="-c search_path=" + self.schema)
+        with patch.dict(os.environ, {"DATABASE_URL": url}), TestClient(app) as client:
+            headers = {"Authorization": "Bearer " + "C"*43}
+            path = "/v1/app/teacher/discussions/" + task_thread
+            self.assertEqual(client.get(path + "/messages?after=1", headers=headers).json()["items"][0]["body"], "不客气")
+            self.assertEqual(client.post(path + "/read", headers=headers, json={"sequence": 2}).json()["sequence"], 2)
+            self.assertEqual(client.post(path + "/messages", headers=headers,
+                json={"clientId": "m2", "body": "不客气"}).json()["sequence"], 2)
         with self.assertRaises(PermissionError):
             open_discussion(c, "A"*43, "question", "q", "t")
         with self.assertRaises(PermissionError):
@@ -151,14 +179,15 @@ class QuestionAnswerTests(unittest.TestCase):
         self.assertEqual(question_inbox(c, "teacher", "C"*43)["items"], [])
         self.assertEqual([x["id"] for x in list_discussions(c, "teacher", "C"*43)["items"]], [task_thread])
         with self.assertRaises(PermissionError):
+            discussion_messages(c, "teacher", "C"*43, question_thread)
+        with self.assertRaises(PermissionError):
+            send_message(c, "teacher", "C"*43, question_thread, "m3", "不应发送")
+        with self.assertRaises(PermissionError):
             submit_answer(c, "teacher", "C"*43, "qt", 2, "荷叶旁", "荷叶旁边")
         with self.assertRaises(PermissionError):
             submit_answer(c, "parent", "B"*43, "q", 0, "荷叶旁", "荷叶旁边")
         with self.assertRaises(ValueError):
             submit_answer(c, "parent", "A"*43, "q", 0, "荷叶旁", "海边")
-        from fastapi.testclient import TestClient
-        from app.main import app
-        url = make_conninfo(os.environ["BESIDE_TEST_DATABASE_URL"], options="-c search_path=" + self.schema)
         with patch.dict(os.environ, {"DATABASE_URL": url}), TestClient(app) as client:
             headers = {"Authorization": "Bearer " + "A"*43}
             path = "/v1/app/parent/questions/q/drafts"
