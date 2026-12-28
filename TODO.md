@@ -504,7 +504,7 @@
 
 ### R14 未读提醒
 
-- [ ] R14-07 服务 · 计算未读候选 → 排除已完成、已取消、最近已提醒和状态未知者。
+- [x] R14-07 服务 · 计算未读候选 → 排除已完成、已取消、最近已提醒和状态未知者。
 - [ ] R14-08 教师 · 勾选确认提醒 → 只向选定档案投递，发送前复核状态。
 - [x] R14-09 设备 · 播放有效提醒并回执 → 重连先同步进度，已完成或过期的提醒不再播放。
 
@@ -980,6 +980,7 @@
 | 2026-12-28 | R26-01 | Windows、隔离 PostgreSQL | 通过正式接口验证七天范围、50 条分页、来源与任务结果、跨家庭拒绝和过期游标拒绝。 |
 | 2026-12-28 | R26-02 | Windows、DevEco SDK、Node | 家长 HAP 构建通过，9 项 Node 测试通过。切换孩子、撤权和迟到时间线响应不会显示旧孩子记录。鸿蒙点击未测。 |
 | 2026-12-29 | R03-03 | Windows、隔离 PostgreSQL、DevEco | test_question_answers 通过，验证家长授权、书页原文、版本冲突、草稿不发布和撤权。家长 HAP 构建成功，未进行鸿蒙真机点击。 |
+| 2026-12-29 | R14-07 | Windows、隔离 PostgreSQL、FastAPI | test_class_reminder_candidates 通过。仅返回授权且近期同步的未读分配，排除完成、取消、已开始、失联、未准备、近期提醒和撤权；跨班请求拒绝。 |
 | 2026-12-29 | R07-03 | Windows、隔离 PostgreSQL、DevEco、鸿蒙模拟器 | test_family_reading_scripts 与 test_weekly_report 通过，验证跨周、独立统计与家庭隔离。家长 HAP 构建安装后，周报显示完成 1 次、退出 1 次、作答 3 轮及反馈分布，已打开完成记录。 |
 | 2026-12-29 | R07-02 | Windows、隔离 PostgreSQL、DevEco、鸿蒙模拟器 | test_family_reading_scripts 通过，验证口答摘要、文字、追问、退出、重复请求及权限撤回。家长 HAP 构建安装后，现场点击完成两题并追问、另开会话退出，数据库核对三轮反馈且独立阅读为零。未签名鸿蒙实机未测。 |
 | 2026-12-29 | R07-01 | Windows、隔离 PostgreSQL、FastAPI | `python -B -m unittest discover -s tests -p test_family_reading_scripts.py -v` 通过。验证按页生成、审核知识撤回、无知识回退、乱序与跨家庭拒绝及 HTTP 无缓存。 |

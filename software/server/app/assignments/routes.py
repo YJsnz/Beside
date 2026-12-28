@@ -14,8 +14,14 @@ from .tiers import list_tiers, save_tier, task_evidence, tier_advice
 from .groups import regroup, group_history
 from .capacity import task_capacity
 from .cycles import cycle
+from .reminders import reminder_candidates
 
 router = APIRouter()
+
+
+@router.get("/v1/teacher/tasks/{task_id}/revisions/{revision}/reminder-candidates")
+async def get_reminder_candidates(task_id: str, revision: int, authorization: str | None = Header(default=None)):
+    return await run_in_threadpool(_tier_operation, authorization, reminder_candidates, task_id, revision)
 
 
 class TierBody(BaseModel):

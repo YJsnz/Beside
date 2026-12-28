@@ -48,3 +48,11 @@
 教师通过 `POST /v1/teacher/tasks/{task_id}/cancel` 撤销本班任务。撤销幂等，停止后续授权分发，个人分配和已读历史保留。看板只显示当前教师仍获授权的记录。
 
 通过 `PATCH /v1/teacher/tasks/{task_id}` 提交 expectedRevision、packId、segmentIds、childIds、dueDate。服务端锁定任务并检查当前修订、班级授权及出版许可。未开始的旧分配取消，所选且未开始的学生获得新修订。已开始和完成的学生保留原分配与版本。版本冲突返回 409，刷新后重新核对。
+
+## 未读候选
+
+`GET /v1/teacher/tasks/{task_id}/revisions/{revision}/reminder-candidates`
+仅返回当前任教且仍获反馈许可的待读分配。所有有效档案均须已准备书包，
+且绑定设备在最近 15 分钟确认过同步快照。已开始、完成、取消、过期、
+最近 24 小时已提醒或状态未知的分配均排除。离线未上传的阅读无法提前获知，
+因此发送前仍须复核，设备播放前也须核对本地进度。
