@@ -2,16 +2,20 @@
 import hashlib
 import json
 import os
+import sys
 import unittest
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 import psycopg
 from psycopg import sql
 
 from software.server.app.dashboard.service import dashboard, DashboardUnauthorized
 from software.server.app.assignments.service import publish_task, TaskDenied, TaskConflict
+from software.server.app.auth.passwords import hash_password
+from software.server.app.devices.credentials import issue_device_credential
 
 
 @unittest.skipUnless(os.environ.get("BESIDE_TEST_DATABASE_URL"), "需要隔离 PostgreSQL")
@@ -38,13 +42,14 @@ class DashboardDatabaseTests(unittest.TestCase):
 
     def test_scopes_and_revocation(self):
         c = self.conn
+        password = hash_password("test-password")
         with c.transaction():
             c.execute("INSERT INTO accounts(id,auth_subject) VALUES ('p','p'),('q','q'),('t','t')")
             for account, app, token in [('p','parent','A'*43), ('q','parent','B'*43), ('t','teacher','C'*43)]:
                 c.execute("""INSERT INTO account_password_credentials
                     (id,account_id,algorithm,iterations,salt,password_digest)
                     VALUES (%s,%s,'pbkdf2_sha256',600000,%s,%s)""",
-                    (account, account, b'x'*16, b'x'*32))
+                    (account, account, password.salt, password.password_digest))
                 c.execute("""INSERT INTO app_sessions
                     (id,account_id,password_credential_id,application,token_digest,expires_at)
                     VALUES (%s,%s,%s,%s,%s,now()+interval '1 hour')""",
@@ -61,7 +66,8 @@ class DashboardDatabaseTests(unittest.TestCase):
         self.assertEqual([x["id"] for x in dashboard(c, "teacher", "C"*43)["classes"]], ["class"])
         with self.assertRaises(DashboardUnauthorized):
             dashboard(c, "teacher", "A"*43)
-        manifest = json.dumps({"segments": [{"segmentId": "s1", "page": 1}]},
+        manifest = json.dumps({"segments": [{"segmentId": "s1", "page": 1,
+                              "audio": {"asset": "a.wav", "startMs": 0, "endMs": 1000}}]},
                               sort_keys=True, separators=(",", ":")).encode()
         digest = hashlib.sha256(manifest).hexdigest()
         c.execute("INSERT INTO story_packs VALUES ('pack','book','edition',1,%s)", (digest,))
@@ -71,6 +77,10 @@ class DashboardDatabaseTests(unittest.TestCase):
         c.execute("INSERT INTO enrollments VALUES ('en','c','class','active')")
         c.execute("""INSERT INTO class_grants(id,enrollment_id,child_id,class_id,purpose,given_by)
                      VALUES ('grant','en','c','class','task_feedback','p')""")
+        c.execute("INSERT INTO devices(id,bootstrap_ref,state) VALUES ('dev','boot','ready')")
+        c.execute("INSERT INTO device_bindings(id,device_id,family_id) VALUES ('binding','dev','f')")
+        c.execute("INSERT INTO device_profiles(id,binding_id,child_id,family_id) VALUES ('profile','binding','c','f')")
+        device_token = issue_device_credential(c, "dev", "binding", expires_at=datetime.now(timezone.utc)+timedelta(hours=1))
         task = publish_task(c, "C"*43, "class", "pack", "request1")
         self.assertEqual(task, publish_task(c, "C"*43, "class", "pack", "request1"))
         with self.assertRaises(TaskConflict):
@@ -79,6 +89,60 @@ class DashboardDatabaseTests(unittest.TestCase):
             publish_task(c, "C"*43, "other", "pack", "request2")
         self.assertEqual(c.execute("SELECT count(*) FROM assignments").fetchone()[0], 1)
         self.assertEqual(dashboard(c, "teacher", "C"*43)["classes"][0]["tasks"][0]["total"], 1)
+        # Exercise the actual HTTP routes against this isolated schema.
+        sys.path.insert(0, str(Path("software/server").resolve()))
+        from fastapi.testclient import TestClient
+        from app.main import app
+        from psycopg.conninfo import make_conninfo
+        url = make_conninfo(os.environ["BESIDE_TEST_DATABASE_URL"], options="-c search_path=" + self.schema)
+        with patch.dict(os.environ, {"DATABASE_URL": url}), TestClient(app) as client:
+            def login(role, account):
+                response = client.post("/v1/auth/" + role + "/login",
+                                       json={"auth_subject": account, "password": "test-password"})
+                self.assertEqual(response.status_code, 200)
+                return {"Authorization": "Bearer " + response.json()["token"]}
+            parent = login("parent", "p")
+            teacher = login("teacher", "t")
+            self.assertEqual(client.get("/v1/app/parent/dashboard", headers=teacher).status_code, 401)
+            self.assertEqual(client.get("/v1/app/parent/dashboard", headers=parent).json()["children"][0]["id"], "c")
+            response = client.post("/v1/teacher/tasks", headers=teacher,
+                                   json={"classId": "class", "packId": "pack", "requestKey": "request1"})
+            self.assertEqual(response.json()["taskId"], task["taskId"])
+            assignment = c.execute("SELECT id FROM assignments").fetchone()[0]
+            stamp = datetime.now(timezone.utc).isoformat()
+            def event(seq, kind, payload):
+                return {"event_id": "event" + str(seq), "session_id": "session", "profile_id": "profile",
+                        "seq": seq, "kind": kind, "occurred_at": stamp, "payload": payload}
+            batch = [event(1, "started", {"pack_id": "pack", "assignment_id": assignment}),
+                     event(2, "coverage", {"segment_id": "s1", "start_ms": 0, "end_ms": 1000}),
+                     event(3, "question", {}),
+                     event(4, "ended", {"segment_id": "s1", "offset_ms": 1000, "effective_ms": 1000})]
+            device = {"Authorization": "Bearer " + device_token}
+            result = client.post("/v1/events/batches", headers=device, json={"events": batch})
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertTrue(all(r["status"] == "accepted" for r in result.json()["results"]), result.text)
+            retry = client.post("/v1/events/batches", headers=device, json={"events": batch})
+            self.assertTrue(all(r["status"] == "duplicate" for r in retry.json()["results"]), retry.text)
+            report = client.get("/v1/app/parent/dashboard", headers=parent).json()["children"][0]
+            self.assertEqual(report["questions"], 1)
+            self.assertEqual(sum(report["daysMs"]), 1000)
+            board = client.get("/v1/app/teacher/dashboard", headers=teacher).json()["classes"][0]["tasks"][0]
+            self.assertEqual(board["completed"], 1)
+            second = publish_task(c, "C"*43, "class", "pack", "request3")
+            second_assignment = c.execute("SELECT id FROM assignments WHERE task_id=%s",
+                                          (second["taskId"],)).fetchone()[0]
+            partial = [event(1, "started", {"pack_id": "pack", "assignment_id": second_assignment}),
+                       event(2, "coverage", {"segment_id": "s1", "start_ms": 0, "end_ms": 500}),
+                       event(3, "ended", {"segment_id": "s1", "offset_ms": 500, "effective_ms": 500})]
+            for item in partial:
+                item["session_id"] = "partial"
+                item["event_id"] = "partial-" + item["event_id"]
+            result = client.post("/v1/events/batches", headers=device, json={"events": partial})
+            self.assertTrue(all(r["status"] == "accepted" for r in result.json()["results"]), result.text)
+            self.assertEqual(c.execute("SELECT status FROM assignments WHERE id=%s",
+                                       (second_assignment,)).fetchone()[0], "reading")
+            self.assertEqual(client.post("/v1/auth/parent/logout", headers=parent).status_code, 200)
+            self.assertEqual(client.get("/v1/app/parent/dashboard", headers=parent).status_code, 401)
         c.execute("INSERT INTO family_members(id,family_id,account_id) VALUES ('m2','f','q')")
         c.execute("INSERT INTO child_access VALUES ('m2','c','f','guardian')")
         c.execute("DELETE FROM child_access WHERE member_id='m' AND child_id='c'")

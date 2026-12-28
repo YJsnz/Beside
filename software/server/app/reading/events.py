@@ -507,7 +507,7 @@ def _require_active_credential(cur, credential_id, device_id, profile_id):
         raise _EventOutcome("forbidden")
 
 
-def _find_authorized_assignment(cur, child_id, pack_id, assignment_id):
+def _find_authorized_assignment(cur, child_id, pack_id, assignment_id, completed_retry=False):
     cur.execute(
         """
         SELECT a.id
@@ -532,10 +532,10 @@ def _find_authorized_assignment(cur, child_id, pack_id, assignment_id):
          WHERE a.child_id = %s
            AND a.pack_id = %s
            AND a.id = %s
-           AND a.status IN ('pending', 'reading')
+           AND (a.status IN ('pending', 'reading') OR (%s AND a.status='completed'))
          LIMIT 1 FOR SHARE OF a, t, e, g
         """,
-        (child_id, pack_id, assignment_id),
+        (child_id, pack_id, assignment_id, completed_retry),
     )
     return cur.fetchone() is not None
 
@@ -787,8 +787,13 @@ def _started_event(
             requested_family_delivery_id,
         )
     elif requested_assignment_id is not None:
+        cur.execute("""SELECT device_id,event_id,session_id,profile_id,seq,kind,occurred_at,payload
+                       FROM reading_events WHERE device_id=%s AND event_id=%s""",
+                    (device_id, event["event_id"]))
+        prior = cur.fetchone()
+        completed_retry = prior is not None and _row_matches(prior, device_id, event)
         if not _find_authorized_assignment(
-            cur, child_id, pack_id, requested_assignment_id
+            cur, child_id, pack_id, requested_assignment_id, completed_retry
         ):
             raise _EventOutcome("forbidden")
     else:
@@ -988,6 +993,62 @@ def _recompute_summary(cur, session_id):
         )
 
 
+def _update_assignment_progress(cur, assignment_id, child_id):
+    """Complete only from valid ended sessions covering every assigned segment."""
+    cur.execute("""
+        SELECT a.pack_id,r.rules FROM assignments a
+        JOIN tasks t ON t.id=a.task_id AND t.cancelled_at IS NULL
+        JOIN task_revisions r ON r.task_id=a.task_id AND r.revision=a.revision
+        JOIN enrollments e ON e.id=a.enrollment_id AND e.status='active'
+        JOIN class_grants g ON g.id=a.feedback_grant_id AND g.revoked_at IS NULL
+        WHERE a.id=%s AND a.child_id=%s AND a.status IN ('pending','reading')
+          AND g.granted_at<=now() AND (g.expires_at IS NULL OR g.expires_at>now())
+        FOR SHARE OF t,e,g
+    """, (assignment_id, child_id))
+    row = cur.fetchone()
+    if not row:
+        return
+    pack_id, rules = row
+    cur.execute("UPDATE assignments SET status='reading' WHERE id=%s AND status='pending'", (assignment_id,))
+    selected = rules.get("segmentIds") if isinstance(rules, dict) else None
+    if not isinstance(selected, list) or not selected or not all(isinstance(x, str) for x in selected):
+        return
+    cur.execute("SELECT manifest_bytes,manifest_sha256 FROM story_pack_publications WHERE pack_id=%s", (pack_id,))
+    publication = cur.fetchone()
+    if not publication:
+        return
+    try:
+        raw, manifest = _parse_published_manifest(publication[0])
+        if not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), publication[1]):
+            return
+        durations = _manifest_segment_durations(manifest)
+    except (_EventOutcome, TypeError, ValueError):
+        return
+    cur.execute("""SELECT s.id,s.started_at FROM reading_sessions s
+                   JOIN reading_session_summaries r ON r.session_id=s.id AND r.ended
+                   WHERE s.assignment_id=%s AND s.child_id=%s AND s.pack_id=%s""",
+                (assignment_id, child_id, pack_id))
+    sessions = cur.fetchall()
+    coverage = {}
+    for session_id, started_at in sessions:
+        cur.execute("""SELECT seq,kind,occurred_at,payload FROM reading_events
+                       WHERE session_id=%s ORDER BY seq""", (session_id,))
+        for segment, intervals in replay_coverage(cur.fetchall(), started_at=started_at).items():
+            coverage.setdefault(segment, []).extend(intervals)
+    for segment in selected:
+        duration = durations.get(segment)
+        if not duration:
+            return
+        end = 0
+        for left, right in sorted(coverage.get(segment, [])):
+            if left > end:
+                break
+            end = max(end, right)
+        if end < duration:
+            return
+    cur.execute("UPDATE assignments SET status='completed' WHERE id=%s AND status='reading'", (assignment_id,))
+
+
 def _row_matches(row, device_id, event):
     (
         stored_device,
@@ -1025,6 +1086,16 @@ def _process_event_tx(
 ):
     profile_id = event["profile_id"]
     with conn.cursor() as cur:
+        # Serialize progress updates for one assignment.
+        if event["kind"] == "started":
+            assignment_id = event["payload"].get("assignment_id")
+        else:
+            cur.execute("SELECT assignment_id FROM reading_sessions WHERE id=%s",
+                        (event["session_id"],))
+            row = cur.fetchone()
+            assignment_id = row[0] if row else None
+        if assignment_id:
+            cur.execute("SELECT id FROM assignments WHERE id=%s FOR UPDATE", (assignment_id,))
         child_id, family_id = _resolve_active_context(
             cur, device_id, profile_id
         )
@@ -1085,6 +1156,8 @@ def _process_event_tx(
         )
         if cur.rowcount == 1:
             _recompute_summary(cur, event["session_id"])
+            if assignment_id:
+                _update_assignment_progress(cur, assignment_id, child_id)
             return "accepted"
 
         cur.execute(
