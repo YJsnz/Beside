@@ -114,6 +114,8 @@ class QuestionAnswerTests(unittest.TestCase):
         self.assertEqual(mark_read(c, "teacher", "C"*43, task_thread, 1)["sequence"], 1)
         self.assertEqual(mark_read(c, "teacher", "C"*43, task_thread, 0)["sequence"], 1)
         send_message(c, "teacher", "C"*43, task_thread, "m2", "不客气")
+        self.assertEqual(c.execute("SELECT count(*) FROM question_answer_drafts").fetchone()[0], 0)
+        self.assertEqual(c.execute("SELECT count(*) FROM reviewed_reader_knowledge").fetchone()[0], 0)
         self.assertEqual({x["id"]: x["unread"] for x in list_discussions(c, "parent", "A"*43)["items"]}[task_thread], 1)
         page = discussion_messages(c, "parent", "A"*43, task_thread)
         self.assertEqual([x["mine"] for x in page["items"]], [True, False])
