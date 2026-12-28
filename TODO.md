@@ -494,7 +494,7 @@
 ### R10 多维周报
 
 - [x] R10-01 服务 · 汇总阅读时长、书目类别与真实提问 → 跨周按发生时间入账，重复上报不增量。
-- [ ] R10-02 家长 · 展示可追溯的周报 → 点击指标能找到对应记录，补传后显示新统计时间。
+- [x] R10-02 家长 · 展示可追溯的周报 → 点击指标能找到对应记录，补传后显示新统计时间。
 
 ### R11 语音分享
 
@@ -980,6 +980,7 @@
 | 2026-12-28 | R26-01 | Windows、隔离 PostgreSQL | 通过正式接口验证七天范围、50 条分页、来源与任务结果、跨家庭拒绝和过期游标拒绝。 |
 | 2026-12-28 | R26-02 | Windows、DevEco SDK、Node | 家长 HAP 构建通过，9 项 Node 测试通过。切换孩子、撤权和迟到时间线响应不会显示旧孩子记录。鸿蒙点击未测。 |
 | 2026-12-29 | R03-03 | Windows、隔离 PostgreSQL、DevEco | test_question_answers 通过，验证家长授权、书页原文、版本冲突、草稿不发布和撤权。家长 HAP 构建成功，未进行鸿蒙真机点击。 |
+| 2026-12-29 | R10-02 | Windows、隔离 PostgreSQL、DevEco | test_weekly_report 验证记录分页与统计一致，家长 HAP 构建通过，支持历史周、分类及提问追溯；鸿蒙点击未测 |
 | 2026-12-29 | R10-01 | Windows、隔离 PostgreSQL | test_weekly_report 与 test_category_comparison 通过，验证跨周增量分配、缺序补传、重复去重、真实提问和权限；跨界区间按时间比例估算 |
 | 2026-12-29 | R09-02 | Windows、Node、DevEco | week-comparison.test.mjs 2 项通过，验证跨年、无基准和升降持平显示；家长 HAP 构建通过，鸿蒙点击和大字号实测待做 |
 | 2026-12-29 | R09-01 | Windows、隔离 PostgreSQL | test_category_comparison 验证同期口径、历史周、未分类、无基准和越权拒绝通过，HTTP 参数与鉴权检查通过 |

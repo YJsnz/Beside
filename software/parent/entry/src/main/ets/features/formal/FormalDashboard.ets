@@ -43,6 +43,17 @@ class CategoryReport {
   weekStart: string = ''; previousWeekStart: string = ''; asOf: string = '';
   currentMs: number = 0; previousMs: number = 0; items: CategoryItem[] = [];
 }
+class WeeklyDay { date: string = ''; effectiveMs: number = 0; questions: number = 0; }
+class WeeklyCategory { category: string = ''; effectiveMs: number = 0; }
+class WeeklyRecord {
+  sessionId: string = ''; packId: string = ''; bookId: string = ''; startedAt: string = '';
+  source: string = ''; category: string = ''; effectiveMs: number = 0; questions: number = 0;
+}
+class WeeklyReport {
+  weekStart: string = ''; asOf: string = ''; updatedAt: string | null = null;
+  effectiveMs: number = 0; questions: number = 0; days: WeeklyDay[] = [];
+  categories: WeeklyCategory[] = []; records: WeeklyRecord[] = []; nextBefore: string | null = null;
+}
 class QuestionItem {
   id: string = ''; childId: string = ''; nickname: string = ''; title: string = '';
   segmentId: string = ''; page: number = 0; sourceText: string = ''; question: string = '';
@@ -153,6 +164,12 @@ export struct FormalDashboard {
   @State categoryLoaded: boolean = false;
   @State categoryDetail: string = '';
   private categoryGeneration: number = 0;
+  @State weeklyWeek: string = '';
+  @State weeklyReport: WeeklyReport = new WeeklyReport();
+  @State weeklyLoaded: boolean = false;
+  @State weeklyFilter: string = 'all';
+  @State weeklyRecordId: string = '';
+  private weeklyGeneration: number = 0;
   private token: string = '';
   private endpoint: string = '';
   private requestKey: string = '';
@@ -162,13 +179,13 @@ export struct FormalDashboard {
   private timer: number = -1;
 
   onVisibilityChanged(): void {
-    if (!this.foreground) { this.clearDiscussionCache(); this.clearInvitation(); this.clearCategory(); }
+    if (!this.foreground) { this.clearDiscussionCache(); this.clearInvitation(); this.clearCategory(); this.clearWeekly(); }
     else if (this.signedIn && !this.busy) { this.reload(); }
   }
 
   aboutToAppear(): void {
     this.active = true;
-    this.timer = setInterval(() => { if (this.foreground && this.signedIn && !this.busy && !this.confirm && !this.cancelPlanId && !this.editPlanId) { this.reload(); } }, 15000);
+    this.timer = setInterval(() => { if (this.foreground && this.signedIn && !this.busy && !this.confirm && !this.cancelPlanId && !this.editPlanId && !this.weeklyRecordId) { this.reload(); } }, 15000);
     this.restoreSession();
   }
 
@@ -291,6 +308,7 @@ export struct FormalDashboard {
       await this.refresh();
       if (this.tab === 4) { await this.refreshDiscussionAccess(); }
       if (this.tab === 5 && this.role === 'parent') { await this.fetchCategory(this.categoryWeek || this.data.weekStart); }
+      if (this.tab === 6 && this.role === 'parent') { await this.fetchWeekly(this.weeklyWeek || this.data.weekStart); }
     }
     catch (e) { this.clearDiscussionCache(); this.message = e instanceof Error ? e.message : '刷新失败'; }
     finally { this.busy = false; }
@@ -321,6 +339,41 @@ export struct FormalDashboard {
     this.busy = true; this.message = '';
     try { await this.fetchCategory(week); }
     catch (e) { this.message = e instanceof Error ? e.message : '分类报告加载失败'; }
+    finally { this.busy = false; }
+  }
+
+  clearWeekly(): void {
+    this.weeklyGeneration++;
+    this.weeklyReport = new WeeklyReport(); this.weeklyLoaded = false; this.weeklyRecordId = '';
+  }
+
+  async fetchWeekly(week: string, append: boolean = false): Promise<void> {
+    const child = this.data.children[this.selected];
+    const cursor = append ? this.weeklyReport.nextBefore : null;
+    const existing = append ? this.weeklyReport.records.slice() : [];
+    this.clearWeekly();
+    if (!child || !shiftWeek(week, 0) || (append && !cursor)) { return; }
+    this.weeklyWeek = week;
+    const generation = this.weeklyGeneration;
+    const raw = await this.request('/v1/children/' + encodeURIComponent(child.id) +
+      '/weekly-report?week=' + encodeURIComponent(week) + (cursor ? '&before=' + encodeURIComponent(cursor) : ''),
+      http.RequestMethod.GET);
+    const report = JSON.parse(raw) as WeeklyReport;
+    if (report.weekStart !== week || !Array.isArray(report.records) || !Array.isArray(report.days)) {
+      throw new Error('周报数据格式错误');
+    }
+    if (!this.foreground || generation !== this.weeklyGeneration ||
+      !sameTimelineChild(this.active, this.data.children[this.selected]?.id || '', child.id)) { return; }
+    report.records = existing.concat(report.records.filter((r: WeeklyRecord) =>
+      !existing.some((old: WeeklyRecord) => old.sessionId === r.sessionId)));
+    this.weeklyReport = report; this.weeklyLoaded = true;
+  }
+
+  async loadWeekly(week: string, append: boolean = false): Promise<void> {
+    if (this.busy || !week) { return; }
+    this.busy = true; this.message = '';
+    try { await this.fetchWeekly(week, append); }
+    catch (e) { this.message = e instanceof Error ? e.message : '周报加载失败'; }
     finally { this.busy = false; }
   }
 
@@ -723,7 +776,7 @@ export struct FormalDashboard {
     finally {
       try { await clearSession(this.role); } catch (e) { this.message = '本机安全存储清理失败，请检查系统存储'; }
       this.clearDiscussionCache(); this.questionItems = []; this.draftId = ''; this.revokeQuestionId = '';
-      this.clearCategory(); this.categoryWeek = '';
+      this.clearCategory(); this.categoryWeek = ''; this.clearWeekly(); this.weeklyWeek = ''; this.weeklyFilter = 'all';
       this.token = ''; this.password = ''; this.signedIn = false; this.data = new Dashboard();
       this.selected = 0; this.tab = 0; this.confirm = false; this.requestKey = ''; this.busy = false;
       this.editPlanId = ''; this.cancelPlanId = '';
@@ -959,6 +1012,8 @@ export struct FormalDashboard {
               this.joinCode = ''; this.joinQuestion = false; this.joinBoard = false; this.joinMemory = false; this.leaveId = '';
               this.clearCategory();
               if (this.tab === 5) { this.loadCategory(this.categoryWeek || this.data.weekStart); }
+              this.clearWeekly(); this.weeklyFilter = 'all';
+              if (this.tab === 6) { this.loadWeekly(this.weeklyWeek || this.data.weekStart); }
             })
         }, (c: Child, i: number) => c.id + ':' + (i === this.selected).toString())
         if (this.data.children.length === 0) {
@@ -1013,6 +1068,62 @@ export struct FormalDashboard {
         }
       }
     }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 })
+  }
+  @Builder
+  WeeklyReportView() {
+    Column({ space: 10 }) {
+      this.Title('多维周报')
+      Row({ space: 8 }) {
+        Button('上一周').enabled(!this.busy && !!this.data.children[this.selected] &&
+          (this.weeklyWeek || this.data.weekStart) > shiftWeek(this.data.weekStart, -104))
+          .onClick(() => { this.weeklyFilter = 'all'; this.loadWeekly(shiftWeek(this.weeklyWeek || this.data.weekStart, -1)); })
+        Button('下一周').enabled(!this.busy && (this.weeklyWeek || this.data.weekStart) < this.data.weekStart)
+          .onClick(() => { this.weeklyFilter = 'all'; this.loadWeekly(shiftWeek(this.weeklyWeek || this.data.weekStart, 1)); })
+      }
+      Text('周起始 ' + (this.weeklyWeek || this.data.weekStart)).fontColor(MUTED)
+      if (!this.data.children[this.selected]) { Text('请先选择孩子') }
+      else if (!this.weeklyLoaded) {
+        Button('加载周报').enabled(!this.busy).onClick(() => { this.loadWeekly(this.weeklyWeek || this.data.weekStart); })
+      } else {
+        Text(this.weeklyReport.updatedAt ? '最近入库 ' + this.weeklyReport.updatedAt : '暂无统计记录')
+          .fontColor(MUTED).fontSize(12)
+        Button('有效阅读 ' + Math.round(this.weeklyReport.effectiveMs / 60000) + ' 分钟 · 查看记录')
+          .backgroundColor(TINT).fontColor(ACCENT).onClick(() => { this.weeklyFilter = 'time'; })
+        Button('真实提问 ' + this.weeklyReport.questions + ' 次 · 查看记录')
+          .backgroundColor(TINT).fontColor(ACCENT).onClick(() => { this.weeklyFilter = 'questions'; })
+        ForEach(this.weeklyReport.categories, (c: WeeklyCategory) => {
+          Button(categoryName(c.category) + ' · ' + Math.round(c.effectiveMs / 60000) + ' 分钟')
+            .backgroundColor(TINT).fontColor(ACCENT).onClick(() => { this.weeklyFilter = 'category:' + c.category; })
+        }, (c: WeeklyCategory) => c.category)
+        ForEach(this.weeklyReport.days, (d: WeeklyDay) => {
+          Text(d.date + ' · ' + Math.round(d.effectiveMs / 60000) + ' 分钟 · ' + d.questions + ' 次提问')
+            .fontSize(13).fontColor(MUTED)
+        }, (d: WeeklyDay) => d.date)
+        this.Title('对应阅读记录')
+        Button('显示全部记录').backgroundColor(TINT).fontColor(ACCENT).onClick(() => { this.weeklyFilter = 'all'; })
+        ForEach(this.weeklyReport.records, (r: WeeklyRecord) => {
+          if (this.weeklyFilter === 'all' || (this.weeklyFilter === 'time' && r.effectiveMs > 0) ||
+            (this.weeklyFilter === 'questions' && r.questions > 0) || this.weeklyFilter === 'category:' + r.category) {
+            Column({ space: 6 }) {
+              Button(this.packTitle(r.packId) + ' · ' + r.startedAt.slice(0, 10))
+                .backgroundColor(TINT).fontColor(ACCENT).onClick(() => {
+                  this.weeklyRecordId = this.weeklyRecordId === r.sessionId ? '' : r.sessionId;
+                })
+              if (this.weeklyRecordId === r.sessionId) {
+                Text((r.source === 'class' ? '班级任务' : r.source === 'family' ? '家庭计划' : '自由阅读') +
+                  ' · ' + categoryName(r.category) + ' · 本周 ' + Math.round(r.effectiveMs / 1000) +
+                  ' 秒 · ' + r.questions + ' 次提问').fontSize(13).fontColor(MUTED)
+              }
+            }.width('100%').padding(8).backgroundColor(Color.White).borderRadius(12)
+          }
+        }, (r: WeeklyRecord) => r.sessionId + ':' + this.weeklyFilter + ':' + (this.weeklyRecordId === r.sessionId).toString())
+        if (this.weeklyReport.nextBefore) {
+          Button('加载更多记录').enabled(!this.busy)
+            .onClick(() => { this.loadWeekly(this.weeklyWeek, true); })
+        }
+        if (!this.weeklyReport.records.length) { Text('本周暂无对应阅读记录').fontColor(MUTED) }
+      }
+    }.width('100%').padding(12)
   }
   @Builder
   CategoryComparison() {
@@ -1222,12 +1333,15 @@ export struct FormalDashboard {
             if (this.role === 'parent') {
               Button('兴趣对比').backgroundColor(this.tab === 5 ? TINT : '#F3F6FA').fontColor(ACCENT)
                 .enabled(!this.busy).onClick(() => { this.tab = 5; this.loadCategory(this.categoryWeek || this.data.weekStart); })
+              Button('多维周报').backgroundColor(this.tab === 6 ? TINT : '#F3F6FA').fontColor(ACCENT)
+                .enabled(!this.busy).onClick(() => { this.tab = 6; this.loadWeekly(this.weeklyWeek || this.data.weekStart); })
             }
             if (this.tab === 1) { this.Catalog() }
             else if (this.tab === 2 && this.role === 'parent') { this.DevicePairing() }
             else if (this.tab === 3 && this.role === 'parent') { this.QuestionInbox() }
             else if (this.tab === 4 && this.role === 'parent') { this.Discussions() }
             else if (this.tab === 5 && this.role === 'parent') { this.CategoryComparison() }
+            else if (this.tab === 6 && this.role === 'parent') { this.WeeklyReportView() }
             else if (this.role === 'parent') { this.ParentReport() }
             else { this.TeacherBoard() }
           }

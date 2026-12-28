@@ -76,8 +76,29 @@ class WeeklyReportTests(unittest.TestCase):
                 self.assertEqual(new["days"][0]["effectiveMs"], 60000)
                 self.assertEqual(new["categories"], [{"category": "science", "effectiveMs": 60000}])
                 self.assertIsNotNone(new["updatedAt"])
+                self.assertEqual(new["records"][0]["sessionId"], "session")
+                self.assertEqual(new["records"][0]["effectiveMs"], 60000)
                 with self.assertRaises(PermissionError):
                     weekly_report(c, "B" * 43, "child", "2026-12-28", now)
+                for i in range(31):
+                    sid = "extra-" + str(i)
+                    c.execute("""INSERT INTO reading_sessions(id,profile_id,child_id,pack_id,started_at)
+                        VALUES (%s,'profile','child','pack','2026-12-28 01:00Z')""", (sid,))
+                    for seq, kind, payload in [(1, "started", {"pack_id": "pack"}), (2, "question", {})]:
+                        c.execute("""INSERT INTO reading_events
+                            (device_id,event_id,session_id,profile_id,seq,kind,occurred_at,payload)
+                            VALUES ('d',%s,%s,'profile',%s,%s,'2026-12-28 01:00Z',%s)""",
+                            (sid + "-" + str(seq), sid, seq, kind, Jsonb(payload)))
+                    with c.cursor() as cur:
+                        _recompute_summary(cur, sid)
+                first = weekly_report(c, "A" * 43, "child", "2026-12-28", now)
+                second = weekly_report(c, "A" * 43, "child", "2026-12-28", now, first["nextBefore"])
+                self.assertEqual((len(first["records"]), len(second["records"])), (30, 2))
+                self.assertEqual(first["questions"], 32)
+                self.assertFalse({r["sessionId"] for r in first["records"]} &
+                                 {r["sessionId"] for r in second["records"]})
+                with self.assertRaises(ValueError):
+                    weekly_report(c, "A" * 43, "child", "2026-12-28", now, "missing")
             finally:
                 c.execute("ROLLBACK")
                 c.execute("SET search_path TO public")

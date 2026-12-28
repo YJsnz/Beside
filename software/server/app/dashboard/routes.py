@@ -20,11 +20,12 @@ async def get_weekly_report(child_id: str, request: Request):
     if len(parts) != 2 or parts[0].lower() != "bearer":
         return JSONResponse({"detail": "unauthorized"}, 401, headers=headers)
     query = request.query_params.multi_items()
-    if len(query) != 1 or query[0][0] != "week":
+    params = dict(query)
+    if len(params) != len(query) or set(params) not in ({"week"}, {"week", "before"}):
         return JSONResponse({"detail": "invalid request"}, 400, headers=headers)
     def load():
         with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True, connect_timeout=2) as conn:
-            return weekly_report(conn, parts[1], child_id, query[0][1])
+            return weekly_report(conn, parts[1], child_id, params["week"], before=params.get("before"))
     try:
         result = await run_in_threadpool(load)
     except DashboardUnauthorized:
