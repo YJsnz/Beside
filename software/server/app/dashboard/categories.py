@@ -15,8 +15,7 @@ def _round(value):
     return float(value.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)) if value is not None else None
 
 
-def category_comparison(conn, token, child_id, week, now=None):
-    _id(child_id)
+def week_bounds(week, now=None):
     now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     current = now.date() - timedelta(days=now.weekday())
     try:
@@ -27,15 +26,26 @@ def category_comparison(conn, token, child_id, week, now=None):
         raise ValueError("invalid week")
     start = datetime.combine(monday, time.min, timezone.utc)
     end = min(start + timedelta(days=7), now)
+    return monday, start, end
+
+
+def authorize_child(conn, cur, token, child_id):
+    _id(child_id)
+    account = _principal(conn, cur, "parent", token)
+    cur.execute("""SELECT 1 FROM child_access a JOIN family_members m ON m.id=a.member_id
+        AND m.family_id=a.family_id WHERE a.child_id=%s AND m.account_id=%s
+        AND m.ended_at IS NULL FOR SHARE OF a,m""", (child_id, account))
+    if not cur.fetchone():
+        raise PermissionError()
+
+
+def category_comparison(conn, token, child_id, week, now=None):
+    monday, start, end = week_bounds(week, now)
+    _id(child_id)
     previous = start - timedelta(days=7)
     previous_end = previous + (end - start)
     with conn.transaction(), conn.cursor() as cur:
-        account = _principal(conn, cur, "parent", token)
-        cur.execute("""SELECT 1 FROM child_access a JOIN family_members m ON m.id=a.member_id
-            AND m.family_id=a.family_id WHERE a.child_id=%s AND m.account_id=%s
-            AND m.ended_at IS NULL FOR SHARE OF a,m""", (child_id, account))
-        if not cur.fetchone():
-            raise PermissionError()
+        authorize_child(conn, cur, token, child_id)
         # Attribute each session's summary to its UTC start time for both periods.
         cur.execute("""SELECT COALESCE(c.category,'unclassified'),
             COALESCE(sum(r.effective_ms) FILTER (WHERE s.started_at >= %s AND s.started_at < %s),0),
