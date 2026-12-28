@@ -238,7 +238,7 @@ def dashboard(conn, application, token, now=None):
                     SELECT v.task_id,v.revision,r.pack_id,r.rules,count(*),count(*) FILTER (WHERE v.status='completed'),
                            count(*) FILTER (WHERE v.status='reading')
                     FROM teaching_progress v JOIN task_revisions r ON r.task_id=v.task_id AND r.revision=v.revision
-                    WHERE v.teacher_account_id=%s AND v.class_id=%s
+                    WHERE v.teacher_account_id=%s AND v.class_id=%s AND v.status<>'cancelled'
                     GROUP BY v.task_id,v.revision,r.pack_id,r.rules ORDER BY v.task_id,v.revision DESC LIMIT 100
                 """, (principal.account_id, class_id))
                 tasks = [{"id": i, "revision": rev, "packId": pack, "total": n, "completed": done,

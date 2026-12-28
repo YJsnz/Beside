@@ -198,7 +198,9 @@ def revise_task(conn, token, task_id, expected_revision, pack_id, segment_ids, c
         roster = {r["child_id"]: r for r in cur.fetchall()}
         if set(child_ids) - set(roster):
             raise TaskDenied()
-        cur.execute("SELECT id,child_id,status,enrollment_id,feedback_grant_id FROM assignments WHERE task_id=%s FOR UPDATE", (task_id,))
+        cur.execute("""SELECT a.id,a.child_id,a.status,a.enrollment_id,a.feedback_grant_id,a.pack_id,r.rules
+            FROM assignments a JOIN task_revisions r ON r.task_id=a.task_id AND r.revision=a.revision
+            WHERE a.task_id=%s FOR UPDATE OF a""", (task_id,))
         previous = cur.fetchall()
         started = {a["child_id"] for a in previous if a["status"] in ("reading", "completed")
                    and a["child_id"] in roster and a["enrollment_id"] == roster[a["child_id"]]["enrollment_id"]
@@ -206,22 +208,38 @@ def revise_task(conn, token, task_id, expected_revision, pack_id, segment_ids, c
         recipients = [roster[c] for c in child_ids if c not in started]
         if not recipients:
             raise TaskConflict()
+        manual = {a['child_id']: a for a in previous if a['status'] == 'pending' and a['rules'].get('manualGroup')
+                  and a['child_id'] in roster and a['enrollment_id'] == roster[a['child_id']]['enrollment_id']
+                  and a['feedback_grant_id'] == roster[a['child_id']]['grant_id']}
+        if any(r['child_id'] in manual and manual[r['child_id']]['pack_id'] != pack_id for r in recipients):
+            raise TaskConflict()
         pending = [a["id"] for a in previous if a["status"] == "pending"]
         if pending:
             cur.execute("UPDATE assignments SET status='cancelled' WHERE id=ANY(%s)", (pending,))
             cur.execute("UPDATE deliveries SET status='cancelled' WHERE assignment_id=ANY(%s)", (pending,))
-        revision = expected_revision + 1
+        revision = expected_revision
         selected = [s for s in segments if s in segment_ids]
         rules = {"segmentIds": selected, "completion": "all", "dueDate": due_date}
-        if 'tierPolicy' in previous_revision['rules']:
-            rules['tierPolicy'] = previous_revision['rules']['tierPolicy']
-        cur.execute("""INSERT INTO task_revisions(task_id,revision,class_id,author_teaching_id,pack_id,rules)
-            VALUES (%s,%s,%s,%s,%s,%s)""", (task_id, revision, task["class_id"], task["teacher_id"], pack_id,
-            Jsonb(rules)))
+        cur.execute("""SELECT rules FROM task_revisions WHERE task_id=%s AND NOT (rules ? 'manualGroup')
+            ORDER BY revision DESC LIMIT 1""", (task_id,))
+        base_rules = cur.fetchone()['rules']
+        if 'tierPolicy' in base_rules:
+            rules['tierPolicy'] = base_rules['tierPolicy']
+        group_revisions = {}
         for recipient in recipients:
+            old = manual.get(recipient['child_id'])
+            group = old['rules']['manualGroup'] if old else None
+            if group not in group_revisions:
+                revision += 1
+                group_rules = dict(old['rules'], dueDate=due_date) if old else rules
+                cur.execute("""INSERT INTO task_revisions(task_id,revision,class_id,author_teaching_id,pack_id,rules)
+                    VALUES (%s,%s,%s,%s,%s,%s)""", (task_id, revision, task["class_id"], task["teacher_id"], pack_id,
+                    Jsonb(group_rules)))
+                group_revisions[group] = revision
+            recipient_revision = group_revisions[group]
             assignment = uuid.uuid4().hex
             cur.execute("""INSERT INTO assignments(id,task_id,revision,pack_id,class_id,child_id,enrollment_id,feedback_grant_id)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""", (assignment, task_id, revision, pack_id, task["class_id"],
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""", (assignment, task_id, recipient_revision, pack_id, task["class_id"],
                 recipient["child_id"], recipient["enrollment_id"], recipient["grant_id"]))
             cur.execute("""SELECT p.id FROM device_profiles p JOIN device_bindings b ON b.id=p.binding_id
                 JOIN devices d ON d.id=b.device_id WHERE p.child_id=%s AND p.ended_at IS NULL

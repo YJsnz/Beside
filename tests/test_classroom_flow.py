@@ -438,9 +438,33 @@ class ClassroomFlowTests(unittest.TestCase):
             finally:
                 journal.close()
                 replica.close()
+            # A manual group revision replaces the pending device grant with its selected pages.
+            self.assertEqual(self.f.client.put("/v1/teacher/classes/" + classroom + "/tiers/advanced", headers=teacher,
+                json={"expectedRevision": 0, "difficulty": 3, "targetMinutes": 20, "questionCount": 2}).status_code, 200)
+            task_id = task.json()["taskId"]
+            old_assignment = self.f.conn.execute("SELECT id FROM assignments WHERE task_id=%s AND status='pending'",
+                                                 (task_id,)).fetchone()[0]
+            selected_segments = [manifest["segments"][0]["segmentId"]]
+            grouped = self.f.client.post("/v1/teacher/tasks/" + task_id + "/groups", headers=teacher,
+                json={"requestKey": "device-group", "sourceRevision": 1, "assignmentIds": [old_assignment],
+                      "tier": "advanced", "tierRevision": 1, "segmentIds": selected_segments, "reason": "调整页段"})
+            self.assertEqual(grouped.status_code, 200, grouped.text)
+            new_assignment = self.f.conn.execute("SELECT id FROM assignments WHERE task_id=%s AND status='pending'",
+                                                 (task_id,)).fetchone()[0]
+            updated = SyncReplica(root / "grouped.sqlite", scope=device["binding_id"])
+            try:
+                ChangePullClient("https://example.invalid", lambda: device["device_token"], transport=transport).pull_once(updated)
+                new_grant = next(g for g in ReplicaReaderAccess(updated).grants() if g.binding.assignment_id == new_assignment)
+                self.assertEqual(new_grant.segment_ids, tuple(selected_segments))
+                self.assertNotEqual(old_assignment, new_assignment)
+                self.assertEqual(self.f.conn.execute("SELECT count(*) FROM deliveries WHERE assignment_id=%s AND status='queued'",
+                                                     (new_assignment,)).fetchone()[0], 2)
+            finally:
+                updated.close()
             # Leaving revokes only the class source, while the independent family source survives.
             leave = self.f.client.post("/v1/parent/enrollments/" + enrollment + "/leave", headers=parent)
             self.assertEqual(leave.status_code, 200, leave.text)
+            self.assertEqual(self.f.client.get("/v1/teacher/tasks/" + task_id + "/groups", headers=teacher).json()["items"], [])
             class_grant = next(g for g in grants if g.binding.assignment_id)
             device_headers = {"Authorization": "Bearer " + device["device_token"]}
             manifest_path = "/v1/packs/" + pack + "/manifest"
@@ -579,6 +603,39 @@ class ClassroomFlowTests(unittest.TestCase):
         board = self.f.client.get("/v1/app/teacher/dashboard", headers=teacher).json()
         revisions = [t for t in board["classes"][0]["tasks"] if t["id"] == task]
         self.assertEqual({t["currentRevision"] for t in revisions}, {2})
+        tier = self.f.client.put("/v1/teacher/classes/" + classroom + "/tiers/advanced", headers=teacher,
+            json={"expectedRevision": 0, "difficulty": 3, "targetMinutes": 20, "questionCount": 2})
+        self.assertEqual(tier.status_code, 200, tier.text)
+        pending = self.f.conn.execute("SELECT id FROM assignments WHERE task_id=%s AND revision=2 AND child_id=%s",
+                                      (task, children[1])).fetchone()[0]
+        group_path = path + "/groups"
+        group = {"requestKey": "manual-group", "sourceRevision": 2, "assignmentIds": [pending],
+                 "tier": "advanced", "tierRevision": 1, "segmentIds": revision["segmentIds"], "reason": "按课堂表现调整"}
+        self.assertEqual(self.f.client.post(group_path, headers=parent, json=group).status_code, 401)
+        self.assertEqual(self.f.client.post(group_path, headers=other, json=group).status_code, 403)
+        self.assertEqual(self.f.client.post(group_path, headers=teacher,
+            json=dict(group, segmentIds=["unknown"])).status_code, 400)
+        grouped = self.f.client.post(group_path, headers=teacher, json=group)
+        self.assertEqual(grouped.status_code, 200, grouped.text)
+        self.assertEqual(grouped.json()["revision"], 3)
+        self.assertEqual(self.f.client.post(group_path, headers=teacher, json=group).json(), grouped.json())
+        self.assertEqual(self.f.client.post(group_path, headers=teacher,
+            json=dict(group, reason="另一个原因")).status_code, 409)
+        self.assertEqual(self.f.client.post(group_path, headers=teacher,
+            json=dict(group, requestKey="new-key")).status_code, 409)
+        self.assertEqual(self.f.client.get(group_path, headers=other).status_code, 403)
+        history = self.f.client.get(group_path, headers=teacher).json()["items"]
+        self.assertEqual((history[0]["reason"], history[0]["afterPolicy"]["tier"], history[0]["members"]),
+                         (group["reason"], "advanced", 1))
+        self.assertEqual(self.f.conn.execute("SELECT status FROM assignments WHERE id=%s", (pending,)).fetchone()[0], "cancelled")
+        changed_again = self.f.client.patch(path, headers=teacher, json=dict(revision, expectedRevision=3))
+        self.assertEqual(changed_again.status_code, 200, changed_again.text)
+        rules = self.f.conn.execute("SELECT r.rules FROM assignments a JOIN task_revisions r ON r.task_id=a.task_id "
+            "AND r.revision=a.revision WHERE a.task_id=%s AND a.child_id=%s AND a.status='pending'",
+            (task, children[1])).fetchone()[0]
+        self.assertEqual(rules["tierPolicy"]["tier"], "advanced")
+        self.assertEqual(rules["manualGroup"], grouped.json()["decisionId"])
+        self.assertEqual(rules["segmentIds"], group["segmentIds"])
 
     def test_teacher_invitation_and_departure(self):
         lead = self.account("lead", "teacher")

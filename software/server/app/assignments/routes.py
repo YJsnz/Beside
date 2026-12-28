@@ -11,6 +11,7 @@ from ..plans.routes import _read_limited_body, _BodyTooLarge, _unique_object, _r
 import json
 from pydantic import BaseModel, ConfigDict, StrictInt
 from .tiers import list_tiers, save_tier, task_evidence, tier_advice
+from .groups import regroup, group_history
 
 router = APIRouter()
 
@@ -21,6 +22,17 @@ class TierBody(BaseModel):
     difficulty: StrictInt
     targetMinutes: StrictInt
     questionCount: StrictInt
+
+
+class GroupBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    requestKey: str
+    sourceRevision: StrictInt
+    assignmentIds: list[str]
+    tier: str
+    tierRevision: StrictInt
+    segmentIds: list[str]
+    reason: str
 
 
 def _tier_operation(authorization, operation, *args):
@@ -63,6 +75,17 @@ async def get_task_evidence(task_id: str, revision: int, authorization: str | No
 @router.get("/v1/teacher/tasks/{task_id}/revisions/{revision}/tier-advice")
 async def get_tier_advice(task_id: str, revision: int, authorization: str | None = Header(default=None)):
     return await run_in_threadpool(_tier_operation, authorization, tier_advice, task_id, revision)
+
+
+@router.post("/v1/teacher/tasks/{task_id}/groups")
+async def post_group(task_id: str, body: GroupBody, authorization: str | None = Header(default=None)):
+    return await run_in_threadpool(_tier_operation, authorization, regroup, task_id, body.sourceRevision,
+        body.requestKey, body.assignmentIds, body.tier, body.tierRevision, body.segmentIds, body.reason)
+
+
+@router.get("/v1/teacher/tasks/{task_id}/groups")
+async def get_groups(task_id: str, authorization: str | None = Header(default=None)):
+    return await run_in_threadpool(_tier_operation, authorization, group_history, task_id)
 
 
 def _publish(token, data):
