@@ -25,11 +25,13 @@ def rms(pcm):
 
 
 class BargeInMonitor:
-    def __init__(self, source=None, *, calibration_blocks=12, floor=650, multiplier=2.5):
-        if calibration_blocks < 3 or floor <= 0 or multiplier <= 1:
+    def __init__(self, source=None, *, calibration_blocks=12, floor=650, multiplier=2.5, consecutive_blocks=4):
+        if (calibration_blocks < 3 or floor <= 0 or multiplier <= 1 or type(consecutive_blocks) is not int
+                or not 2 <= consecutive_blocks <= 10):
             raise ValueError("invalid barge-in thresholds")
         self.source = source if source is not None else AlsaStreamingInput()
         self.calibration_blocks = calibration_blocks
+        self.consecutive_blocks = consecutive_blocks
         self.floor, self.multiplier = floor, multiplier
         self.stop_event = threading.Event()
         self.triggered = threading.Event()
@@ -47,7 +49,7 @@ class BargeInMonitor:
         return self
 
     def _watch(self):
-        baseline, recent, consecutive = [], deque(maxlen=3), 0
+        baseline, recent, consecutive = [], deque(maxlen=self.consecutive_blocks + 1), 0
         try:
             with closing(self.source.chunks(cancel=self.stop_event)) as chunks:
                 for chunk in chunks:
@@ -67,7 +69,7 @@ class BargeInMonitor:
                             self.ready.set()
                         continue
                     consecutive = consecutive + 1 if level > self.threshold else 0
-                    if consecutive >= 2:
+                    if consecutive >= self.consecutive_blocks:
                         for previous in recent:
                             self.audio.put_nowait(previous)
                         self.triggered.set()

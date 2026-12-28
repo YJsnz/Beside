@@ -72,6 +72,18 @@ class ServeTests(unittest.TestCase):
         self.config.write_text(json.dumps(self.data), encoding="utf-8")
         self.assertEqual(Settings.load(self.config).sync_interval_seconds, 30)
 
+    def test_speech_monitor_configuration(self):
+        for options in ({"floor": 800, "multiplier": 1.8, "consecutive_blocks": 4},
+                        {"floor": True}, {"multiplier": 1}, {"consecutive_blocks": 1},
+                        {"floor": float("nan")}, {"unknown": 1}):
+            self.data["speech_monitor"] = options
+            self.config.write_text(json.dumps(self.data), encoding="utf-8")
+            if options.get("floor") == 800:
+                self.assertEqual(Settings.load(self.config).speech_monitor, options)
+            else:
+                with self.assertRaises(ValueError):
+                    Settings.load(self.config)
+
     def test_assembled_host_scans_asks_and_resumes_with_simulated_devices(self):
         self.check_assembled_question(audio_missing=False)
 

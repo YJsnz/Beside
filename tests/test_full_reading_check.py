@@ -109,7 +109,7 @@ class FullReadingCheckTests(unittest.TestCase):
             def chunks(self, *, cancel):
                 yield from [quiet] * 3 + [loud, quiet, loud, loud]
                 release.wait(2)
-        monitor = BargeInMonitor(Source(), calibration_blocks=3).start()
+        monitor = BargeInMonitor(Source(), calibration_blocks=3, consecutive_blocks=2).start()
         try:
             self.assertTrue(monitor.triggered.wait(2))
             self.assertIsNone(monitor.error)

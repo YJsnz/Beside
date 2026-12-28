@@ -13,6 +13,21 @@ import sys
 import threading
 
 
+def validate_monitor_options(options):
+    """Validate the optional host configuration before opening audio devices."""
+    if options is None:
+        return {}
+    if not isinstance(options, dict) or set(options) - {"floor", "multiplier", "consecutive_blocks"}:
+        raise ValueError("invalid speech monitor options")
+    floor, multiplier, blocks = (options.get("floor", 650), options.get("multiplier", 2.5),
+                                 options.get("consecutive_blocks", 4))
+    if (type(floor) not in (int, float) or not 0 < floor <= 32767 or
+            type(multiplier) not in (int, float) or not 1 < multiplier <= 20 or
+            type(blocks) is not int or not 2 <= blocks <= 10):
+        raise ValueError("invalid speech monitor thresholds")
+    return dict(options)
+
+
 def rms(pcm):
     samples = array("h")
     samples.frombytes(pcm)
@@ -24,11 +39,15 @@ def rms(pcm):
 class SpeechMonitor:
     """One-use monitor. PCM stays in bounded memory and is discarded on stop."""
 
-    def __init__(self, source, *, calibration_blocks=12, floor=650, multiplier=2.5, capacity=100):
+    def __init__(self, source, *, calibration_blocks=12, floor=650, multiplier=2.5, capacity=100,
+                 consecutive_blocks=4):
         if (type(calibration_blocks) is not int or calibration_blocks < 3 or
                 type(capacity) is not int or capacity < 4 or floor <= 0 or multiplier <= 1):
             raise ValueError("invalid speech monitor thresholds")
+        if type(consecutive_blocks) is not int or not 2 <= consecutive_blocks <= 10 or capacity < consecutive_blocks + 1:
+            raise ValueError("invalid sustained speech threshold")
         self.source = source
+        self.consecutive_blocks = consecutive_blocks
         self.calibration_blocks, self.floor, self.multiplier = calibration_blocks, floor, multiplier
         self._queue = queue.Queue(maxsize=capacity)
         self._stop = threading.Event()
@@ -44,7 +63,7 @@ class SpeechMonitor:
         return self
 
     def _watch(self):
-        baseline, recent, consecutive = [], deque(maxlen=3), 0
+        baseline, recent, consecutive = [], deque(maxlen=self.consecutive_blocks + 1), 0
         try:
             with closing(self.source.chunks(cancel=self._stop)) as chunks:
                 for block in chunks:
@@ -61,7 +80,7 @@ class SpeechMonitor:
                     threshold = max(self.floor, sorted(baseline)[math.ceil(len(baseline) * .95) - 1]
                                     * self.multiplier)
                     consecutive = consecutive + 1 if level > threshold else 0
-                    if consecutive >= 2:
+                    if consecutive >= self.consecutive_blocks:
                         for previous in recent:
                             self._queue.put_nowait(previous)
                         self.triggered.set()

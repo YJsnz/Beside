@@ -9,6 +9,7 @@ from unittest.mock import Mock
 
 from device.reader.loop import ReaderLoop
 from device.reader.speech.monitor import SpeechMonitor
+from device.reader.speech.endpoint import EndpointConfig, SpeechEndpoint
 import test_reader_runtime
 from test_spoken_question import Recognizer, endpoint
 from test_spoken_question import Microphone
@@ -40,6 +41,26 @@ def block(level):
 
 
 class ReaderLoopTests(unittest.TestCase):
+    def test_monitor_ignores_short_bursts_until_sustained_speech(self):
+        three, continue_voice, stop = threading.Event(), threading.Event(), threading.Event()
+        class SourceWithBursts:
+            def chunks(self, *, cancel):
+                yield from [block(100)] * 3 + [block(2000)] * 3
+                three.set()
+                continue_voice.wait(2)
+                yield block(2000)
+                stop.wait(2)
+        monitor = SpeechMonitor(SourceWithBursts(), calibration_blocks=3).start()
+        try:
+            self.assertTrue(three.wait(2))
+            self.assertFalse(monitor.triggered.is_set())
+            continue_voice.set()
+            self.assertTrue(monitor.triggered.wait(2))
+        finally:
+            continue_voice.set()
+            stop.set()
+            monitor.stop()
+
     def test_active_question_pauses_answers_and_resumes(self):
         fixture = test_reader_runtime.RuntimeTests("test_full_story_and_spoken_answer")
         fixture.setUp()
@@ -55,16 +76,18 @@ class ReaderLoopTests(unittest.TestCase):
         nfc.poll.side_effect = [fixture.uids[0], None, None]
         question = fixture.sample["entries"][0]["questions"][0]
         loop = ReaderLoop(fixture.runtime, nfc, Recognizer(question), monitor, scan_interval=.001,
-            ask_options={"endpoint_factory": endpoint, "play_answer": lambda flow: answers.append(flow.answer)},
+            ask_options={"endpoint_factory": lambda: SpeechEndpoint(EndpointConfig(rms_threshold=300,
+                preroll_ms=40, min_voice_ms=60, silence_ms=80, wait_ms=400, max_speech_ms=1000)),
+                "play_answer": lambda flow: answers.append(flow.answer)},
             on_event=events.append)
         self.addCleanup(loop.close)
         loop.tick()
         first = loop.monitor
-        for level in (0, 0, 0, 1000, 1000, 1000, 0, 0, 0, 0):
+        for level in (0, 0, 0, 1000, 1000, 1000, 1000, 0, 0, 0, 0):
             sources[0].blocks.put(block(level))
         self.assertTrue(first.triggered.wait(2))
         loop.tick()
-        self.assertEqual(len(answers), 1)
+        self.assertEqual(len(answers), 1, events)
         self.assertTrue(sources[0].closed)
         self.assertTrue(fixture.runtime.modes.is_playing)
         self.assertIsNot(loop.monitor, first)

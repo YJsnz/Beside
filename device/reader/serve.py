@@ -33,7 +33,7 @@ from .library.free_prepare import FreePackPreparer
 from .loop import ReaderLoop
 from .runtime import ReaderRuntime
 from .session.card_registry import CardRegistry
-from .speech.monitor import SpeechMonitor
+from .speech.monitor import SpeechMonitor, validate_monitor_options
 from .speech.sherpa_tts import SherpaTts
 from .speech.zipformer_stream import ZipformerStream
 from .sync.reader_access import ReplicaReaderAccess
@@ -65,6 +65,7 @@ class Settings:
     echo: dict | None
     tts: dict | None
     sync_interval_seconds: int | None = None
+    speech_monitor: dict | None = None
 
     @classmethod
     def load(cls, path):
@@ -118,7 +119,7 @@ class Settings:
         return cls(location("library_root"), location("state_dir"), location("replica_path"), location("model_root"),
                    string("scope"), registry, child, string("audio_input", "plughw:CARD=Device,DEV=0"),
                    string("audio_output", "plughw:CARD=Device,DEV=0"), string("i2c_device", "/dev/i2c-3"),
-                   address, voice_id, url, echo, tts, interval)
+                   address, voice_id, url, echo, tts, interval, validate_monitor_options(data.get("speech_monitor")))
 
 
 class RetryingNfc:
@@ -322,11 +323,13 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
     access = ReplicaReaderAccess(replica)
     check_local(settings, access)
     settings.state_dir.mkdir(parents=True, exist_ok=True)
-    pipeline = (EchoAudioPipeline(capture_device=settings.audio_input, **settings.echo)
+    pipeline = (EchoAudioPipeline(capture_device=settings.audio_input,
+                                  monitor_options=settings.speech_monitor, **settings.echo)
                 if settings.echo is not None else None)
     output_factory = pipeline.output_factory if pipeline else AlsaPcmOutput
     monitor_factory = (pipeline.monitor_factory if pipeline else
-                       lambda: SpeechMonitor(AlsaStreamingInput(settings.audio_input)))
+                       lambda: SpeechMonitor(AlsaStreamingInput(settings.audio_input),
+                                             **(settings.speech_monitor or {})))
     reader_factory = make_alsa_reader_factory(library_root=settings.library_root,
         sqlite_path=settings.state_dir / "progress.sqlite3", device=settings.audio_output,
         output_factory=output_factory)
