@@ -4,6 +4,7 @@ import json
 
 from ..auth.sessions import authenticate_session
 from ..plans.service import _verify_publication_manifest
+from ..reading.events import _selected_coverage_complete
 
 
 class DashboardUnauthorized(Exception):
@@ -82,6 +83,18 @@ def dashboard(conn, application, token, now=None):
                 plans = [{"id": i, "packId": p, "startDate": a.isoformat(), "endDate": b.isoformat(),
                           "revision": rev, "segmentIds": rules["segmentIds"]}
                          for i, p, a, b, rev, rules in cur.fetchall()]
+                for plan in plans:
+                    cur.execute("""
+                        SELECT s.id,s.started_at,COALESCE(r.ended,false)
+                        FROM reading_sessions s
+                        LEFT JOIN reading_session_summaries r ON r.session_id=s.id
+                        WHERE s.family_plan_id=%s AND s.family_plan_revision=%s
+                          AND s.child_id=%s AND s.pack_id=%s
+                    """, (plan["id"], plan["revision"], child_id, plan["packId"]))
+                    sessions = cur.fetchall()
+                    ended = [(sid, start) for sid, start, finished in sessions if finished]
+                    complete = _selected_coverage_complete(cur, plan["packId"], plan["segmentIds"], ended)
+                    plan["readingStatus"] = "completed" if complete else "reading" if sessions else "pending"
                 result["children"].append({"id": child_id, "nickname": nickname,
                     "daysMs": days, "questions": questions, "recent": recent, "plans": plans})
         else:

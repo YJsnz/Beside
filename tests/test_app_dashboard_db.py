@@ -114,6 +114,8 @@ class DashboardDatabaseTests(unittest.TestCase):
             self.assertEqual(plan.json(), repeated.json())
             plans = client.get("/v1/app/parent/dashboard", headers=parent).json()["children"][0]["plans"]
             self.assertEqual(len(plans), 1)
+            teacher_view = client.get("/v1/app/teacher/dashboard", headers=teacher).json()
+            self.assertNotIn(plans[0]["id"], json.dumps(teacher_view))
             path = "/v1/family-plans/" + plans[0]["id"]
             stale = client.request("DELETE", path, headers=parent, json={"expected_revision": 2})
             self.assertEqual(stale.status_code, 409, stale.text)

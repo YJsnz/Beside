@@ -1013,22 +1013,29 @@ def _update_assignment_progress(cur, assignment_id, child_id):
     selected = rules.get("segmentIds") if isinstance(rules, dict) else None
     if not isinstance(selected, list) or not selected or not all(isinstance(x, str) for x in selected):
         return
-    cur.execute("SELECT manifest_bytes,manifest_sha256 FROM story_pack_publications WHERE pack_id=%s", (pack_id,))
-    publication = cur.fetchone()
-    if not publication:
-        return
-    try:
-        raw, manifest = _parse_published_manifest(publication[0])
-        if not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), publication[1]):
-            return
-        durations = _manifest_segment_durations(manifest)
-    except (_EventOutcome, TypeError, ValueError):
-        return
     cur.execute("""SELECT s.id,s.started_at FROM reading_sessions s
                    JOIN reading_session_summaries r ON r.session_id=s.id AND r.ended
                    WHERE s.assignment_id=%s AND s.child_id=%s AND s.pack_id=%s""",
                 (assignment_id, child_id, pack_id))
-    sessions = cur.fetchall()
+    if _selected_coverage_complete(cur, pack_id, selected, cur.fetchall()):
+        cur.execute("UPDATE assignments SET status='completed' WHERE id=%s AND status='reading'", (assignment_id,))
+
+
+def _selected_coverage_complete(cur, pack_id, selected, sessions):
+    """Check selected segments against valid, ended sessions of one source."""
+    if not isinstance(selected, list) or not selected or not all(isinstance(x, str) for x in selected):
+        return False
+    cur.execute("SELECT manifest_bytes,manifest_sha256 FROM story_pack_publications WHERE pack_id=%s", (pack_id,))
+    publication = cur.fetchone()
+    if not publication:
+        return False
+    try:
+        raw, manifest = _parse_published_manifest(publication[0])
+        if not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), publication[1]):
+            return False
+        durations = _manifest_segment_durations(manifest)
+    except (_EventOutcome, TypeError, ValueError):
+        return False
     coverage = {}
     for session_id, started_at in sessions:
         cur.execute("""SELECT seq,kind,occurred_at,payload FROM reading_events
@@ -1038,15 +1045,15 @@ def _update_assignment_progress(cur, assignment_id, child_id):
     for segment in selected:
         duration = durations.get(segment)
         if not duration:
-            return
+            return False
         end = 0
         for left, right in sorted(coverage.get(segment, [])):
             if left > end:
                 break
             end = max(end, right)
         if end < duration:
-            return
-    cur.execute("UPDATE assignments SET status='completed' WHERE id=%s AND status='reading'", (assignment_id,))
+            return False
+    return True
 
 
 def _row_matches(row, device_id, event):

@@ -10,7 +10,10 @@ function validEndpoint(url: string): boolean {
 class LoginBody { auth_subject: string = ''; password: string = ''; }
 class LoginResult { token: string = ''; }
 class Recent { id: string = ''; bookId: string = ''; startedAt: string = ''; finished: boolean = false; effectiveMs: number = 0; }
-class Plan { id: string = ''; packId: string = ''; startDate: string = ''; endDate: string = ''; revision: number = 0; segmentIds: string[] = []; }
+class Plan {
+  id: string = ''; packId: string = ''; startDate: string = ''; endDate: string = '';
+  revision: number = 0; segmentIds: string[] = []; readingStatus: string = 'pending';
+}
 class CancelBody { expected_revision: number = 0; }
 class RevisionBody {
   expected_revision: number = 0; pack_id: string = ''; segment_ids: string[] = [];
@@ -191,6 +194,12 @@ export struct FormalDashboard {
     return pack ? pack.title : id;
   }
 
+  planStatus(status: string): string {
+    if (status === 'completed') { return '已完成'; }
+    if (status === 'reading') { return '阅读中'; }
+    return '未开始';
+  }
+
   editPlan(plan: Plan): void {
     this.cancelPlanId = ''; this.editPlanId = plan.id; this.editRevision = plan.revision;
     this.editPackId = plan.packId; this.editSegments = plan.segmentIds.slice();
@@ -344,6 +353,7 @@ export struct FormalDashboard {
           Column({ space: 6 }) {
             Text(this.packTitle(p.packId)).fontSize(16).fontWeight(FontWeight.Bold)
             Text(p.startDate + ' 至 ' + p.endDate + ' · 第 ' + p.revision + ' 版').fontSize(13)
+            Text(this.planStatus(p.readingStatus)).fontSize(13).fontColor(ACCENT)
             if (this.editPlanId === p.id) {
               Text('编辑第 ' + this.editRevision + ' 版计划').fontSize(14)
               ForEach(this.data.packs, (pack: Pack) => {
@@ -370,7 +380,7 @@ export struct FormalDashboard {
               Button('取消计划').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy).onClick(() => { this.cancelPlanId = p.id; })
             }
           }.width('100%').padding(10).backgroundColor(TINT).borderRadius(10)
-        }, (p: Plan) => p.id + ':' + p.revision + ':' + (this.cancelPlanId === p.id).toString())
+        }, (p: Plan) => p.id + ':' + p.revision + ':' + p.readingStatus + ':' + (this.cancelPlanId === p.id).toString())
         if (this.data.children[this.selected].plans.length === 0) { Text('暂无家庭计划') }
         this.Title('最近阅读')
         ForEach(this.data.children[this.selected].recent, (r: Recent) => {

@@ -132,6 +132,32 @@ class FormalClosureTests(unittest.TestCase):
         view = AuthorizedJournalView(journal, access)
         uploader = ReadingHttpsClient("https://example.invalid", lambda: ctx["token"], transport=transport)
         self.assertTrue(uploader.sync_once(view).acknowledged)
+        def status():
+            return f.client.get("/v1/app/parent/dashboard", headers=headers).json()["children"][0]["plans"][0]["readingStatus"]
+        self.assertEqual(status(), "reading")
+        first = manifest["segments"][0]
+        duration = first["audio"]["endMs"] - first["audio"]["startMs"]
+        journal.coverage("ready-session", first["segmentId"], 0, duration)
+        journal.ended("ready-session", first["segmentId"], duration, duration)
+        self.assertTrue(uploader.sync_once(view).acknowledged)
+        self.assertEqual(status(), "reading")
+        journal.started(ctx["profile_id"], "complete-session", pack,
+                        family_delivery_id=grant.binding.family_delivery_id, local_grant_id=grant.grant_id)
+        for segment in manifest["segments"]:
+            audio = segment["audio"]
+            journal.coverage("complete-session", segment["segmentId"], 0, audio["endMs"] - audio["startMs"])
+        last = manifest["segments"][-1]
+        duration = last["audio"]["endMs"] - last["audio"]["startMs"]
+        journal.ended("complete-session", last["segmentId"], duration, duration)
+        self.assertTrue(uploader.sync_once(view).acknowledged)
+        self.assertEqual(status(), "completed")
+        revised = f.client.patch(path, headers=headers, json=dict(
+            revision, expected_revision=current["revision"], end_date="2028-03-05"))
+        self.assertEqual(revised.status_code, 200, revised.text)
+        self.assertEqual(status(), "pending")
+        current = f.client.get("/v1/app/parent/dashboard", headers=headers).json()["children"][0]["plans"][0]
+        pull.pull_once(replica)
+        grant = access.grants()[0]
         journal.started(ctx["profile_id"], "offline-session", pack,
                         family_delivery_id=grant.binding.family_delivery_id, local_grant_id=grant.grant_id)
         cancelled = f.client.request("DELETE", path, headers=headers,
