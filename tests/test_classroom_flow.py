@@ -386,6 +386,31 @@ class ClassroomFlowTests(unittest.TestCase):
             finally:
                 journal.close()
                 replica.close()
+            # Leaving revokes only the class source, while the independent family source survives.
+            leave = self.f.client.post("/v1/parent/enrollments/" + enrollment + "/leave", headers=parent)
+            self.assertEqual(leave.status_code, 200, leave.text)
+            class_grant = next(g for g in grants if g.binding.assignment_id)
+            device_headers = {"Authorization": "Bearer " + device["device_token"]}
+            manifest_path = "/v1/packs/" + pack + "/manifest"
+            self.assertEqual(self.f.client.get(manifest_path, headers=teacher,
+                params={"profile_id": class_grant.binding.profile_id,
+                        "assignment_id": class_grant.binding.assignment_id}).status_code, 401)
+            self.assertEqual(self.f.client.get(manifest_path, headers=device_headers,
+                params={"profile_id": class_grant.binding.profile_id,
+                        "assignment_id": class_grant.binding.assignment_id}).status_code, 404)
+            self.assertEqual(self.f.client.get(manifest_path, headers=device_headers,
+                params={"profile_id": family_grant.binding.profile_id,
+                        "delivery_id": family_grant.binding.family_delivery_id}).status_code, 200)
+            replica = SyncReplica(root / "after-leave.sqlite", scope=device["binding_id"])
+            try:
+                ChangePullClient("https://example.invalid", lambda: device["device_token"], transport=transport).pull_once(replica)
+                remaining = ReplicaReaderAccess(replica).grants()
+                self.assertEqual(len(remaining), 1)
+                self.assertIsNotNone(remaining[0].binding.family_delivery_id)
+            finally:
+                replica.close()
+            teacher_board = self.f.client.get("/v1/app/teacher/dashboard", headers=teacher).json()
+            self.assertEqual(teacher_board["classes"][0]["tasks"], [])
 
     def test_selected_students_get_one_assignment_on_retry(self):
         import json
