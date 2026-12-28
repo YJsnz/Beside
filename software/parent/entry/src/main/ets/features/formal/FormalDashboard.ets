@@ -28,6 +28,13 @@ class TimelineEntry {
   finished: boolean = false; effectiveMs: number = 0; source: string = ''; taskResult: string = '';
 }
 class TimelinePage { items: TimelineEntry[] = []; nextBefore: string = ''; }
+class QuestionItem {
+  id: string = ''; childId: string = ''; nickname: string = ''; title: string = '';
+  segmentId: string = ''; page: number = 0; sourceText: string = ''; question: string = '';
+  revision: number = 0;
+}
+class QuestionPage { items: QuestionItem[] = []; }
+class AnswerDraft { expectedRevision: number = 0; answer: string = ''; quote: string = ''; }
 class Plan {
   id: string = ''; packId: string = ''; startDate: string = ''; endDate: string = '';
   revision: number = 0; segmentIds: string[] = []; readingStatus: string = 'pending';
@@ -91,6 +98,10 @@ export struct FormalDashboard {
   @State timelineExtra: TimelineEntry[] = [];
   @State timelineCursor: string = '';
   @State timelineLoaded: boolean = false;
+  @State questionItems: QuestionItem[] = [];
+  @State draftId: string = '';
+  @State draftAnswer: string = '';
+  @State draftQuote: string = '';
   private token: string = '';
   private endpoint: string = '';
   private requestKey: string = '';
@@ -201,6 +212,69 @@ export struct FormalDashboard {
     try { await this.refresh(); }
     catch (e) { this.message = e instanceof Error ? e.message : '刷新失败'; }
     finally { this.busy = false; }
+  }
+
+  async loadQuestions(): Promise<void> {
+    if (this.busy) { return; }
+    this.busy = true; this.message = ''; this.questionItems = []; this.draftId = '';
+    try {
+      const raw = await this.request('/v1/app/parent/questions', http.RequestMethod.GET);
+      const page = JSON.parse(raw) as QuestionPage;
+      if (!Array.isArray(page.items)) { throw new Error('工单格式错误'); }
+      if (this.active) { this.questionItems = page.items; }
+    } catch (e) { this.message = e instanceof Error ? e.message : '加载工单失败'; }
+    finally { this.busy = false; }
+  }
+
+  async sendDraft(item: QuestionItem): Promise<void> {
+    if (this.busy) { return; }
+    if (!this.draftAnswer.trim() || this.draftAnswer.length > 1000 ||
+      !this.draftQuote.trim() || !item.sourceText.includes(this.draftQuote)) {
+      this.message = '请填写补答，并选择书页中的原文作为依据'; return;
+    }
+    const body = new AnswerDraft();
+    body.expectedRevision = item.revision; body.answer = this.draftAnswer.trim(); body.quote = this.draftQuote;
+    this.busy = true; this.message = '';
+    try {
+      await this.request('/v1/app/parent/questions/' + encodeURIComponent(item.id) + '/drafts',
+        http.RequestMethod.POST, JSON.stringify(body));
+      this.draftId = ''; this.draftAnswer = ''; this.draftQuote = '';
+      this.questionItems = [];
+      const raw = await this.request('/v1/app/parent/questions', http.RequestMethod.GET);
+      this.questionItems = (JSON.parse(raw) as QuestionPage).items;
+      this.message = '补答已提交审核，审核前不会播放';
+    } catch (e) { this.message = e instanceof Error ? e.message : '提交失败'; }
+    finally { this.busy = false; }
+  }
+
+  @Builder
+  QuestionInbox() {
+    Column({ space: 10 }) {
+      this.Title('孩子的待答问题')
+      Button('刷新工单').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+        .onClick(() => { this.loadQuestions(); })
+      if (this.questionItems.length === 0) { Text('暂无获准查看的工单').fontColor(MUTED) }
+      ForEach(this.questionItems, (item: QuestionItem) => {
+        Column({ space: 8 }) {
+          Text(item.nickname + ' · ' + item.title + ' 第 ' + item.page + ' 页').fontColor(INK)
+          Text(item.question).fontSize(17).fontColor(ACCENT)
+          Text('书页原文：' + item.sourceText).fontSize(14).fontColor(MUTED)
+          Text('草稿版本 ' + item.revision + ' · 提交后需审核')
+          if (this.draftId === item.id) {
+            TextInput({ text: this.draftQuote, placeholder: '输入原文中的依据' })
+              .onChange((v: string) => { this.draftQuote = v; })
+            TextInput({ text: this.draftAnswer, placeholder: '填写补答' })
+              .onChange((v: string) => { this.draftAnswer = v; })
+            Button('提交审核').backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy)
+              .onClick(() => { this.sendDraft(item); })
+            Button('取消').backgroundColor(TINT).fontColor(ACCENT).onClick(() => { this.draftId = ''; })
+          } else {
+            Button('填写补答').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+              .onClick(() => { this.draftId = item.id; this.draftAnswer = ''; this.draftQuote = ''; })
+          }
+        }.width('100%').padding(12).backgroundColor(Color.White).borderRadius(16)
+      }, (item: QuestionItem) => item.id + ':' + item.revision.toString() + ':' + (this.draftId === item.id).toString())
+    }.width('100%')
   }
   async createFamily(): Promise<void> {
     if (this.busy) { return; }
@@ -706,10 +780,13 @@ export struct FormalDashboard {
               if (this.role === 'parent') {
                 Button('家庭设备').backgroundColor(this.tab === 2 ? TINT : '#F3F6FA').fontColor(ACCENT)
                   .onClick(() => { this.tab = 2; })
+                Button('待答').backgroundColor(this.tab === 3 ? TINT : '#F3F6FA').fontColor(ACCENT)
+                  .onClick(() => { this.tab = 3; this.loadQuestions(); })
               }
             }
             if (this.tab === 1) { this.Catalog() }
             else if (this.tab === 2 && this.role === 'parent') { this.DevicePairing() }
+            else if (this.tab === 3 && this.role === 'parent') { this.QuestionInbox() }
             else if (this.role === 'parent') { this.ParentReport() }
             else { this.TeacherBoard() }
           }

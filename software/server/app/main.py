@@ -26,6 +26,7 @@ from .pairing.routes import router as pairing_router
 from .plans.delivery_routes import router as delivery_router
 from .plans.routes import router as plans_router
 from .questions.routes import router as questions_router
+from .questions.answer_routes import router as answer_drafts_router
 from .reading.routes import router as reading_router
 from .sync.routes import router as sync_router
 
@@ -51,6 +52,7 @@ app.include_router(pairing_router)
 app.include_router(plans_router)
 app.include_router(delivery_router)
 app.include_router(questions_router)
+app.include_router(answer_drafts_router)
 app.include_router(reading_router)
 app.include_router(sync_router)
 
