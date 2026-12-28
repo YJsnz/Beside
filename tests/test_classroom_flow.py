@@ -278,6 +278,60 @@ class ClassroomFlowTests(unittest.TestCase):
                 grants = ReplicaReaderAccess(replica).grants()
                 self.assertEqual(len(grants), 1)
                 self.assertEqual(grants[0].segment_ids, tuple(selected))
+                from device.reader.library.assignment_ack import AssignmentAckClient
+                from device.reader import serve
+                from device.reader.library.asset_download import AssetDownloader
+                from device.reader.library.pack_client import PackManifestClient
+                from types import SimpleNamespace
+                settings = SimpleNamespace(api_url="https://example.invalid", state_dir=root / "prepare",
+                    replica_path=root / "prepare" / "replica.sqlite", library_root=root / "prepared-library",
+                    scope=device["binding_id"], voice_id=manifest["narrationId"])
+                with patch.object(serve, "ChangePullClient", side_effect=lambda u, t: ChangePullClient(u, t, transport=transport)), \
+                     patch.object(serve, "PackManifestClient", side_effect=lambda u, t: PackManifestClient(u, t, transport=transport)), \
+                     patch.object(serve, "AssetDownloader", side_effect=lambda u, t: AssetDownloader(u, t, transport=transport)), \
+                     patch.object(serve, "AssignmentAckClient", side_effect=lambda u, t: AssignmentAckClient(u, t, transport=transport)):
+                    self.assertEqual(serve.prepare_authorized_packs(settings, lambda: device["device_token"]), 1)
+                pull = ChangePullClient("https://example.invalid", lambda: device["device_token"], transport=transport)
+                pull.acknowledge(replica.cursor)
+                pull.acknowledge(replica.cursor)
+                ack = AssignmentAckClient("https://example.invalid", lambda: device["device_token"], transport=transport)
+                binding = grants[0].binding
+                ack.acknowledge_delivery(binding.assignment_id, binding.profile_id, binding.pack_id)
+                ack.acknowledge_delivery(binding.assignment_id, binding.profile_id, binding.pack_id)
+                board = self.f.client.get("/v1/app/teacher/dashboard", headers=teacher).json()
+                task_view = next(t for t in board["classes"][0]["tasks"] if t["id"] == result.json()["taskId"])
+                student = task_view["students"][0]
+                self.assertEqual((student["readyCount"], student["deliveryCount"], student["status"]), (1, 1, "pending"))
+                self.assertIsNotNone(student["devices"][0]["lastSyncAt"])
+                self.assertEqual(self.f.client.post("/v1/changes/ack",
+                    headers={"Authorization": "Bearer " + device["device_token"]},
+                    json={"cursor": "0" * 32}).status_code, 404)
+                from app.devices.credentials import issue_device_credential
+                from datetime import datetime, timezone, timedelta
+                self.f.conn.execute("INSERT INTO devices(id,bootstrap_ref,state) VALUES ('second-board','second-boot','ready')")
+                self.f.conn.execute("INSERT INTO device_bindings(id,device_id,family_id) VALUES ('second-binding','second-board',%s)",
+                                    (family["family_id"],))
+                self.f.conn.execute("""INSERT INTO device_profiles(id,binding_id,child_id,family_id)
+                    VALUES ('second-profile','second-binding',%s,%s)""", (family["child_id"], family["family_id"]))
+                second_token = issue_device_credential(self.f.conn, "second-board", "second-binding",
+                    expires_at=datetime.now(timezone.utc) + timedelta(hours=1))
+                second_replica = SyncReplica(root / "second.sqlite", scope="second-binding")
+                try:
+                    second_pull = ChangePullClient("https://example.invalid", lambda: second_token, transport=transport)
+                    second_pull.pull_once(second_replica)
+                    second_pull.acknowledge(second_replica.cursor)
+                    second_ack = AssignmentAckClient("https://example.invalid", lambda: second_token, transport=transport)
+                    second_ack.acknowledge_delivery(binding.assignment_id, "second-profile", binding.pack_id)
+                    board = self.f.client.get("/v1/app/teacher/dashboard", headers=teacher).json()
+                    task_view = next(t for t in board["classes"][0]["tasks"] if t["id"] == result.json()["taskId"])
+                    student = task_view["students"][0]
+                    self.assertEqual((student["readyCount"], student["deliveryCount"]), (2, 2))
+                    self.assertTrue(all(d["lastSyncAt"] for d in student["devices"]))
+                    self.assertEqual(self.f.client.post("/v1/changes/ack",
+                        headers={"Authorization": "Bearer " + second_token},
+                        json={"cursor": replica.cursor}).status_code, 404)
+                finally:
+                    second_replica.close()
             finally:
                 replica.close()
             cancel = self.f.client.post("/v1/teacher/tasks/" + result.json()["taskId"] + "/cancel", headers=teacher)
@@ -378,7 +432,9 @@ class ClassroomFlowTests(unittest.TestCase):
 
         board = self.f.client.get("/v1/app/teacher/dashboard", headers=teacher).json()
         task = next(t for t in board["classes"][0]["tasks"] if t["id"] == first.json()["taskId"])
-        self.assertEqual(task["students"], [{"childId": children[0], "nickname": "孩子甲", "status": "pending"}])
+        self.assertEqual(len(task["students"]), 1)
+        self.assertEqual({k: task["students"][0][k] for k in ("childId", "nickname", "status")},
+                         {"childId": children[0], "nickname": "孩子甲", "status": "pending"})
         self.assertNotIn(children[1], str(task["students"]))
         task_id = first.json()["taskId"]
         path = "/v1/teacher/tasks/" + task_id + "/cancel"

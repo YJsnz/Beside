@@ -32,3 +32,22 @@ class ChangePullClient:
         except (ValueError, TypeError, UnicodeError, RecursionError) as error:
             raise https.ResponseValidationError("invalid or stale change page") from error
         return replica.cursor
+
+    def acknowledge(self, cursor):
+        """Confirm a snapshot only after the replica transaction committed."""
+        if not isinstance(cursor, str) or len(cursor) != 32 or any(c not in "0123456789abcdef" for c in cursor):
+            raise ValueError("invalid snapshot cursor")
+        headers = {"Authorization": "Bearer " + self.http._obtain_token(),
+                   "Accept": "application/json", "Content-Type": "application/json"}
+        endpoint = self.http.endpoint_url
+        try:
+            self.http.endpoint_url = endpoint + "/ack"
+            body = self.http._send(headers, json.dumps({"cursor": cursor}).encode("utf-8"))
+        finally:
+            self.http.endpoint_url = endpoint
+        try:
+            result = json.loads(body.decode("utf-8"), object_pairs_hook=https._unique_object)
+        except (ValueError, UnicodeError, RecursionError) as error:
+            raise https.ResponseValidationError("invalid snapshot acknowledgement") from error
+        if result != {"cursor": cursor}:
+            raise https.ResponseValidationError("invalid snapshot acknowledgement")

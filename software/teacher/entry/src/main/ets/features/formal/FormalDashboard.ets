@@ -19,7 +19,12 @@ class Child {
   id: string = ''; nickname: string = ''; daysMs: number[] = []; questions: number = 0;
   recent: Recent[] = []; plans: Plan[] = [];
 }
-class StudentProgress { childId: string = ''; nickname: string = ''; status: string = ''; }
+class DeviceProgress { status: string = ''; lastSyncAt: string = ''; }
+class StudentProgress {
+  childId: string = ''; nickname: string = ''; status: string = '';
+  deliveryCount: number = 0; readyCount: number = 0; lastSyncAt: string = '';
+  devices: DeviceProgress[] = [];
+}
 class Task {
   id: string = ''; packId: string = ''; revision: number = 0; total: number = 0; completed: number = 0;
   reading: number = 0; segmentIds: string[] = []; dueDate: string = ''; cancelled: boolean = false; students: StudentProgress[] = []; currentRevision: number = 0;
@@ -542,9 +547,17 @@ export struct FormalDashboard {
               Text('任务编号 ' + t.id).fontSize(12).fontColor(MUTED)
               Text('个人进度').fontSize(14).fontWeight(FontWeight.Bold)
               ForEach(t.students, (student: StudentProgress) => {
-                Text(student.nickname + ' · ' + (student.status === 'completed' ? '已完成' :
-                  student.status === 'reading' ? '阅读中' : '待阅读')).fontSize(13).fontColor(MUTED)
-              }, (student: StudentProgress) => student.childId + ':' + student.status)
+                Column({ space: 3 }) {
+                  Text(student.nickname + ' · ' + (student.status === 'completed' ? '已完成' :
+                    student.status === 'reading' ? '阅读中' : '待阅读')).fontSize(13).fontColor(MUTED)
+                  Text('设备已准备 ' + student.readyCount + ' / ' + student.deliveryCount).fontSize(12).fontColor(MUTED)
+                  ForEach(student.devices, (device: DeviceProgress, index: number) => {
+                    Text('设备 ' + (index + 1) + ' · ' + (device.status === 'ready' ? '已准备' : '待准备') +
+                      ' · 上次同步 ' + (device.lastSyncAt || '尚无回执')).fontSize(12).fontColor(MUTED)
+                  }, (device: DeviceProgress, index: number) => index.toString() + ':' + device.status + ':' + device.lastSyncAt)
+                }.alignItems(HorizontalAlign.Start)
+              }, (student: StudentProgress) => student.childId + ':' + student.status + ':' + student.readyCount +
+                ':' + student.deliveryCount + ':' + student.lastSyncAt)
 
               if (!t.cancelled && t.revision === t.currentRevision) {
                 Button('修改任务').enabled(!this.busy).onClick(() => { this.beginTaskEdit(t); })

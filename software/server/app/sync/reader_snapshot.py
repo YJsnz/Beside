@@ -126,4 +126,11 @@ def reader_snapshot(connection, token, cursor=None):
                 "fromCursor": cursor, "nextCursor": uuid.uuid4().hex, "changes": changes}
         if len(json.dumps(page, ensure_ascii=False).encode("utf-8")) > MAX_PAGE_BYTES:
             raise ValueError("snapshot exceeds device limit")
+        with connection.cursor() as cur:
+            cur.execute("""INSERT INTO device_sync_snapshots(binding_id,cursor_value)
+                           VALUES (%s,%s)""", (principal.binding_id, page["nextCursor"]))
+            cur.execute("""DELETE FROM device_sync_snapshots WHERE binding_id=%s AND cursor_value IN
+                (SELECT cursor_value FROM device_sync_snapshots WHERE binding_id=%s
+                 ORDER BY issued_at DESC, cursor_value DESC OFFSET 100)""",
+                (principal.binding_id, principal.binding_id))
         return page

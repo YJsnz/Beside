@@ -29,6 +29,7 @@ from .library.asset_download import AssetDownloader
 from .library.download_install import DownloadInstallError
 from .library.free_prepare import FreePackPreparer
 from .library.delivery_ack import DeliveryAckClient
+from .library.assignment_ack import AssignmentAckClient
 from .loop import ReaderLoop
 from .pairing import load_credential
 from .runtime import ReaderRuntime
@@ -199,7 +200,8 @@ def sync_authorizations(settings, token_provider):
     settings.replica_path.parent.mkdir(parents=True, exist_ok=True)
     replica = SyncReplica(settings.replica_path, scope=settings.scope)
     try:
-        client.pull_once(replica)
+        cursor = client.pull_once(replica)
+        client.acknowledge(cursor)
     finally:
         replica.close()
 
@@ -241,11 +243,14 @@ def prepare_authorized_packs(settings, token_provider):
             AssetDownloader(settings.api_url, token_provider), PackInstaller(settings.library_root),
             settings.state_dir / "asset-cache", voice_id=settings.voice_id, temp_dir=settings.state_dir)
         ack = DeliveryAckClient(settings.api_url, token_provider)
+        assignment_ack = AssignmentAckClient(settings.api_url, token_provider)
         for grant in grants:
             preparer.prepare(grant.binding)
             binding = grant.binding
             if binding.family_delivery_id is not None:
                 ack.acknowledge_delivery(binding.family_delivery_id, binding.profile_id, binding.pack_id)
+            elif binding.assignment_id is not None:
+                assignment_ack.acknowledge_delivery(binding.assignment_id, binding.profile_id, binding.pack_id)
         return len(grants)
 
 

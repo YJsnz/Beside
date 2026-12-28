@@ -205,7 +205,23 @@ def dashboard(conn, application, token, now=None):
                         (list({task["id"] for task in tasks}),))
                     revisions = dict(cur.fetchall())
                     cur.execute("""
-                        SELECT a.task_id,a.revision,c.id,c.nickname,a.status FROM assignments a
+                        SELECT a.task_id,a.revision,c.id,c.nickname,a.status,
+                          (SELECT count(*) FROM deliveries d JOIN device_profiles p ON p.id=d.profile_id
+                            JOIN device_bindings b ON b.id=p.binding_id AND b.ended_at IS NULL
+                            WHERE d.assignment_id=a.id AND d.status<>'cancelled' AND p.ended_at IS NULL),
+                          (SELECT count(*) FROM deliveries d JOIN device_profiles p ON p.id=d.profile_id
+                            JOIN device_bindings b ON b.id=p.binding_id AND b.ended_at IS NULL
+                            WHERE d.assignment_id=a.id AND d.status='ready' AND p.ended_at IS NULL),
+                          (SELECT max(s.acknowledged_at) FROM device_profiles p
+                            JOIN device_bindings b ON b.id=p.binding_id AND b.ended_at IS NULL
+                            JOIN device_sync_snapshots s ON s.binding_id=b.id
+                            WHERE p.child_id=a.child_id AND p.ended_at IS NULL),
+                          COALESCE((SELECT jsonb_agg(jsonb_build_object('status',d.status,'lastSyncAt',
+                            (SELECT max(s.acknowledged_at) FROM device_sync_snapshots s WHERE s.binding_id=p.binding_id))
+                            ORDER BY d.id) FROM deliveries d JOIN device_profiles p ON p.id=d.profile_id
+                            JOIN device_bindings b ON b.id=p.binding_id AND b.ended_at IS NULL
+                            WHERE d.assignment_id=a.id AND d.status<>'cancelled' AND p.ended_at IS NULL), '[]'::jsonb)
+                        FROM assignments a
                         JOIN children c ON c.id=a.child_id
                         JOIN enrollments e ON e.id=a.enrollment_id AND e.status='active'
                         JOIN class_grants g ON g.id=a.feedback_grant_id AND g.revoked_at IS NULL
@@ -215,9 +231,11 @@ def dashboard(conn, application, token, now=None):
                             AND h.account_id=%s AND h.ended_at IS NULL)
                         ORDER BY c.nickname,c.id
                     """, (list({task["id"] for task in tasks}), class_id, principal.account_id))
-                    for task_id, revision, child, nickname, status in cur.fetchall():
+                    for task_id, revision, child, nickname, status, total, ready, last_sync, devices in cur.fetchall():
                         if (task_id, revision) in details:
-                            details[(task_id, revision)].append({"childId": child, "nickname": nickname, "status": status})
+                            details[(task_id, revision)].append({"childId": child, "nickname": nickname, "status": status,
+                                "deliveryCount": total, "readyCount": ready,
+                                "lastSyncAt": last_sync.isoformat() if last_sync else None, "devices": devices})
                 for task in tasks:
                     task["students"] = details[(task["id"], task["revision"])]
                     task["currentRevision"] = revisions[task["id"]]
