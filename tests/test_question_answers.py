@@ -14,7 +14,10 @@ from psycopg.conninfo import make_conninfo
 
 sys.path.insert(0, str(Path("software/server").resolve()))
 from app.auth.passwords import hash_password
-from app.questions.answers import question_inbox, submit_answer, review_inbox, review_answer
+from app.questions.answers import question_inbox, submit_answer, review_inbox, review_answer, publish_answer
+from app.ai.reader_qa.knowledge_export import export_knowledge
+from app.ai.reader_qa.reviewed_knowledge import retrieve_reviewed_knowledge
+from device.reader.dialogue.evidence import retrieve_evidence
 
 
 @unittest.skipUnless(os.environ.get("BESIDE_TEST_DATABASE_URL"), "需要隔离 PostgreSQL")
@@ -60,7 +63,8 @@ class QuestionAnswerTests(unittest.TestCase):
         c.execute("INSERT INTO devices(id,bootstrap_ref) VALUES ('d','boot')")
         c.execute("INSERT INTO device_bindings(id,device_id,family_id) VALUES ('b','d','f')")
         c.execute("INSERT INTO device_profiles(id,binding_id,child_id,family_id) VALUES ('profile','b','c','f')")
-        manifest = json.dumps({"title": "Book", "segments": [{"segmentId": "s1", "page": 1,
+        manifest = json.dumps({"title": "Book", "bookId": "book", "editionId": "edition",
+            "packRevision": 1, "segments": [{"segmentId": "s1", "page": 1,
             "text": "纸船漂向荷叶旁边。"}]}, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
         digest = hashlib.sha256(manifest).hexdigest()
         c.execute("INSERT INTO story_packs VALUES ('pack','book','edition',1,%s)", (digest,))
@@ -111,6 +115,24 @@ class QuestionAnswerTests(unittest.TestCase):
         review_answer(c, "parent", "R"*43, revised["draftId"], "approved", "")
         self.assertEqual(c.execute("SELECT count(*) FROM question_answer_reviews").fetchone()[0], 2)
         self.assertEqual(c.execute("SELECT count(*) FROM reviewed_reader_knowledge").fetchone()[0], 0)
+        with self.assertRaises(PermissionError):
+            publish_answer(c, "parent", "R"*43, draft_id, ["纸船去哪里"], True)
+        with self.assertRaises(ValueError):
+            publish_answer(c, "parent", "R"*43, revised["draftId"], ["纸船去哪里"], False)
+        published = publish_answer(c, "parent", "R"*43, revised["draftId"],
+                                   ["纸船去哪里", "纸船漂向哪里"], True)
+        self.assertEqual(published, publish_answer(c, "parent", "R"*43, revised["draftId"],
+                                                  ["纸船去哪里", "纸船漂向哪里"], True))
+        with self.assertRaises(RuntimeError):
+            publish_answer(c, "parent", "R"*43, revised["draftId"], ["另一问题"], True)
+        exported = export_knowledge(c, "pack", json.loads(manifest))
+        self.assertEqual(exported["entries"][0]["segmentId"], "s1")
+        device_answer = retrieve_evidence(json.loads(manifest)["segments"], exported["entries"],
+            query="纸船漂向哪里", current_segment_id="s1", book_id="book", edition_id="edition")
+        self.assertEqual(device_answer.answer, "纸船漂向荷叶旁边。")
+        self.assertEqual(retrieve_reviewed_knowledge(c, "pack", "s1", "纸船漂向哪里").answer, "纸船漂向荷叶旁边。")
+        c.execute("INSERT INTO story_packs VALUES ('other-pack','other-book','edition',1,%s)", (digest,))
+        self.assertIsNone(retrieve_reviewed_knowledge(c, "other-pack", "s1", "纸船漂向哪里").answer)
         c.execute("UPDATE question_reviewers SET revoked_at=now() WHERE account_id='reviewer'")
         self.assertEqual(review_inbox(c, "parent", "R"*43)["items"], [])
         c.execute("UPDATE class_grants SET revoked_at=now() WHERE id='qg'")
@@ -131,7 +153,7 @@ class QuestionAnswerTests(unittest.TestCase):
             self.assertEqual(client.post(path, headers=headers, json=body).json()["status"], "pending")
             self.assertEqual(client.post(path, headers=headers, json=body).status_code, 409)
             self.assertEqual(client.get("/v1/app/teacher/questions", headers=headers).status_code, 401)
-        self.assertEqual(c.execute("SELECT count(*) FROM reviewed_reader_knowledge").fetchone()[0], 0)
+        self.assertEqual(c.execute("SELECT count(*) FROM reviewed_reader_knowledge").fetchone()[0], 1)
         c.execute("INSERT INTO family_members(id,family_id,account_id) VALUES ('m2','f','other')")
         c.execute("INSERT INTO child_access VALUES ('m2','c','f','guardian')")
         c.execute("DELETE FROM child_access WHERE member_id='m'")

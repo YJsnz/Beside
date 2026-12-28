@@ -2,10 +2,12 @@
 import json
 import re
 import uuid
+import hashlib
 
 from ..auth.sessions import authenticate_session
 from ..dashboard.service import DashboardUnauthorized
 from ..plans.service import _verify_publication_manifest
+from ..ai.reader_qa.reviewed_knowledge import publish_reviewed_knowledge, normalize_question
 
 
 def _id(value):
@@ -156,3 +158,59 @@ def review_answer(conn, role, token, draft_id, decision, reason):
         cur.execute("""INSERT INTO question_answer_reviews(id,draft_id,reviewer_id,decision,reason)
             VALUES (%s,%s,%s,%s,%s)""", (str(uuid.uuid4()), draft_id, account, decision, reason))
         return {"draftId": draft_id, "status": decision}
+
+
+def publish_answer(conn, role, token, draft_id, questions, privacy_confirmed):
+    """Publish curated phrasings only after an independent approval."""
+    _id(draft_id)
+    if privacy_confirmed is not True or not isinstance(questions, list) or not 1 <= len(questions) <= 30:
+        raise ValueError("privacy confirmation and curated questions required")
+    if any(not isinstance(q, str) or not q.strip() or len(q) > 500 or "\x00" in q for q in questions):
+        raise ValueError("invalid question phrasing")
+    keys = [normalize_question(q) for q in questions]
+    if not all(keys) or len(set(keys)) != len(keys):
+        raise ValueError("duplicate or empty normalized question")
+    fingerprint = hashlib.sha256(json.dumps(questions, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+    with conn.transaction(), conn.cursor() as cur:
+        account = _principal(conn, cur, role, token)
+        cur.execute("""SELECT q.id,q.family_id,q.pack_id,q.segment_id,d.author_id,d.revision,
+                d.answer,d.quote,r.decision,r.reviewer_id
+            FROM question_answer_drafts d JOIN question_requests q ON q.id=d.question_id
+            JOIN question_answer_reviews r ON r.draft_id=d.id
+            WHERE d.id=%s FOR UPDATE OF q""", (draft_id,))
+        row = cur.fetchone()
+        if not row:
+            raise PermissionError()
+        qid, family, pack, segment, author, revision, answer, quote, decision, reviewer = row
+        cur.execute("""SELECT 1 FROM question_reviewers WHERE account_id=%s AND family_id=%s
+            AND revoked_at IS NULL FOR SHARE""", (account, family))
+        if not cur.fetchone() or account == author or decision != "approved" or reviewer == author:
+            raise PermissionError()
+        cur.execute("SELECT knowledge_id,request_hash FROM question_knowledge_publications WHERE draft_id=%s", (draft_id,))
+        existing = cur.fetchone()
+        if existing:
+            if existing[1] != fingerprint:
+                raise RuntimeError("revision conflict")
+            return {"knowledgeId": existing[0], "status": "published"}
+        cur.execute("SELECT 1 FROM question_answer_drafts WHERE question_id=%s AND revision>%s", (qid, revision))
+        if cur.fetchone():
+            raise RuntimeError("revision conflict")
+        cur.execute("""SELECT sp.manifest_key,p.manifest_bytes,p.manifest_sha256
+            FROM story_packs sp JOIN story_pack_publications p ON p.pack_id=sp.id
+            WHERE sp.id=%s AND p.expires_at>now() AND (p.visibility='public' OR p.family_id=%s)
+            FOR SHARE OF sp,p""", (pack, family))
+        publication = cur.fetchone()
+        if not publication:
+            raise PermissionError()
+        key, raw, sha = publication
+        _verify_publication_manifest({"manifest_key": key, "manifest_bytes": raw, "manifest_sha256": sha})
+        source = next((s["text"] for s in json.loads(bytes(raw).decode())["segments"] if s["segmentId"] == segment), None)
+        if not isinstance(source, str) or quote not in source:
+            raise ValueError("invalid source")
+        knowledge_id = str(uuid.uuid4())
+        publish_reviewed_knowledge(conn, knowledge_id, pack, segment, source, quote, answer, questions,
+                                   "review-" + str(uuid.uuid4()))
+        cur.execute("""INSERT INTO question_knowledge_publications
+            (draft_id,knowledge_id,publisher_id,request_hash) VALUES (%s,%s,%s,%s)""",
+            (draft_id, knowledge_id, account, fingerprint))
+        return {"knowledgeId": knowledge_id, "status": "published"}

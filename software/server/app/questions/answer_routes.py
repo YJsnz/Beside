@@ -7,7 +7,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from .answers import question_inbox, submit_answer, review_inbox, review_answer
+from .answers import question_inbox, submit_answer, review_inbox, review_answer, publish_answer
 from ..dashboard.service import DashboardUnauthorized
 from ..plans.routes import _read_limited_body, _BodyTooLarge, _unique_object, _reject_constant
 
@@ -89,6 +89,22 @@ async def decide_review(role: str, draft_id: str, request: Request):
         def operation():
             with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True, connect_timeout=2) as conn:
                 return review_answer(conn, role, token, draft_id, body["decision"], body["reason"])
+        return JSONResponse(await run_in_threadpool(operation), headers=HEADERS)
+    except Exception as exc:
+        return _error(exc)
+
+
+@router.post("/v1/app/{role}/question-reviews/{draft_id}/publish")
+async def publish_review(role: str, draft_id: str, request: Request):
+    try:
+        token = _token(request)
+        body = json.loads((await _read_limited_body(request)).decode("utf-8"),
+                          object_pairs_hook=_unique_object, parse_constant=_reject_constant)
+        if type(body) is not dict or set(body) != {"questions", "privacyConfirmed"}:
+            raise ValueError()
+        def operation():
+            with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True, connect_timeout=2) as conn:
+                return publish_answer(conn, role, token, draft_id, body["questions"], body["privacyConfirmed"])
         return JSONResponse(await run_in_threadpool(operation), headers=HEADERS)
     except Exception as exc:
         return _error(exc)
