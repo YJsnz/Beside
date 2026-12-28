@@ -1,3 +1,4 @@
+import { ACCENT, INK, MUTED, PAPER, TINT, LINE, WARM } from '../design/Design';
 import { http } from '@kit.NetworkKit';
 function validEndpoint(url: string): boolean {
   return /^https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?$/.test(url) ||
@@ -165,19 +166,35 @@ export struct FormalDashboard {
   }
   @Builder
   Title(text: string) {
-    Text(text).fontSize(19).fontWeight(FontWeight.Bold).fontColor('#182431').width('100%')
+    Text(text).fontSize(19).fontWeight(FontWeight.Bold).fontColor(INK).width('100%')
+  }
+  @Builder
+  Banner() {
+    Row({ space: 8 }) {
+      Column({ space: 5 }) {
+        Text(this.role === 'parent' ? '阅读陪伴' : '教师工作台').fontSize(12)
+          .fontColor(ACCENT).fontWeight(FontWeight.Medium)
+        Text(this.role === 'parent' ? '家庭阅读空间' : '班级阅读工作台').fontSize(21)
+          .fontWeight(FontWeight.Bold).fontColor(INK)
+        Text(this.signedIn ? '已登录 · 授权数据' : '登录以查看阅读数据').fontSize(13).fontColor(MUTED)
+      }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+      Image($r('app.media.reading_illustration')).width(100).height(72).objectFit(ImageFit.Contain)
+    }.width('100%').padding(16).backgroundColor(TINT).borderRadius(20)
   }
   @Builder
   Login() {
     Column({ space: 12 }) {
       this.Title(this.role === 'parent' ? '家长账号登录' : '教师账号登录')
       Text('连接正式服务后查看授权数据。密码和令牌仅在本次运行期间使用。')
-        .fontSize(14).fontColor('#667587')
-      TextInput({ text: this.address, placeholder: '服务地址' }).onChange((v: string) => { this.address = v.trim(); })
-      TextInput({ text: this.username, placeholder: '账号' }).onChange((v: string) => { this.username = v; })
-      TextInput({ text: this.password, placeholder: '密码' }).type(InputType.Password)
+        .fontSize(14).fontColor(MUTED)
+      Text('服务地址').fontSize(13).fontColor(MUTED).width('100%')
+      TextInput({ text: this.address, placeholder: '服务地址' }).backgroundColor(PAPER).borderRadius(12).onChange((v: string) => { this.address = v.trim(); })
+      Text('账号').fontSize(13).fontColor(MUTED).width('100%')
+      TextInput({ text: this.username, placeholder: '账号' }).backgroundColor(PAPER).borderRadius(12).onChange((v: string) => { this.username = v; })
+      Text('密码').fontSize(13).fontColor(MUTED).width('100%')
+      TextInput({ text: this.password, placeholder: '密码' }).type(InputType.Password).backgroundColor(PAPER).borderRadius(12)
         .onChange((v: string) => { this.password = v; })
-      Button('登录').width('100%').enabled(!this.busy).onClick(() => { this.login(); })
+      Button('登录').type(ButtonType.Normal).borderRadius(12).backgroundColor(ACCENT).fontColor(Color.White).width('100%').enabled(!this.busy).onClick(() => { this.login(); })
     }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(16)
   }
   @Builder
@@ -186,13 +203,13 @@ export struct FormalDashboard {
       this.Title(this.role === 'parent' ? '选择孩子' : '选择班级')
       if (this.role === 'parent') {
         ForEach(this.data.children, (c: Child, i: number) => {
-          Button(c.nickname).width('100%').backgroundColor(i === this.selected ? '#ED6F21' : '#667587')
+          Button(c.nickname).width('100%').backgroundColor(i === this.selected ? ACCENT : MUTED)
             .enabled(!this.busy).onClick(() => { this.selected = i; this.confirm = false; this.detailId = ''; })
         }, (c: Child, i: number) => c.id + ':' + (i === this.selected).toString())
         if (this.data.children.length === 0) { Text('暂无授权孩子') }
       } else {
         ForEach(this.data.classes, (c: Classroom, i: number) => {
-          Button(c.name).width('100%').backgroundColor(i === this.selected ? '#7A4FD4' : '#667587')
+          Button(c.name).width('100%').backgroundColor(i === this.selected ? ACCENT : MUTED)
             .enabled(!this.busy).onClick(() => { this.selected = i; this.confirm = false; this.detailId = ''; })
         }, (c: Classroom, i: number) => c.id + ':' + (i === this.selected).toString())
         if (this.data.classes.length === 0) { Text('暂无任教班级') }
@@ -206,7 +223,7 @@ export struct FormalDashboard {
       if (this.data.packs.length === 0) { Text('暂无可用的公开绘本') }
       ForEach(this.data.packs, (p: Pack, i: number) => {
         Button((i === this.packIndex ? '✓ ' : '') + p.title).width('100%')
-          .backgroundColor(i === this.packIndex ? '#7A4FD4' : '#667587')
+          .backgroundColor(i === this.packIndex ? ACCENT : MUTED)
           .enabled(!this.busy).onClick(() => { this.packIndex = i; this.confirm = false; })
       }, (p: Pack, i: number) => p.id + ':' + (i === this.packIndex).toString())
       if (this.data.packs.length > 0) {
@@ -216,7 +233,7 @@ export struct FormalDashboard {
             .onClick(() => { this.prepare(); })
         } else {
           Text(this.role === 'parent' ? '为所选孩子创建今日全书计划？' : '向所选班级的有效授权成员发布全书任务？')
-          Button('确认提交').width('100%').enabled(!this.busy).onClick(() => { this.submit(); })
+          Button('确认提交').type(ButtonType.Normal).borderRadius(12).backgroundColor(ACCENT).fontColor(Color.White).width('100%').enabled(!this.busy).onClick(() => { this.submit(); })
           Button('取消').width('100%').enabled(!this.busy).onClick(() => { this.confirm = false; })
         }
       }
@@ -227,7 +244,7 @@ export struct FormalDashboard {
     if (this.data.children[this.selected]) {
       Column({ space: 10 }) {
         this.Title('本周阅读报告')
-        Text('周起始 ' + this.data.weekStart).fontSize(13).fontColor('#667587')
+        Text('周起始 ' + this.data.weekStart).fontSize(13).fontColor(MUTED)
         Row() {
           ForEach(this.data.children[this.selected].daysMs, (ms: number, i: number) => {
             Column({ space: 4 }) {
@@ -256,7 +273,7 @@ export struct FormalDashboard {
         this.Title('班级任务看板')
         Row({ space: 6 }) {
           ForEach(['全部', '进行中', '已完成'], (label: string, i: number) => {
-            Button(label).layoutWeight(1).backgroundColor(i === this.taskFilter ? '#7A4FD4' : '#667587')
+            Button(label).layoutWeight(1).backgroundColor(i === this.taskFilter ? ACCENT : MUTED)
               .onClick(() => { this.taskFilter = i; this.detailId = ''; })
           }, (label: string, i: number) => label + ':' + (i === this.taskFilter).toString())
         }.width('100%')
@@ -266,17 +283,17 @@ export struct FormalDashboard {
           Column({ space: 5 }) {
             Text(this.packTitle(t.packId)).fontSize(16).fontWeight(FontWeight.Bold)
             Text('已完成 ' + t.completed + ' / ' + t.total + ' · 阅读中 ' + t.reading)
-            Progress({ value: t.completed, total: Math.max(1, t.total) }).color('#7A4FD4')
+            Progress({ value: t.completed, total: Math.max(1, t.total) }).color(ACCENT)
             Button(this.detailId === t.id ? '收起详情' : '查看任务详情').width('100%')
-              .backgroundColor('#F3ECFD').fontColor('#7044B9')
+              .backgroundColor(TINT).fontColor(ACCENT)
               .onClick(() => { this.detailId = this.detailId === t.id ? '' : t.id; })
             if (this.detailId === t.id) {
               Text('绘本 · ' + this.packTitle(t.packId)).fontSize(14)
               Text('任务版本 · ' + t.revision + '　待阅读 ' + Math.max(0, t.total - t.completed - t.reading) + ' 人')
-                .fontSize(13).fontColor('#667587')
-              Text('任务编号 ' + t.id).fontSize(12).fontColor('#667587')
+                .fontSize(13).fontColor(MUTED)
+              Text('任务编号 ' + t.id).fontSize(12).fontColor(MUTED)
             }
-          }.width('100%').padding(10).backgroundColor('#F3ECFD').borderRadius(10)
+          }.width('100%').padding(10).backgroundColor(TINT).borderRadius(10)
           }
         }, (t: Task) => t.id + ':' + t.revision + ':' + t.completed + ':' + t.reading + ':' + t.total +
           ':' + this.taskFilter + ':' + this.detailId)
@@ -291,28 +308,29 @@ export struct FormalDashboard {
   build() {
     Column() {
       Row() {
-        Text(this.role === 'parent' ? '家长 · 正式服务' : '教师 · 正式服务')
-          .fontSize(20).fontWeight(FontWeight.Bold).layoutWeight(1)
-        Button('返回').enabled(!this.busy).onClick(async () => {
+        Text(this.role === 'parent' ? 'Beside · 家长端' : 'Beside · 教师端')
+          .fontSize(18).fontWeight(FontWeight.Bold).fontColor(INK).layoutWeight(1)
+        Button('返回').backgroundColor(TINT).fontColor(ACCENT).type(ButtonType.Normal).borderRadius(12).enabled(!this.busy).onClick(async () => {
           if (this.signedIn) { await this.logout(); }
           this.onClose();
         })
       }.padding(16).width('100%').backgroundColor(Color.White)
       Scroll() {
         Column({ space: 12 }) {
-          if (this.message) { Text(this.message).fontSize(14).fontColor('#9C5018').width('100%') }
+          this.Banner()
+          if (this.message) { Text(this.message).fontSize(14).fontColor('#865017').width('100%') }
           if (!this.signedIn) { this.Login() }
           else {
             Row({ space: 8 }) {
-              Button('刷新').enabled(!this.busy).onClick(() => { this.reload(); })
-              Button('退出登录').enabled(!this.busy).onClick(() => { this.logout(); })
+              Button('刷新').backgroundColor(TINT).fontColor(ACCENT).type(ButtonType.Normal).borderRadius(12).enabled(!this.busy).onClick(() => { this.reload(); })
+              Button('退出登录').backgroundColor(TINT).fontColor(ACCENT).type(ButtonType.Normal).borderRadius(12).enabled(!this.busy).onClick(() => { this.logout(); })
             }
             this.Selector()
             Row({ space: 8 }) {
-              Button('阅读看板').backgroundColor(this.tab === 0 ? '#7A4FD4' : '#667587')
+              Button('阅读看板').backgroundColor(this.tab === 0 ? ACCENT : MUTED)
                 .onClick(() => { this.tab = 0; this.confirm = false; })
               Button(this.role === 'parent' ? '绘本库' : '发布任务')
-                .backgroundColor(this.tab === 1 ? '#7A4FD4' : '#667587')
+                .backgroundColor(this.tab === 1 ? ACCENT : MUTED)
                 .onClick(() => { this.tab = 1; })
             }
             if (this.tab === 1) { this.Catalog() }
@@ -321,6 +339,6 @@ export struct FormalDashboard {
           }
         }.width('100%').padding(14)
       }.layoutWeight(1).align(Alignment.TopStart)
-    }.width('100%').height('100%').backgroundColor('#F1F3F5')
+    }.width('100%').height('100%').backgroundColor(PAPER)
   }
 }

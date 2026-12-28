@@ -226,7 +226,7 @@ struct Index {
               Text(book).fontSize(16).fontColor(INK).fontWeight(FontWeight.Medium)
               Text(i === 3 ? '新绘本 · 待生成讲解内容' : '已绑定 · 支持多种讲解').fontSize(12).fontColor(MUTED)
             }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-            this.Pill(i === 3 ? '待审核' : '已绑定', i === 3 ? '#116E68' : '#176744', i === 3 ? '#E0F0E8' : '#DFF0E5')
+            this.Pill(i === 3 ? '待审核' : '已绑定', i === 3 ? '#865017' : '#176744', i === 3 ? '#FFF0D7' : '#DFF0E5')
           }.width('100%').padding({ top: 12, bottom: 12 })
           .onClick(() => {
             if (i === 3) { this.message = '绘本尚未审核，不能播放'; }
