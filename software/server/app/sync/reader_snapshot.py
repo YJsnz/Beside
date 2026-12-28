@@ -98,6 +98,21 @@ def reader_snapshot(connection, token, cursor=None):
                 "edition_id": manifest["editionId"], "pack_revision": manifest["packRevision"],
                 "profile_id": profile_id, "pack_id": pack_id, "assignment_id": None},
                 "expiresAtMs": int(expiry.timestamp() * 1000), "knowledge": knowledge}
+            if assignment_id is not None or delivery_id is not None:
+                with connection.cursor() as cur:
+                    if assignment_id is not None:
+                        cur.execute("""SELECT r.rules FROM assignments a JOIN task_revisions r
+                            ON r.task_id=a.task_id AND r.revision=a.revision WHERE a.id=%s""", (assignment_id,))
+                    else:
+                        cur.execute("""SELECT r.rules FROM family_plan_deliveries d JOIN family_plan_revisions r
+                            ON r.family_plan_id=d.family_plan_id AND r.revision=d.revision WHERE d.id=%s""", (delivery_id,))
+                    row = cur.fetchone()
+                selected = row[0].get("segmentIds") if row and isinstance(row[0], dict) else None
+                order = [s["segmentId"] for s in manifest["segments"]]
+                if not isinstance(selected, list) or not selected or any(s not in order for s in selected):
+                    raise ValueError("invalid assigned segments")
+                if selected != order:
+                    value["segmentIds"] = [s for s in order if s in selected]
             if delivery_id is not None:
                 value["binding"]["family_delivery_id"] = delivery_id
             if assignment_id is not None:

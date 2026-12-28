@@ -16,6 +16,7 @@ class BookAccess:
     binding: UploadBinding
     knowledge_entries: tuple
     grant_id: str | None = None
+    segment_ids: tuple = ()
 
 
 class ReaderRuntime:

@@ -577,6 +577,7 @@ class OfflineReader:
         speak: object = None,
         published_questions: object = None,
         version: object = None,
+        selected_segment_ids: object = (),
         chunk_frames: int = DEFAULT_CHUNK_FRAMES,
         **aliases: Any,
     ) -> None:
@@ -744,6 +745,14 @@ class OfflineReader:
         )
         self._manifest = self._pack.manifest
         self._segment_ids, self._segment_wavs = _prepare_segments(self._pack)
+        if selected_segment_ids:
+            if (not isinstance(selected_segment_ids, (tuple, list)) or
+                    not all(isinstance(s, str) for s in selected_segment_ids) or
+                    len(set(selected_segment_ids)) != len(selected_segment_ids) or
+                    any(s not in self._segment_ids for s in selected_segment_ids)):
+                raise ValueError("invalid selected segments")
+            self._segment_ids = tuple(s for s in self._segment_ids if s in selected_segment_ids)
+            self._segment_wavs = {s: self._segment_wavs[s] for s in self._segment_ids}
 
         if progress_store is None:
             if sqlite_path is None:

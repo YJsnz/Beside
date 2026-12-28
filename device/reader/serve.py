@@ -358,7 +358,8 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
         if len(matches) != 1:
             raise PermissionError("reading grant changed")
         grant = matches[0]
-        reader = reader_factory(binding)
+        reader = (reader_factory(binding, selected_segment_ids=grant.segment_ids)
+                  if grant.segment_ids else reader_factory(binding))
         if reader.manifest.get("narrationId") != settings.voice_id:
             reader.close()
             raise ValueError("narration voice mismatch")

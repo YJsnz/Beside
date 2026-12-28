@@ -28,19 +28,24 @@ class ReplicaReaderAccess:
                 grants = {}
                 if self.replica.cursor is not None:
                     for grant_id, value in self.replica.items("grant"):
-                        if (set(value) != {"binding", "expiresAtMs", "knowledge"}
+                        if (set(value) - {"segmentIds"} != {"binding", "expiresAtMs", "knowledge"}
                                 or type(value["expiresAtMs"]) is not int or value["expiresAtMs"] <= 0
                                 or not isinstance(value["knowledge"], list)
                                 or len(value["knowledge"]) > 1000
                                 or not all(isinstance(item, dict) for item in value["knowledge"])):
                             raise ValueError("invalid reading grant")
+                        segments = value.get("segmentIds", [])
+                        if (not isinstance(segments, list) or len(segments) > 1000 or
+                                any(not isinstance(s, str) or not s for s in segments)
+                                or len(set(segments)) != len(segments)):
+                            raise ValueError("invalid reading segments")
                         binding = UploadBinding(**value["binding"])
                         SourceGrant(grant_id, self._candidate(binding))
                         key = (binding.child_id, binding.profile_id, binding.pack_id,
                                binding.assignment_id, binding.family_delivery_id)
                         if key in grants:
                             raise ValueError("duplicate reading source")
-                        grants[key] = (value["expiresAtMs"], BookAccess(binding, tuple(value["knowledge"]), grant_id))
+                        grants[key] = (value["expiresAtMs"], BookAccess(binding, tuple(value["knowledge"]), grant_id, tuple(segments)))
                 self._grants, self._version = grants, version
             now_ms = self.clock() * 1000
             return {key: access for key, (expiry, access) in self._grants.items() if expiry > now_ms}

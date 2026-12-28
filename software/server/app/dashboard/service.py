@@ -80,7 +80,9 @@ def dashboard(conn, application, token, now=None):
             segments = _verify_publication_manifest(publication)
             manifest = json.loads(bytes(raw))
             result["packs"].append({"id": pack_id, "title": str(manifest.get("title") or manifest.get("bookId") or pack_id),
-                                    "segmentIds": list(segments)})
+                                    "segmentIds": list(segments), "segments": [
+                                        {"id": s["segmentId"], "page": s.get("page", 1), "text": s.get("text", "")}
+                                        for s in manifest["segments"]]})
         if application == "parent":
             cur.execute("""
                 SELECT DISTINCT c.id, c.nickname FROM children c
@@ -153,23 +155,24 @@ def dashboard(conn, application, token, now=None):
             classes = cur.fetchall()
             for class_id, name in classes:
                 cur.execute("""
-                    SELECT v.task_id,v.revision,r.pack_id,count(*),count(*) FILTER (WHERE v.status='completed'),
+                    SELECT v.task_id,v.revision,r.pack_id,r.rules,count(*),count(*) FILTER (WHERE v.status='completed'),
                            count(*) FILTER (WHERE v.status='reading')
                     FROM teaching_progress v JOIN task_revisions r ON r.task_id=v.task_id AND r.revision=v.revision
                     WHERE v.teacher_account_id=%s AND v.class_id=%s
-                    GROUP BY v.task_id,v.revision,r.pack_id ORDER BY v.task_id,v.revision DESC LIMIT 100
+                    GROUP BY v.task_id,v.revision,r.pack_id,r.rules ORDER BY v.task_id,v.revision DESC LIMIT 100
                 """, (principal.account_id, class_id))
                 tasks = [{"id": i, "revision": rev, "packId": pack, "total": n, "completed": done,
-                          "reading": reading} for i, rev, pack, n, done, reading in cur.fetchall()]
-                cur.execute("""SELECT e.id,c.nickname,e.status FROM enrollments e
+                          "reading": reading, "segmentIds": rules.get("segmentIds", []),
+                          "dueDate": rules.get("dueDate")} for i, rev, pack, rules, n, done, reading in cur.fetchall()]
+                cur.execute("""SELECT e.id,c.nickname,e.status,c.id FROM enrollments e
                     JOIN children c ON c.id=e.child_id WHERE e.class_id=%s
                       AND e.status IN ('pending','active')
                       AND EXISTS (SELECT 1 FROM class_grants g WHERE g.enrollment_id=e.id
                         AND g.purpose='task_feedback' AND g.revoked_at IS NULL
                         AND g.granted_at<=now() AND (g.expires_at IS NULL OR g.expires_at>now()))
                       AND EXISTS (SELECT 1 FROM teaching t WHERE t.class_id=e.class_id
-                        AND t.account_id=%s AND t.role='lead' AND t.ended_at IS NULL)
+                        AND t.account_id=%s AND t.ended_at IS NULL AND (e.status='active' OR t.role='lead'))
                     ORDER BY e.id""", (class_id, principal.account_id))
-                enrollments = [{"id": i, "nickname": n, "status": s} for i, n, s in cur.fetchall()]
+                enrollments = [{"id": i, "nickname": n, "status": s, "childId": child} for i, n, s, child in cur.fetchall()]
                 result["classes"].append({"id": class_id, "name": name, "tasks": tasks, "enrollments": enrollments})
         return result

@@ -989,6 +989,11 @@ class FamilyDeliveryListIntegrationTests(unittest.TestCase):
     def _insert_revision(
         self, plan_id, family_id, child_id, pack_id, revision=1
     ):
+        publication = self.conn.execute("SELECT manifest_bytes FROM story_pack_publications WHERE pack_id=%s",
+                                        (pack_id,)).fetchone()
+        manifest = json.loads(bytes(publication[0])) if publication else {}
+        segments = manifest.get("segments", [])
+        first_segment = segments[0]["segmentId"] if segments else "seg-1"
         self.conn.execute(
             """
             INSERT INTO family_plan_revisions
@@ -1006,7 +1011,7 @@ class FamilyDeliveryListIntegrationTests(unittest.TestCase):
                 date(2026, 12, 31),
                 json.dumps(
                     {
-                        "segmentIds": ["seg-1"],
+                        "segmentIds": [first_segment],
                         "completion": "all",
                     }
                 ),

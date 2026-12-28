@@ -15,7 +15,8 @@ router = APIRouter()
 
 def _publish(token, data):
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True, connect_timeout=2) as conn:
-        return publish_task(conn, token, data["classId"], data["packId"], data["requestKey"])
+        return publish_task(conn, token, data["classId"], data["packId"], data["requestKey"],
+                            data.get("segmentIds"), data.get("childIds"), data.get("dueDate"))
 
 
 @router.post("/v1/teacher/tasks")
@@ -27,7 +28,8 @@ async def post_task(request: Request):
     try:
         data = json.loads((await _read_limited_body(request)).decode("utf8"),
                           object_pairs_hook=_unique_object, parse_constant=_reject_constant)
-        if type(data) is not dict or set(data) != {"classId", "packId", "requestKey"}:
+        if (type(data) is not dict or not {"classId", "packId", "requestKey"} <= set(data)
+                or set(data) - {"classId", "packId", "requestKey", "segmentIds", "childIds", "dueDate"}):
             raise ValueError()
         result = await run_in_threadpool(_publish, parts[1], data)
     except _BodyTooLarge:

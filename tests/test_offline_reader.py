@@ -174,6 +174,24 @@ class OfflineReaderTests(unittest.TestCase):
 
         return next_event_id, next_sequence
 
+    def test_selected_segments_are_played_in_book_order(self):
+        _, wav = make_pcm_and_wav(frames=1000, rate=1000)
+        self.install_pack(assets=[("audio/book.wav", wav, 1000)], segments=[
+            segment("seg-1", asset="audio/book.wav", start_ms=0, end_ms=200),
+            segment("seg-2", asset="audio/book.wav", start_ms=200, end_ms=400),
+            segment("seg-3", asset="audio/book.wav", start_ms=400, end_ms=600)])
+        args = dict(library_root=self.library, book_id="book-dev01", edition_id="edition-1",
+                    pack_revision=1, child_id="child-a", session_id="selected", sqlite_path=self.db_path,
+                    sink=lambda pcm: None)
+        reader = OfflineReader(**args, selected_segment_ids=["seg-3", "seg-1"])
+        self.addCleanup(reader.close)
+        self.assertEqual(reader.segment_ids, ("seg-1", "seg-3"))
+        while reader.step():
+            pass
+        self.assertNotIn("seg-2", reader.coverage)
+        with self.assertRaises(ValueError):
+            OfflineReader(**dict(args, session_id="invalid"), selected_segment_ids=["unknown"])
+
     # ------------------------------------------------------------------
     # Frame slicing, initial playback, short buttons, pause, finish/save
     # ------------------------------------------------------------------

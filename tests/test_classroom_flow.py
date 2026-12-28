@@ -183,7 +183,9 @@ class ClassroomFlowTests(unittest.TestCase):
         self.f.conn.execute("INSERT INTO devices(id,bootstrap_ref) VALUES ('board','bootstrap')")
         factory = issue_factory_credential(self.f.conn, "board")
         def transport(method, url, headers, body, timeout):
-            response = self.f.client.request(method, urlsplit(url).path, headers=headers, content=body)
+            parts = urlsplit(url)
+            response = self.f.client.request(method, parts.path + ("?" + parts.query if parts.query else ""),
+                                             headers=headers, content=body)
             return FakeResponse(response.status_code, response.content, response.headers)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -256,3 +258,21 @@ class ClassroomFlowTests(unittest.TestCase):
             teacher_board = self.f.client.get("/v1/app/teacher/dashboard", headers=teacher).json()
             self.assertEqual(parent_board["children"][0]["questions"], 1)
             self.assertEqual(teacher_board["classes"][0]["tasks"][0]["completed"], 1)
+            selected = [manifest["segments"][-1]["segmentId"]]
+            draft = {"classId": classroom, "packId": pack, "requestKey": "selected-task",
+                     "segmentIds": selected, "childIds": [family["child_id"]], "dueDate": "2030-01-01"}
+            bad = self.f.client.post("/v1/teacher/tasks", headers=teacher, json=dict(draft, childIds=["other-child"]))
+            self.assertEqual(bad.status_code, 403)
+            bad = self.f.client.post("/v1/teacher/tasks", headers=teacher, json=dict(draft, segmentIds=["unknown"]))
+            self.assertEqual(bad.status_code, 403)
+            result = self.f.client.post("/v1/teacher/tasks", headers=teacher, json=draft)
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertEqual(self.f.client.post("/v1/teacher/tasks", headers=teacher, json=draft).json(), result.json())
+            replica = SyncReplica(root / "selected.sqlite", scope=device["binding_id"])
+            try:
+                ChangePullClient("https://example.invalid", lambda: device["device_token"], transport=transport).pull_once(replica)
+                grants = ReplicaReaderAccess(replica).grants()
+                self.assertEqual(len(grants), 1)
+                self.assertEqual(grants[0].segment_ids, tuple(selected))
+            finally:
+                replica.close()

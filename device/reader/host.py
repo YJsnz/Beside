@@ -92,7 +92,7 @@ def make_alsa_reader_factory(*, library_root, sqlite_path, device="plughw:CARD=D
                              output_factory=AlsaPcmOutput, chunk_frames=1024):
     """Return a ReaderRuntime factory; the caller must authorize each binding."""
 
-    def open_reader(binding):
+    def open_reader(binding, *, selected_segment_ids=()):
         progress_path = sqlite_path
         if binding.assignment_id is not None or binding.family_delivery_id is not None:
             # ProgressStore keys by child/book/edition. Separate task files keep
@@ -106,6 +106,6 @@ def make_alsa_reader_factory(*, library_root, sqlite_path, device="plughw:CARD=D
         return AlsaOfflineReader(library_root=library_root, sqlite_path=progress_path,
             book_id=binding.book_id, edition_id=binding.edition_id, pack_revision=binding.pack_revision,
             child_id=binding.child_id, session_id=uuid.uuid4().hex, device=device,
-            output_factory=output_factory, chunk_frames=chunk_frames)
+            output_factory=output_factory, chunk_frames=chunk_frames, selected_segment_ids=selected_segment_ids)
 
     return open_reader

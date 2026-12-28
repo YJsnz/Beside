@@ -11,7 +11,7 @@ class LoginResult { token: string = ''; }
 class ClassBody { name: string = ''; }
 class ClassResult { classId: string = ''; }
 class InviteResult { code: string = ''; validHours: number = 0; }
-class Enrollment { id: string = ''; nickname: string = ''; status: string = ''; }
+class Enrollment { id: string = ''; nickname: string = ''; status: string = ''; childId: string = ''; }
 class DecisionBody { approved: boolean = false; }
 class Recent { id: string = ''; bookId: string = ''; startedAt: string = ''; finished: boolean = false; effectiveMs: number = 0; }
 class Plan { id: string = ''; packId: string = ''; startDate: string = ''; endDate: string = ''; }
@@ -19,14 +19,21 @@ class Child {
   id: string = ''; nickname: string = ''; daysMs: number[] = []; questions: number = 0;
   recent: Recent[] = []; plans: Plan[] = [];
 }
-class Task { id: string = ''; packId: string = ''; revision: number = 0; total: number = 0; completed: number = 0; reading: number = 0; }
+class Task {
+  id: string = ''; packId: string = ''; revision: number = 0; total: number = 0; completed: number = 0;
+  reading: number = 0; segmentIds: string[] = []; dueDate: string = '';
+}
 class Classroom { id: string = ''; name: string = ''; tasks: Task[] = []; enrollments: Enrollment[] = []; }
-class Pack { id: string = ''; title: string = ''; segmentIds: string[] = []; }
+class Segment { id: string = ''; page: number = 0; text: string = ''; }
+class Pack { id: string = ''; title: string = ''; segmentIds: string[] = []; segments: Segment[] = []; }
 class Dashboard {
   application: string = ''; weekStart: string = ''; children: Child[] = [];
   classes: Classroom[] = []; packs: Pack[] = [];
 }
-class PublishBody { classId: string = ''; packId: string = ''; requestKey: string = ''; }
+class PublishBody {
+  classId: string = ''; packId: string = ''; requestKey: string = '';
+  segmentIds: string[] = []; childIds: string[] = []; dueDate: string = '';
+}
 class PlanBody { pack_id: string = ''; segment_ids: string[] = []; start_date: string = ''; end_date: string = ''; }
 
 @Component
@@ -49,6 +56,9 @@ export struct FormalDashboard {
   @State className: string = '';
   @State inviteCode: string = '';
   @State inviteClassId: string = '';
+  @State taskSegments: string[] = [];
+  @State taskChildren: string[] = [];
+  @State taskDue: string = '';
   private classRequestKey: string = '';
   private token: string = '';
   private endpoint: string = '';
@@ -199,6 +209,16 @@ export struct FormalDashboard {
     if (this.role === 'parent' && !this.data.children[this.selected]) { return; }
     if (this.role === 'teacher' && !this.data.classes[this.selected]) { return; }
     this.requestKey = Date.now().toString() + '-' + Math.floor(Math.random() * 1000000).toString();
+    if (this.role === 'teacher') {
+      const classroom = this.data.classes[this.selected];
+      this.taskChildren = classroom.enrollments.filter((e: Enrollment) => e.status === 'active')
+        .map((e: Enrollment) => e.childId);
+      if (this.taskChildren.length === 0) { this.message = '班级暂无已授权孩子'; return; }
+      this.taskSegments = this.data.packs[this.packIndex].segmentIds.slice();
+      const now = new Date();
+      this.taskDue = now.getFullYear().toString().padStart(4, '0') + '-' +
+        (now.getMonth() + 1).toString().padStart(2, '0') + '-' + now.getDate().toString().padStart(2, '0');
+    }
     this.confirm = true;
   }
   async submit(): Promise<void> {
@@ -209,6 +229,10 @@ export struct FormalDashboard {
       if (this.role === 'teacher') {
         const body = new PublishBody();
         body.classId = this.data.classes[this.selected].id; body.packId = pack.id; body.requestKey = this.requestKey;
+        if (!this.taskSegments.length || !this.taskChildren.length || !/^\d{4}-\d{2}-\d{2}$/.test(this.taskDue)) {
+          this.message = '请选择孩子、页段和截止日期'; return;
+        }
+        body.segmentIds = this.taskSegments.slice(); body.childIds = this.taskChildren.slice(); body.dueDate = this.taskDue;
         await this.request('/v1/teacher/tasks', http.RequestMethod.POST, JSON.stringify(body));
       } else {
         const body = new PlanBody();
@@ -334,6 +358,28 @@ export struct FormalDashboard {
             .onClick(() => { this.prepare(); })
         } else {
           Text(this.role === 'parent' ? '为所选孩子创建今日全书计划？' : '向所选班级的有效授权成员发布全书任务？')
+          if (this.role === 'teacher' && this.data.classes[this.selected]) {
+            Text('选择学生 · 已选 ' + this.taskChildren.length + ' 人').fontWeight(FontWeight.Bold)
+            ForEach(this.data.classes[this.selected].enrollments.filter((e: Enrollment) => e.status === 'active'), (e: Enrollment) => {
+              Button((this.taskChildren.indexOf(e.childId) >= 0 ? '✓ ' : '') + e.nickname)
+                .backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy).onClick(() => {
+                  this.taskChildren = this.taskChildren.indexOf(e.childId) >= 0 ?
+                    this.taskChildren.filter((id: string) => id !== e.childId) : this.taskChildren.concat([e.childId]);
+                })
+            }, (e: Enrollment) => e.id + ':' + (this.taskChildren.indexOf(e.childId) >= 0).toString())
+            Text('选择阅读页段 · 已选 ' + this.taskSegments.length + ' 段').fontWeight(FontWeight.Bold)
+            ForEach(this.data.packs[this.packIndex].segments, (s: Segment) => {
+              Button((this.taskSegments.indexOf(s.id) >= 0 ? '✓ ' : '') + '第 ' + s.page + ' 页 · ' + s.text)
+                .width('100%').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy).onClick(() => {
+                  this.taskSegments = this.taskSegments.indexOf(s.id) >= 0 ?
+                    this.taskSegments.filter((id: string) => id !== s.id) : this.taskSegments.concat([s.id]);
+                })
+            }, (s: Segment) => s.id + ':' + (this.taskSegments.indexOf(s.id) >= 0).toString())
+            Text('截止日期（年-月-日）').fontSize(13)
+            TextInput({ text: this.taskDue, placeholder: 'YYYY-MM-DD' }).enabled(!this.busy)
+              .onChange((v: string) => { this.taskDue = v.trim(); })
+            Text('完成条件 · 所选页段全部读完').fontSize(13).fontColor(MUTED)
+          }
           Button('确认提交').borderRadius(22).backgroundColor(ACCENT).fontColor(Color.White).width('100%').enabled(!this.busy).onClick(() => { this.submit(); })
           Button('取消').backgroundColor(TINT).fontColor(ACCENT).width('100%').enabled(!this.busy).onClick(() => { this.confirm = false; })
         }
@@ -391,6 +437,8 @@ export struct FormalDashboard {
             if (this.detailId === t.id) {
               Text('绘本 · ' + this.packTitle(t.packId)).fontSize(14)
               Text('任务版本 · ' + t.revision + '　待阅读 ' + Math.max(0, t.total - t.completed - t.reading) + ' 人')
+                .fontSize(13).fontColor(MUTED)
+              Text('完成条件 · ' + t.segmentIds.length + ' 段全部读完' + (t.dueDate ? '　截止 ' + t.dueDate : ''))
                 .fontSize(13).fontColor(MUTED)
               Text('任务编号 ' + t.id).fontSize(12).fontColor(MUTED)
             }

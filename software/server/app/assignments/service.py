@@ -3,6 +3,7 @@ import hashlib
 import json
 import re
 import uuid
+from datetime import date
 
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
@@ -20,11 +21,23 @@ class TaskConflict(Exception):
     """The request key was already used for different input."""
 
 
-def publish_task(conn, token, class_id, pack_id, request_key):
+def publish_task(conn, token, class_id, pack_id, request_key, segment_ids=None, child_ids=None, due_date=None):
     for value in (class_id, pack_id, request_key):
         if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", value):
             raise ValueError("invalid identifier")
-    fingerprint = hashlib.sha256(json.dumps([class_id, pack_id], separators=(",", ":")).encode()).hexdigest()
+    for values in (segment_ids, child_ids):
+        if values is not None and (not isinstance(values, list) or not values or len(values) > 1000
+                or any(not isinstance(v, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", v) for v in values)
+                or len(set(values)) != len(values)):
+            raise ValueError("invalid selection")
+    if due_date is not None:
+        if not isinstance(due_date, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", due_date):
+            raise ValueError("invalid deadline")
+        date.fromisoformat(due_date)
+    fingerprint_data = [class_id, pack_id]
+    if any(v is not None for v in (segment_ids, child_ids, due_date)):
+        fingerprint_data.extend([segment_ids, child_ids, due_date])
+    fingerprint = hashlib.sha256(json.dumps(fingerprint_data, separators=(",", ":")).encode()).hexdigest()
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         principal = authenticate_session(conn, "teacher", token)
         if principal is None:
@@ -55,6 +68,9 @@ def publish_task(conn, token, class_id, pack_id, request_key):
         if not publication:
             raise TaskDenied()
         segments = _verify_publication_manifest(publication)
+        if segment_ids is not None and any(s not in segments for s in segment_ids):
+            raise TaskDenied()
+        selected = [s for s in segments if segment_ids is None or s in segment_ids]
         cur.execute("""
             SELECT e.id AS enrollment_id,e.child_id,g.id AS grant_id
             FROM enrollments e JOIN class_grants g ON g.enrollment_id=e.id
@@ -64,6 +80,10 @@ def publish_task(conn, token, class_id, pack_id, request_key):
             ORDER BY e.id FOR SHARE OF e,g
         """, (class_id,))
         recipients = cur.fetchall()
+        if child_ids is not None:
+            if set(child_ids) - {r["child_id"] for r in recipients}:
+                raise TaskDenied()
+            recipients = [r for r in recipients if r["child_id"] in child_ids]
         if not recipients:
             raise TaskDenied()
         task = uuid.uuid4().hex
@@ -71,7 +91,7 @@ def publish_task(conn, token, class_id, pack_id, request_key):
         cur.execute("""INSERT INTO task_revisions(task_id,revision,class_id,author_teaching_id,pack_id,rules)
                        VALUES (%s,1,%s,%s,%s,%s)""",
                     (task, class_id, teacher["id"], pack_id,
-                     Jsonb({"segmentIds": list(segments), "completion": "all"})))
+                     Jsonb({"segmentIds": selected, "completion": "all", "dueDate": due_date})))
         for recipient in recipients:
             assignment = uuid.uuid4().hex
             cur.execute("""INSERT INTO assignments

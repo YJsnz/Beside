@@ -636,9 +636,13 @@ class PublishedManifestIntegrationTests(unittest.TestCase):
             INSERT INTO task_revisions
                 (task_id, revision, class_id, author_teaching_id, pack_id,
                  rules)
-            VALUES (%s, 1, %s, %s, %s, '{}'::jsonb)
+            VALUES (%s, 1, %s, %s, %s,
+                (SELECT jsonb_build_object('segmentIds', jsonb_agg(s->'segmentId'))
+                 FROM story_pack_publications p,
+                 LATERAL jsonb_array_elements(convert_from(p.manifest_bytes,'UTF8')::jsonb->'segments') s
+                 WHERE p.pack_id=%s))
             """,
-            (task_id, classroom_id, teaching_id, pack_id),
+            (task_id, classroom_id, teaching_id, pack_id, pack_id),
         )
         enrollment_id = str(uuid.uuid4())
         self.conn.execute(
