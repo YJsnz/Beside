@@ -49,7 +49,7 @@ class HybridPlayerTests(unittest.TestCase):
         self.flow.answer = "新的答案。"
         player(self.flow)
         self.tts.synthesize.assert_called_once_with("新的答案。")
-        self.assertEqual(self.output.close.call_count, 2)
+        self.assertEqual(self.output.close.call_count, 4)
 
     def test_invalid_voice_and_damaged_record_never_fall_back(self):
         with self.assertRaises(PreparedAnswerError):
@@ -70,6 +70,77 @@ class HybridPlayerTests(unittest.TestCase):
         self.tts.synthesize.assert_not_called()
         self.factory.assert_not_called()
 
+    def test_stream_cue_waits_for_nonempty_audio_and_drains_once(self):
+        events = []
+
+        class Stream:
+            def synthesize_chunks(self, text):
+                events.append("empty")
+                yield PcmSpeech(16000, b"")
+                events.append("ready")
+                yield PcmSpeech(16000, b"\x01\x00")
+                events.append("next")
+                yield PcmSpeech(16000, b"\x02\x00")
+
+        class Output:
+            def __init__(self, **kwargs):
+                events.append("open")
+            def write(self, pcm):
+                events.append("cue" if len(pcm) > 2 else pcm)
+            def close(self):
+                events.append("drain")
+            def abort(self):
+                events.append("abort")
+
+        self.reader.installed_pack.manifest["assets"] = []
+        self.flow.answer = "新的答案。"
+        player = make_hybrid_answer_player(self.reader, voice_id="voice", tts=Stream(),
+            tts_voice_id="voice", output_factory=Output)
+        player(self.flow)
+        self.assertEqual(events, ["empty", "ready", "open", "cue", "drain", "open",
+                                  b"\x01\x00", "next", b"\x02\x00", "drain"])
+
+    def test_empty_stream_and_missing_audio_never_cue(self):
+        from device.reader.speech.sherpa_tts import TtsError
+
+        class Empty:
+            def synthesize_chunks(self, text):
+                yield PcmSpeech(16000, b"")
+
+        self.reader.installed_pack.manifest["assets"] = []
+        player = make_hybrid_answer_player(self.reader, voice_id="voice", tts=Empty(),
+            tts_voice_id="voice", output_factory=self.factory)
+        with self.assertRaises(TtsError) as error:
+            player(self.flow)
+        self.assertFalse(error.exception.started)
+        self.factory.assert_not_called()
+        from device.reader.dialogue.prepared_answer_player import MissingPreparedAnswer
+        player = make_hybrid_answer_player(self.reader, voice_id="voice", output_factory=self.factory)
+        with self.assertRaises(MissingPreparedAnswer):
+            player(self.flow)
+        self.factory.assert_not_called()
+
+    def test_session_change_after_cue_never_opens_answer(self):
+        events = []
+
+        class Output:
+            def __init__(self, **kwargs):
+                events.append("open")
+            def write(self, pcm):
+                events.append("cue")
+                self_reader._child_id = "other"
+            def close(self):
+                events.append("drain")
+            def abort(self):
+                events.append("abort")
+
+        self_reader = self.reader
+        with patch("device.reader.dialogue.prepared_voice.load_prepared_answers", return_value=(self.record,)):
+            player = make_hybrid_answer_player(self.reader, voice_id="voice", output_factory=Output)
+        with self.assertRaises(QuestionFlowStateError):
+            player(self.flow)
+        self.assertEqual(events, ["open", "cue", "drain"])
+
     @unittest.skipUnless(os.environ.get("BESIDE_TTS_ROOT"), "local TTS model required")
     def test_local_model_with_simulated_output(self):
         root = Path(os.environ["BESIDE_TTS_ROOT"])
@@ -83,4 +154,4 @@ class HybridPlayerTests(unittest.TestCase):
         print(f"local synthesis first write {timing.first_write_ms} ms, total {timing.total_ms} ms")
         self.assertGreater(timing.first_write_ms, 0)
         self.assertGreater(sum(len(call.args[0]) for call in self.output.write.call_args_list), 1000)
-        self.output.close.assert_called_once()
+        self.assertEqual(self.output.close.call_count, 2)

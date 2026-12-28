@@ -20,9 +20,7 @@ from lab.voice.barge_in import BargeInMonitor
 from device.reader.adapters.alsa_stream import AlsaStreamingInput
 from device.reader.adapters.pn532 import Reader as NfcReader
 from device.reader.dialogue.pending_questions import PendingQuestionStore
-from device.reader.dialogue.prepared_voice import make_prepared_answer_player
-from device.reader.dialogue.answer_cue import with_answer_cue
-from device.reader.dialogue.tts_answer_player import current_answer_guard
+from device.reader.dialogue.prepared_voice import make_hybrid_answer_player
 from device.reader.dialogue.question_flow import UploadBinding
 from device.reader.library.installer import PackInstaller
 from device.reader.session.card_registry import CardRegistry
@@ -127,8 +125,7 @@ def run(model, device, story="pond", prepared_pack=None, monitor_options=None):
                             if not monitor.triggered.is_set() or not reader.is_playing:
                                 continue
                             before = (reader.current_segment_id, reader.position_frames)
-                            player = make_prepared_answer_player(reader, voice_id=voice_id, device=device)
-                            player = with_answer_cue(player, is_current=current_answer_guard(reader), device=device)
+                            player = make_hybrid_answer_player(reader, voice_id=voice_id, device=device)
                             if story == "pond":
                                 knowledge = pond_story.pond_knowledge(before[0])
                             elif story == "child":

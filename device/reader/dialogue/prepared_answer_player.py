@@ -43,7 +43,7 @@ class PreparedAnswerPlayer:
     """
 
     def __init__(self, root, records, *, voice_id, is_current,
-                 device="plughw:CARD=Device,DEV=0", output_factory=AlsaPcmOutput):
+                 device="plughw:CARD=Device,DEV=0", output_factory=AlsaPcmOutput, before_output=None):
         if not isinstance(voice_id, str) or not voice_id.strip() or not callable(is_current):
             raise ValueError("voice_id and a current-session guard are required")
         self.root = Path(root).resolve()
@@ -51,6 +51,7 @@ class PreparedAnswerPlayer:
         self.is_current = is_current
         self.device = device
         self.output_factory = output_factory
+        self.before_output = before_output
         self.records = {}
         for record in records:
             if (not isinstance(record, PreparedAnswer) or type(record.pack_revision) is not int
@@ -103,6 +104,9 @@ class PreparedAnswerPlayer:
         check()
         rate, channels, pcm = self._load(record)
         check()
+        if self.before_output is not None:
+            self.before_output(flow)
+            check()
         output = self.output_factory(sample_rate=rate, channels=channels, device=self.device)
         try:
             for offset in range(0, len(pcm), 4096):

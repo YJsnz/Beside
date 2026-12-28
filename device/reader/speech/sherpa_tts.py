@@ -18,6 +18,10 @@ WORKER = Path(__file__).with_name("sherpa_tts_worker.py")
 class TtsError(RuntimeError):
     """The local synthesis worker failed or returned an invalid response."""
 
+    def __init__(self, message, *, started=False):
+        super().__init__(message)
+        self.started = started
+
 
 @dataclass(frozen=True)
 class PcmSpeech:

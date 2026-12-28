@@ -54,8 +54,10 @@ class NarrationAnswerTests(unittest.TestCase):
                 factory = Mock(return_value=output)
                 with patch("device.reader.dialogue.prepared_voice.load_prepared_answers", return_value=()):
                     make_hybrid_answer_player(reader, output_factory=factory)(flow)
-                self.assertEqual(b"".join(call.args[0] for call in output.write.call_args_list), b"\x01\x00" * 1600)
-                output.close.assert_called_once()
+                from device.reader.dialogue.answer_cue import answer_cue_pcm
+                self.assertEqual(b"".join(call.args[0] for call in output.write.call_args_list),
+                                 answer_cue_pcm() + b"\x01\x00" * 1600)
+                self.assertEqual(output.close.call_count, 2)
 
     def test_unseen_wrong_voice_and_guard_fail_closed(self):
         reader = SimpleNamespace(manifest={"narrationId": "voice", "segments": [

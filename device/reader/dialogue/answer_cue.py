@@ -16,12 +16,12 @@ def answer_cue_pcm():
     return bytes(tone) + bytes(1600 * 2)
 
 
-def with_answer_cue(player, *, is_current, device="plughw:CARD=Device,DEV=0", output_factory=AlsaPcmOutput):
-    """Drain the cue before the answer. Stop if the session changes during the cue."""
-    if not callable(player) or not callable(is_current):
-        raise TypeError("player and current-session guard required")
+def make_answer_cue(*, is_current, device="plughw:CARD=Device,DEV=0", output_factory=AlsaPcmOutput):
+    """Return a cue callback to invoke only after valid answer PCM is available."""
+    if not callable(is_current):
+        raise TypeError("current-session guard required")
 
-    def play(flow):
+    def cue(flow):
         def check():
             if not is_current(flow):
                 raise QuestionFlowStateError("reading context changed before answer cue completed")
@@ -35,6 +35,18 @@ def with_answer_cue(player, *, is_current, device="plughw:CARD=Device,DEV=0", ou
             output.abort()
             raise
         check()
+
+    return cue
+
+
+def with_answer_cue(player, **kwargs):
+    """Wrap a player that already guarantees answer audio is available."""
+    if not callable(player):
+        raise TypeError("player required")
+    cue = make_answer_cue(**kwargs)
+
+    def play(flow):
+        cue(flow)
         return player(flow)
 
     return play

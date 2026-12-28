@@ -16,9 +16,10 @@ class NarrationAnswerPlayer:
     """
 
     def __init__(self, reader, *, voice_id, is_current, device="plughw:CARD=Device,DEV=0",
-                 output_factory=AlsaPcmOutput):
+                 output_factory=AlsaPcmOutput, before_output=None):
         self.reader, self.voice_id, self.is_current = reader, voice_id, is_current
         self.device, self.output_factory = device, output_factory
+        self.before_output = before_output
 
     def __call__(self, flow):
         def check():
@@ -56,6 +57,9 @@ class NarrationAnswerPlayer:
         except (wave.Error, EOFError, OSError) as error:
             raise PreparedAnswerError("invalid narration WAV") from error
         check()
+        if self.before_output is not None:
+            self.before_output(flow)
+            check()
         output = self.output_factory(sample_rate=rate, channels=channels, device=self.device)
         try:
             for offset in range(0, len(pcm), 4096):

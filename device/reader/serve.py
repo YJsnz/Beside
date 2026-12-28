@@ -17,8 +17,6 @@ from .adapters.alsa_stream import AlsaStreamingInput
 from .adapters.pn532 import Reader as Pn532Reader
 from .audio_pipeline import EchoAudioPipeline
 from .dialogue.dynamic_client import DynamicAnswerClient
-from .dialogue.answer_cue import with_answer_cue
-from .dialogue.tts_answer_player import current_answer_guard
 from .dialogue.evidence import EvidenceIndex
 from .dialogue.pending_questions import PendingQuestionStore
 from .dialogue.question_sync import QuestionSyncClient
@@ -357,8 +355,7 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
         player = make_hybrid_answer_player(reader, voice_id=settings.voice_id,
             tts=tts, tts_voice_id=settings.voice_id if tts is not None else None,
             device=settings.audio_output, output_factory=output_factory)
-        return with_answer_cue(player, is_current=current_answer_guard(reader),
-            device=settings.audio_output, output_factory=output_factory)
+        return player
 
     dynamic = None
     if settings.api_url:
