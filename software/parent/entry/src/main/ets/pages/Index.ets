@@ -1,3 +1,4 @@
+import { HomeWelcomeMascot } from '../features/design/HomeWelcomeMascot';
 import { ReadingCharacter } from '../features/design/ReadingCharacter';
 import { DemoState, initialState, simulate, BOOKS, VERSIONS, validEndpoint, copyState } from '../features/demo/DemoState';
 import { requestState } from '../features/demo/DemoService';
@@ -126,43 +127,51 @@ struct Index {
     }.width('100%')
   }
   @Builder
+  Shortcut(icon: Resource, label: string, tint: string, target: number) {
+    Column({ space: 4 }) {
+      Image(icon).width(46).height(46).objectFit(ImageFit.Contain)
+      Text(label).fontSize(14).fontWeight(FontWeight.Bold).fontColor(INK)
+    }.layoutWeight(1).padding(9).backgroundColor(tint).borderRadius(18)
+      .onClick(() => { if (target === 3) { this.formal = true; } else { this.page = target; } })
+  }
+  @Builder
   Home() {
     Column({ space: 12 }) {
-      Row() {
-        Text(this.remote ? '联调数据' : '模拟数据').fontSize(12).fontColor('#865017')
-          .backgroundColor('#FFF8E1').borderRadius(12).padding(6)
-        Blank()
-        Button('正式账号').fontSize(13).backgroundColor('#DDF7E5').fontColor(ACCENT)
-          .onClick(() => { this.formal = true; })
-        Button('连接设置').fontSize(13).fontColor(ACCENT).backgroundColor('#DDF7E5')
-          .onClick(() => { this.settings = true; this.message = ''; })
-      }.width('100%')
+      Stack({ alignContent: Alignment.TopStart }) {
+        Image($r('app.media.home_garden')).width('100%').height(238).objectFit(ImageFit.Fill)
+        Row() {
+          Blank()
+          HomeWelcomeMascot({ canvasSize: 220 })
+        }.width('100%').position({ x: 6, y: 38 })
+        Column({ space: 4 }) {
+          Text(this.remote ? '一起读书吧！' : '你好，朵朵！').fontSize(23).fontWeight(FontWeight.Bolder).fontColor('#142744')
+          Text('今天也一起读个\n好故事吧！').lineHeight(22).fontSize(15).fontColor('#23354C')
+        }.alignItems(HorizontalAlign.Start).position({ x: 8, y: 16 })
+        Row() {
+          Blank()
+          Text(this.state.online ? '设备在线' : '设备离线').fontSize(13).fontColor('#805519')
+            .padding(7).backgroundColor('#FFF0B9').borderRadius(14)
+        }.width('100%').padding(6)
+      }.height(238).width('100%').clip(true)
       Column({ space: 8 }) {
-        Row() {
-          Column({ space: 5 }) {
-            Text('阅读陪伴').fontSize(12).fontColor(ACCENT).fontWeight(FontWeight.Medium)
-            Text('朵朵的阅读星球').fontSize(21).fontWeight(FontWeight.Bold).fontColor(INK)
-            Text('一起翻开今天的故事').fontSize(13).fontColor(MUTED)
-          }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-          ReadingCharacter()
+        Row({ space: 10 }) {
+          Image($r('app.media.nav_book')).width(38).height(38).padding(5).backgroundColor('#DBFADF').borderRadius(12)
+          Column({ space: 7 }) {
+            Text('本周阅读任务').fontSize(16).fontWeight(FontWeight.Bold).fontColor(INK)
+            Progress({ value: this.state.completed, total: Math.max(1, this.state.total) })
+              .width('100%').height(8).color('#43D52B').backgroundColor('#E5F4D8')
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          Text(this.state.completed + '/' + this.state.total).fontSize(16).fontWeight(FontWeight.Bold).fontColor(INK)
+          Text('›').fontSize(24).fontColor(ACCENT).width(30).height(30).textAlign(TextAlign.Center).backgroundColor(TINT).borderRadius(15)
         }.width('100%')
-        Row() {
-          Text(this.state.online ? '在线' : '离线').fontSize(12).fontColor(this.state.online ? '#176744' : MUTED)
-            .padding({ left: 10, right: 10, top: 4, bottom: 4 }).backgroundColor(this.state.online ? '#DFF0E5' : BG).borderRadius(12)
-          Text(this.status + ' · ' + (this.state.hardware ? '真机只读' : '阅读设备'))
-            .fontSize(13).fontColor(MUTED).margin({ left: 8 }).layoutWeight(1)
-        }.width('100%')
-      }.padding(16).backgroundColor(TINT).borderRadius(24).width('100%')
-      if (this.state.phase !== 'idle' && this.state.book) {
-        Column({ space: 7 }) {
-          Row() {
-            Text('本周阅读任务').fontSize(16).fontWeight(FontWeight.Bold).fontColor(INK).layoutWeight(1)
-            Text(this.state.phase === 'finished' ? '已完成' : '阅读任务').fontSize(12).fontColor('#197B38')
-              .padding({ left: 10, right: 10, top: 4, bottom: 4 }).backgroundColor('#DDF7E5').borderRadius(12)
-          }.width('100%')
-          Text('《' + this.state.book + '》 · 适龄 3–6 岁').fontSize(14).fontColor(MUTED).width('100%')
-        }.padding(16).backgroundColor('#DDF7E5').border({ width: 1, color: '#B9E7C4' }).borderRadius(18).width('100%')
-      }
+        Text(this.state.book ? '《' + this.state.book + '》 · ' + this.phaseLabel() : '暂无阅读任务').fontSize(14).fontColor(MUTED)
+      }.padding(14).width('100%').backgroundColor(Color.White).borderRadius(22).margin({ top: -25 })
+        .shadow({ radius: 12, color: '#16649847', offsetY: 4 }).zIndex(2).onClick(() => { this.page = 2; })
+      Row({ space: 8 }) {
+        this.Shortcut($r('app.media.home_books'), '我的书架', '#E4F5FF', 1)
+        this.Shortcut($r('app.media.home_checkin'), '阅读周报', '#FFF5CE', 2)
+        this.Shortcut($r('app.media.home_chat'), '正式账号', '#E1FAF6', 3)
+      }.width('100%')
       Column({ space: 10 }) {
         Row() {
           Text('阅读设备').fontSize(16).fontWeight(FontWeight.Bold).fontColor(INK).layoutWeight(1)
@@ -305,8 +314,9 @@ struct Index {
     } else {
     Column() {
       Row() {
-        Text('Beside · 家长端').fontSize(20).fontWeight(FontWeight.Bold).fontColor(INK).layoutWeight(1)
-        Text(this.status).fontSize(12).fontColor(MUTED)
+        Text(this.settings ? '连接设置' : ['阅读星球', '绘本馆', '阅读成长'][this.page]).fontSize(24).fontWeight(FontWeight.Bold).fontColor(INK).layoutWeight(1)
+        Text(this.state.hardware ? '真机只读' : this.status).fontSize(12).fontColor(MUTED)
+        Button('连接设置').fontSize(13).height(34).margin({ left: 8 }).backgroundColor(TINT).fontColor(ACCENT).onClick(() => { this.settings = true; this.message = ''; })
       }.width('100%').padding(16).backgroundColor(Color.White)
       Scroll() {
         Column({ space: 10 }) {
@@ -322,8 +332,8 @@ struct Index {
       Row() {
         ForEach(['首页','绘本库','周报'], (label: string, i: number) => {
           Column({ space: 2 }) {
-            Image(i === 0 ? $r('app.media.nav_home') : i === 1 ? $r('app.media.nav_book') : $r('app.media.nav_report'))
-              .width(22).height(22).objectFit(ImageFit.Contain).opacity(this.page === i ? 1 : 0.7)
+            Image(i === 0 ? $r('app.media.nav_home') : i === 1 ? $r('app.media.nav_book') : $r('app.media.nav_growth'))
+              .width(28).height(28).objectFit(ImageFit.Contain).opacity(this.page === i ? 1 : 0.55)
             Text(label).fontSize(12).fontColor(this.page === i ? ACCENT : MUTED)
               .fontWeight(this.page === i ? FontWeight.Bold : FontWeight.Normal)
           }.layoutWeight(1).padding(8).backgroundColor(this.page === i ? TINT : Color.White).borderRadius(12)

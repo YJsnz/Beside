@@ -192,7 +192,7 @@ struct Index {
         .enabled((this.snapshot.phase === 'idle' || this.snapshot.phase === 'finished') && TeacherService.allowedBook(this.selected) &&
           (!this.snapshot.hardware || this.selected === '池塘纸船') && !this.busy && (this.local || this.connected))
         .onClick(() => { this.confirm = true; })
-    }.width('100%').padding(16).backgroundColor('#FFFFFF').borderRadius(18)
+    }.width('100%').padding(16).backgroundColor('#FFFFFF').borderRadius(22).shadow({ radius: 9, color: '#12649847', offsetY: 3 })
   }
 
   @Builder
@@ -219,7 +219,7 @@ struct Index {
       }.width('100%')
       Row() {
         Row().width(Math.floor(this.snapshot.completed * 100 / this.snapshot.total) + '%')
-          .height(9).borderRadius(5).backgroundColor('#197B38')
+          .height(9).borderRadius(5).backgroundColor('#43D52B')
       }.width('100%').height(9).borderRadius(5).backgroundColor('#E1E9E3')
       Text('已完成 ' + this.snapshot.completed + ' / ' + this.snapshot.total + ' 个家庭')
         .fontSize(13).fontColor('#5C6578').width('100%')
@@ -248,7 +248,7 @@ struct Index {
         }, (name: string) => name)
         Text('以上为本地演示名册').fontSize(11).fontColor('#5C6578').width('100%')
       }
-    }.width('100%').padding(16).backgroundColor('#FFFFFF').borderRadius(18)
+    }.width('100%').padding(16).backgroundColor('#FFFFFF').borderRadius(22).shadow({ radius: 9, color: '#12649847', offsetY: 3 })
   }
 
   @Builder
@@ -266,7 +266,7 @@ struct Index {
           Divider().color('#E1E9E3')
         }, (event: string, index: number) => index.toString() + event)
       }
-    }.width('100%').padding(16).backgroundColor('#FFFFFF').borderRadius(18)
+    }.width('100%').padding(16).backgroundColor('#FFFFFF').borderRadius(22).shadow({ radius: 9, color: '#12649847', offsetY: 3 })
   }
 
   @Builder
@@ -297,7 +297,7 @@ struct Index {
           this.message = '已切换至本地模拟';
           this.screen = 'board';
         })
-    }.width('100%').padding(16).backgroundColor('#FFFFFF').borderRadius(18)
+    }.width('100%').padding(16).backgroundColor('#FFFFFF').borderRadius(22).shadow({ radius: 9, color: '#12649847', offsetY: 3 })
   }
 
   build() {
@@ -306,23 +306,24 @@ struct Index {
     } else {
     Stack() {
       Column() {
-        Column({ space: 10 }) {
-        Row() {
-          Column({ space: 3 }) {
-            Text('教师工作台').fontSize(12).fontColor(ACCENT).fontWeight(FontWeight.Medium)
-            Text('园丁班 · 王老师').fontSize(21).fontWeight(FontWeight.Bold).fontColor(INK)
-            Text(this.local ? '本地模拟 · 教师工作台' : (this.connected ? '班级通道已连接' : '班级通道未连接'))
-              .fontSize(12).fontColor(MUTED)
-          }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-          ReadingCharacter()
-        }.width('100%')
-        Row({ space: 8 }) {
-          Button('正式账号').fontSize(14).backgroundColor('#DDF7E5').fontColor('#197B38')
-            .onClick(() => { this.formal = true; })
-          Button('设置').fontSize(14).backgroundColor('#DDF7E5').fontColor('#197B38')
-            .onClick(() => { this.screen = this.screen === 'settings' ? 'board' : 'settings'; })
-        }.width('100%')
-        }.width('100%').padding(16).backgroundColor(TINT).borderRadius(24)
+        Stack({ alignContent: Alignment.TopStart }) {
+          Image($r('app.media.home_garden')).width('100%').height(190).objectFit(ImageFit.Fill)
+          Row() {
+            Blank()
+            Image($r('app.media.character_teacher')).width('48%').height(170).objectFit(ImageFit.Contain)
+          }.width('100%').position({ x: 0, y: 20 })
+          Column({ space: 6 }) {
+            Text(this.local ? '园丁班' : '班级阅读').fontSize(26).fontWeight(FontWeight.Bolder).fontColor('#142744')
+            Text(this.local ? '王老师，您好！' : '教师工作台').fontSize(17).fontWeight(FontWeight.Bold).fontColor(INK)
+            Text(this.local ? '本地模拟' : (this.connected ? '班级通道已连接' : '班级通道未连接')).fontSize(13).fontColor(MUTED)
+            Row({ space: 5 }) {
+              Button('正式账号').padding(7).fontSize(13).height(34).backgroundColor('#FFF0B9').fontColor('#805519')
+                .onClick(() => { this.formal = true; })
+              Button('设置').padding(7).height(34).fontSize(13).backgroundColor(Color.White).fontColor(ACCENT)
+                .onClick(() => { this.screen = this.screen === 'settings' ? 'board' : 'settings'; })
+            }
+          }.alignItems(HorizontalAlign.Start).position({ x: 6, y: 9 })
+        }.height(190).width('100%').clip(true)
         if (this.message.length > 0) {
           Text(this.message).fontSize(13).fontColor('#197B38').width('100%').padding(8)
         }
