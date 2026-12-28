@@ -184,20 +184,30 @@ export struct FormalDashboard {
   }
   @Builder
   Title(text: string) {
-    Text(text).fontSize(19).fontWeight(FontWeight.Bold).fontColor(INK).width('100%')
+    Row({ space: 9 }) {
+      Image(text === '已发布绘本' || text === '最近阅读' ? $r('app.media.page_content') :
+        text.includes('登录') ? $r('app.media.page_settings') : $r('app.media.page_focus'))
+        .width(32).height(32).objectFit(ImageFit.Contain)
+      Text(text).fontSize(18).fontWeight(FontWeight.Bold).fontColor(INK).layoutWeight(1)
+    }.width('100%')
   }
   @Builder
   Banner() {
-    Row({ space: 8 }) {
-      Column({ space: 5 }) {
-        Text(this.role === 'parent' ? '阅读陪伴' : '教师工作台').fontSize(12)
-          .fontColor(ACCENT).fontWeight(FontWeight.Medium)
-        Text(this.role === 'parent' ? '家庭阅读空间' : '班级阅读工作台').fontSize(21)
-          .fontWeight(FontWeight.Bold).fontColor(INK)
-        Text(this.signedIn ? '已登录 · 授权数据' : '登录以查看阅读数据').fontSize(13).fontColor(MUTED)
-      }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-      ReadingCharacter()
-    }.width('100%').padding(16).backgroundColor(TINT).borderRadius(24)
+    Stack() {
+      Image(this.signedIn && this.tab === 1 ? $r('app.media.page_library') : $r('app.media.page_sky'))
+        .width('100%').height(146).objectFit(ImageFit.Cover)
+      Row({ space: 4 }) {
+        Column({ space: 6 }) {
+          Text(this.role === 'parent' ? '家庭阅读空间' : '班级阅读工作台').fontSize(20).fontWeight(FontWeight.Bolder).fontColor('#142744')
+          Text(this.signedIn ? '已登录 · 授权数据' : '登录以查看阅读数据').fontSize(13).fontColor(MUTED)
+        }.alignItems(HorizontalAlign.Start).padding(10).backgroundColor('#EDFFFFFF').borderRadius(16).layoutWeight(1)
+        if (this.signedIn && this.tab === 1) {
+          Blank().width('40%')
+        } else {
+          ReadingCharacter()
+        }
+      }.width('100%').padding(12)
+    }.width('100%').height(146).borderRadius(22).clip(true)
   }
   @Builder
   Login() {
@@ -212,8 +222,8 @@ export struct FormalDashboard {
       Text('密码').fontSize(13).fontColor(MUTED).width('100%')
       TextInput({ text: this.password, placeholder: '密码' }).type(InputType.Password).backgroundColor(PAPER).borderRadius(12)
         .onChange((v: string) => { this.password = v; })
-      Button('登录').type(ButtonType.Normal).borderRadius(12).backgroundColor(ACCENT).fontColor(Color.White).width('100%').enabled(!this.busy).onClick(() => { this.login(); })
-    }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(18)
+      Button('登录').borderRadius(22).backgroundColor(ACCENT).fontColor(Color.White).width('100%').enabled(!this.busy).onClick(() => { this.login(); })
+    }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 })
   }
   @Builder
   Selector() {
@@ -221,18 +231,18 @@ export struct FormalDashboard {
       this.Title(this.role === 'parent' ? '选择孩子' : '选择班级')
       if (this.role === 'parent') {
         ForEach(this.data.children, (c: Child, i: number) => {
-          Button(c.nickname).width('100%').backgroundColor(i === this.selected ? ACCENT : MUTED)
+          Button(c.nickname).width('100%').backgroundColor(i === this.selected ? TINT : '#F3F6FA').fontColor(i === this.selected ? ACCENT : MUTED).border({ width: 1, color: i === this.selected ? '#76DA84' : '#F3F6FA' })
             .enabled(!this.busy).onClick(() => { this.selected = i; this.confirm = false; this.cancelPlanId = ''; })
         }, (c: Child, i: number) => c.id + ':' + (i === this.selected).toString())
         if (this.data.children.length === 0) { Text('暂无授权孩子') }
       } else {
         ForEach(this.data.classes, (c: Classroom, i: number) => {
-          Button(c.name).width('100%').backgroundColor(i === this.selected ? ACCENT : MUTED)
+          Button(c.name).width('100%').backgroundColor(i === this.selected ? TINT : '#F3F6FA').fontColor(i === this.selected ? ACCENT : MUTED).border({ width: 1, color: i === this.selected ? '#76DA84' : '#F3F6FA' })
             .enabled(!this.busy).onClick(() => { this.selected = i; this.confirm = false; })
         }, (c: Classroom, i: number) => c.id + ':' + (i === this.selected).toString())
         if (this.data.classes.length === 0) { Text('暂无任教班级') }
       }
-    }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(18)
+    }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 })
   }
   @Builder
   Catalog() {
@@ -241,21 +251,21 @@ export struct FormalDashboard {
       if (this.data.packs.length === 0) { Text('暂无可用的公开绘本') }
       ForEach(this.data.packs, (p: Pack, i: number) => {
         Button((i === this.packIndex ? '✓ ' : '') + p.title).width('100%')
-          .backgroundColor(i === this.packIndex ? ACCENT : MUTED)
+          .backgroundColor(i === this.packIndex ? TINT : '#F3F6FA').fontColor(i === this.packIndex ? ACCENT : MUTED).border({ width: 1, color: i === this.packIndex ? '#76DA84' : '#F3F6FA' })
           .enabled(!this.busy).onClick(() => { this.packIndex = i; this.confirm = false; })
       }, (p: Pack, i: number) => p.id + ':' + (i === this.packIndex).toString())
       if (this.data.packs.length > 0) {
         if (!this.confirm) {
-          Button(this.role === 'parent' ? '创建今日家庭计划' : '发布班级任务').width('100%')
+          Button(this.role === 'parent' ? '创建今日家庭计划' : '发布班级任务').backgroundColor(ACCENT).width('100%')
             .enabled(this.role === 'parent' ? this.data.children.length > 0 : this.data.classes.length > 0)
             .onClick(() => { this.prepare(); })
         } else {
           Text(this.role === 'parent' ? '为所选孩子创建今日全书计划？' : '向所选班级的有效授权成员发布全书任务？')
-          Button('确认提交').type(ButtonType.Normal).borderRadius(12).backgroundColor(ACCENT).fontColor(Color.White).width('100%').enabled(!this.busy).onClick(() => { this.submit(); })
-          Button('取消').width('100%').enabled(!this.busy).onClick(() => { this.confirm = false; })
+          Button('确认提交').borderRadius(22).backgroundColor(ACCENT).fontColor(Color.White).width('100%').enabled(!this.busy).onClick(() => { this.submit(); })
+          Button('取消').backgroundColor(TINT).fontColor(ACCENT).width('100%').enabled(!this.busy).onClick(() => { this.confirm = false; })
         }
       }
-    }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(18)
+    }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 })
   }
   @Builder
   ParentReport() {
@@ -279,7 +289,7 @@ export struct FormalDashboard {
             Text(p.startDate + ' 至 ' + p.endDate + ' · 第 ' + p.revision + ' 版').fontSize(13)
             if (this.cancelPlanId === p.id) {
               Text('确认取消这项家庭计划？').fontSize(14)
-              Button('确认取消计划').type(ButtonType.Normal).borderRadius(12).backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy).onClick(() => { this.cancelPlan(p); })
+              Button('确认取消计划').borderRadius(22).backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy).onClick(() => { this.cancelPlan(p); })
               Button('保留计划').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy).onClick(() => { this.cancelPlanId = ''; })
             } else {
               Button('取消计划').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy).onClick(() => { this.cancelPlanId = p.id; })
@@ -292,7 +302,7 @@ export struct FormalDashboard {
           Text(r.bookId + ' · ' + Math.floor(r.effectiveMs / 1000) + ' 秒 · ' +
             (r.finished ? '已完成' : '未完成')).fontSize(14)
         }, (r: Recent) => r.id + ':' + r.finished.toString() + ':' + r.effectiveMs.toString())
-      }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(18)
+      }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 })
     }
   }
   @Builder
@@ -304,11 +314,11 @@ export struct FormalDashboard {
           Column({ space: 5 }) {
             Text('任务 ' + t.id + ' · 第 ' + t.revision + ' 版').fontSize(12)
             Text('已完成 ' + t.completed + ' / ' + t.total + ' · 阅读中 ' + t.reading)
-            Progress({ value: t.completed, total: Math.max(1, t.total) }).color(ACCENT)
+            Progress({ value: t.completed, total: Math.max(1, t.total) }).color('#43D52B').backgroundColor('#E5F4D8')
           }.width('100%').padding(10).backgroundColor(TINT).borderRadius(10)
         }, (t: Task) => t.id + ':' + t.revision + ':' + t.completed + ':' + t.reading + ':' + t.total)
         if (this.data.classes[this.selected].tasks.length === 0) { Text('暂无已授权的任务统计') }
-      }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(18)
+      }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 })
     }
   }
   build() {
@@ -316,7 +326,7 @@ export struct FormalDashboard {
       Row() {
         Text(this.role === 'parent' ? 'Beside · 家长端' : 'Beside · 教师端')
           .fontSize(18).fontWeight(FontWeight.Bold).fontColor(INK).layoutWeight(1)
-        Button('返回').backgroundColor(TINT).fontColor(ACCENT).type(ButtonType.Normal).borderRadius(12).enabled(!this.busy).onClick(async () => {
+        Button('返回').backgroundColor(TINT).fontColor(ACCENT).borderRadius(22).enabled(!this.busy).onClick(async () => {
           if (this.signedIn) { await this.logout(); }
           this.onClose();
         })
@@ -328,15 +338,15 @@ export struct FormalDashboard {
           if (!this.signedIn) { this.Login() }
           else {
             Row({ space: 8 }) {
-              Button('刷新').backgroundColor(TINT).fontColor(ACCENT).type(ButtonType.Normal).borderRadius(12).enabled(!this.busy).onClick(() => { this.reload(); })
-              Button('退出登录').backgroundColor(TINT).fontColor(ACCENT).type(ButtonType.Normal).borderRadius(12).enabled(!this.busy).onClick(() => { this.logout(); })
+              Button('刷新').backgroundColor(TINT).fontColor(ACCENT).borderRadius(22).enabled(!this.busy).onClick(() => { this.reload(); })
+              Button('退出登录').backgroundColor(TINT).fontColor(ACCENT).borderRadius(22).enabled(!this.busy).onClick(() => { this.logout(); })
             }
             this.Selector()
             Row({ space: 8 }) {
-              Button('阅读看板').backgroundColor(this.tab === 0 ? ACCENT : MUTED)
+              Button('阅读看板').backgroundColor(this.tab === 0 ? TINT : '#F3F6FA').fontColor(this.tab === 0 ? ACCENT : MUTED).border({ width: 1, color: this.tab === 0 ? '#76DA84' : '#F3F6FA' })
                 .onClick(() => { this.tab = 0; this.confirm = false; })
               Button(this.role === 'parent' ? '绘本库' : '发布任务')
-                .backgroundColor(this.tab === 1 ? ACCENT : MUTED)
+                .backgroundColor(this.tab === 1 ? TINT : '#F3F6FA').fontColor(this.tab === 1 ? ACCENT : MUTED).border({ width: 1, color: this.tab === 1 ? '#76DA84' : '#F3F6FA' })
                 .onClick(() => { this.tab = 1; })
             }
             if (this.tab === 1) { this.Catalog() }

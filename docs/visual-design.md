@@ -19,3 +19,5 @@
 每个应用的设计常量位于各自的 `features/design/Design.ets`，人物组件位于同目录的 `ReadingCharacter.ets`。修改色值和资源后分别构建两个 HAP，并检查首页、正式登录和看板。参考工程仅作只读参考。
 
 人物重绘以旧工程 parent-app-rfid 的 HomeWelcomeMascot 组件和 page_boy.png 为视觉参考。保留眨眼挥手、卷发、绿色星星书和叶丛轮廓，避免写实毛衣纹理与公仔质感。
+
+绘本馆使用旧版 page_library 场景，画面已有角色，不再叠加人物。阅读成长与账号页使用 page_sky，周报用橙色和日期文字标明选中日。设置、目录和看板使用对应的图标标题，确认发布时遮罩阻止误触底层内容。

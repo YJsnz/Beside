@@ -147,14 +147,17 @@ struct Index {
     Row() {
       Image(book === '池塘纸船' ? $r('app.media.cover_0') : book === '月亮晚安' ? $r('app.media.cover_1') :
         book === '好饿的毛毛虫' ? $r('app.media.cover_2') : $r('app.media.cover_3'))
-        .width(36).height(46).objectFit(ImageFit.Contain).margin({ right: 10 })
+        .width(44).height(56).objectFit(ImageFit.Contain).margin({ right: 10 })
       Column({ space: 3 }) {
         Text('《' + book + '》').fontSize(15).fontColor('#182032')
         Text(this.allowed(book) ? '白名单已通过' : (book === '大象巴巴' ? '内容审核中' : '真机仅支持池塘纸船'))
           .fontSize(12).fontColor('#5C6578')
       }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-    }.width('100%').padding(10).borderRadius(10)
-      .backgroundColor(book === this.selected ? '#DDF7E5' : '#EDF0E8')
+      if (book === this.selected) {
+        Text('✓').fontSize(18).fontColor(ACCENT).fontWeight(FontWeight.Bold)
+      }
+    }.width('100%').padding(10).borderRadius(18)
+      .backgroundColor(book === this.selected ? '#DDF7E5' : '#F4F8FD')
       .opacity(this.allowed(book) ? 1 : 0.55)
       .onClick(() => {
         if (this.snapshot.phase === 'idle' || this.snapshot.phase === 'finished') {
@@ -272,12 +275,15 @@ struct Index {
   @Builder
   Settings() {
     Column({ space: 12 }) {
-      Text('联调设置').fontSize(21).fontWeight(FontWeight.Bold).width('100%')
+      Row({ space: 10 }) {
+        Image($r('app.media.page_settings')).width(40).height(40)
+        Text('联调设置').fontSize(21).fontWeight(FontWeight.Bold).fontColor(INK).layoutWeight(1)
+      }.width('100%').padding(12).backgroundColor('#EAF6FF').borderRadius(18)
       Text('服务地址').fontSize(14).width('100%')
-      TextInput({ text: this.address, placeholder: 'https://服务域名' })
+      TextInput({ text: this.address, placeholder: 'https://服务域名' }).backgroundColor(PAPER)
         .onChange((value: string) => { this.address = value.trim(); })
       Text('教师令牌（仅本次运行使用）').fontSize(14).width('100%')
-      TextInput({ text: this.token, placeholder: '输入教师令牌' }).type(InputType.Password)
+      TextInput({ text: this.token, placeholder: '输入教师令牌' }).backgroundColor(PAPER).type(InputType.Password)
         .onChange((value: string) => { this.token = value; })
       Text('仅支持 HTTPS 或 127.0.0.1 / localhost 的 HTTP 端口转发。')
         .fontSize(13).fontColor('#5C6578').width('100%')
@@ -352,7 +358,9 @@ struct Index {
         }.layoutWeight(1).margin({ top: 12 }).scrollBar(BarState.Auto).align(Alignment.TopStart)
       }.width('100%').height('100%').constraintSize({ maxWidth: 680 }).padding(16).backgroundColor(PAPER)
       if (this.confirm) {
+        Column().width('100%').height('100%').backgroundColor('#66142744').hitTestBehavior(HitTestMode.Block)
         Column({ space: 14 }) {
+          Image($r('app.media.page_library')).width('100%').height(100).objectFit(ImageFit.Cover).borderRadius(18)
           Text('确认发布任务').fontSize(21).fontWeight(FontWeight.Bold).fontColor('#182032')
           Text('将《' + this.selected + '》发布到 ' + this.snapshot.total + ' 个家庭。' +
             (this.snapshot.hardware ? '真机使用童话版。' : '童话、科普和互动版本将一起发放。'))

@@ -216,27 +216,26 @@ struct Index {
   @Builder
   BooksPage() {
     Column({ space: 12 }) {
-      Column({ space: 8 }) {
-        Row({ space: 8 }) {
-          Column({ space: 5 }) {
-            this.CardTitle('我的绘本库', '4 本绘本')
-            Text('已绑定绘本与待审核内容').fontSize(13).fontColor(MUTED).width('100%')
-          }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-          ReadingCharacter({ variant: 1, compact: true })
-        }.width('100%')
-      }.padding(16).backgroundColor('#EEF6FF').borderRadius(18).width('100%')
+      Stack({ alignContent: Alignment.BottomStart }) {
+        Image($r('app.media.page_library')).width('100%').height(148).objectFit(ImageFit.Cover)
+        Row() {
+          Text(this.state.hardware ? '设备绘本' : '我的绘本库 · ' + BOOKS.length + ' 本')
+            .fontSize(17).fontWeight(FontWeight.Bold).fontColor(INK).padding(10).backgroundColor('#F5FFFFFF').borderRadius(16)
+          Blank()
+        }.width('100%').padding(10)
+      }.width('100%').height(148).borderRadius(22).clip(true)
       if (this.state.hardware) {
         Column({ space: 8 }) {
           Text(this.state.book || '暂无可用绘本').fontSize(16).fontColor(INK)
           Text(this.state.version ? '当前可用 · ' + this.state.version : '暂无可用版本').fontSize(13).fontColor(MUTED)
-        }.alignItems(HorizontalAlign.Start).padding(16).backgroundColor(Color.White).borderRadius(18).width('100%')
+        }.alignItems(HorizontalAlign.Start).padding(16).backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 }).width('100%')
       } else {
       Column() {
         ForEach(BOOKS, (book: string, i: number) => {
           Row({ space: 10 }) {
             Image(i === 0 ? $r('app.media.cover_0') : i === 1 ? $r('app.media.cover_1') :
               i === 2 ? $r('app.media.cover_2') : $r('app.media.cover_3'))
-              .width(42).height(52).objectFit(ImageFit.Contain)
+              .width(52).height(65).objectFit(ImageFit.Contain)
             Column({ space: 4 }) {
               Text(book).fontSize(16).fontColor(INK).fontWeight(FontWeight.Medium)
               Text(i === 3 ? '新绘本 · 待生成讲解内容' : '已绑定 · 支持多种讲解').fontSize(12).fontColor(MUTED)
@@ -250,7 +249,7 @@ struct Index {
           })
           Divider().color('#E1E9E3')
         }, (book: string) => book)
-      }.padding({ left: 14, right: 14 }).backgroundColor(Color.White).borderRadius(18).width('100%')
+      }.padding({ left: 14, right: 14 }).backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 }).width('100%')
       Button('＋ 扫一扫绑定新绘本').backgroundColor(ACCENT).width('100%')
         .onClick(() => { this.message = '贴标录入为演示入口，请在设备端完成实际绑定。'; })
       }
@@ -259,6 +258,17 @@ struct Index {
   @Builder
   WeekPage() {
     Column({ space: 12 }) {
+      Stack() {
+        Image($r('app.media.page_sky')).width('100%').height(128).objectFit(ImageFit.Cover)
+        Row() {
+          Column({ space: 5 }) {
+            Text('本周共读').fontSize(14).fontColor('#285678')
+            Text(this.duration(this.state.days.reduce((sum: number, v: number) => sum + v, 0)))
+              .fontSize(19).fontWeight(FontWeight.Bolder).fontColor('#142744')
+          }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+          ReadingCharacter({ variant: 2 })
+        }.width('100%').padding(14)
+      }.width('100%').height(128).borderRadius(22).clip(true)
       Column({ space: 10 }) {
         Row() {
           Text('本周阅读报告').fontSize(16).fontWeight(FontWeight.Bold).fontColor(INK).layoutWeight(1)
@@ -269,15 +279,15 @@ struct Index {
             Column({ space: 5 }) {
               Blank()
               Column().width('75%').height(Math.max(2, day / this.maxDay() * 70))
-                .backgroundColor(this.selectedDay === i ? '#B94B12' : ACCENT).borderRadius(5)
+                .backgroundColor(this.selectedDay === i ? '#FF9F43' : '#52D358').borderRadius(10)
               Text(['一','二','三','四','五','六','日'][i]).fontSize(12).fontColor(MUTED)
             }.height(100).layoutWeight(1).onClick(() => { this.selectedDay = i; })
           }, (day: number, i: number) => i + ':' + day + ':' + this.maxDay() + ':' + this.selectedDay)
         }.width('100%')
-        Text(this.selectedDay >= 0 ? '周' + ['一','二','三','四','五','六','日'][this.selectedDay] + ' · ' + this.fmt(this.state.days[this.selectedDay]) : '每日阅读时长 · 本周 ' + this.duration(this.state.days.reduce((a: number, b: number) => a + b, 0)))
+        Text(this.selectedDay >= 0 ? '周' + ['一','二','三','四','五','六','日'][this.selectedDay] + ' · ' + this.fmt(this.state.days[this.selectedDay]) : '点击柱形查看每天的阅读时长')
           .fontSize(13).fontColor(MUTED)
         Text('已完成 ' + this.state.completed + ' / ' + this.state.total).fontSize(14).fontColor(INK)
-      }.padding(16).backgroundColor(Color.White).borderRadius(18).width('100%')
+      }.padding(16).backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 }).width('100%')
       Column({ space: 8 }) {
         Row({ space: 8 }) {
           Column({ space: 5 }) {
@@ -285,28 +295,31 @@ struct Index {
             Text(this.remote ? '当前协议未提供兴趣分类数据' : '自然科学 42%   童话故事 35%   动物 23%')
               .fontSize(14).fontColor(ACCENT).width('100%')
           }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-          ReadingCharacter({ variant: 2, compact: true })
+          Image($r('app.media.page_focus')).width(38).height(38)
         }.width('100%')
-      }.padding(16).backgroundColor(Color.White).borderRadius(18).width('100%')
+      }.padding(16).backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 }).width('100%')
       Column({ space: 8 }) {
         Text('成长建议').fontSize(16).fontWeight(FontWeight.Bold).fontColor(INK).width('100%')
         Text(this.remote ? '暂无服务端建议' : '模拟建议 · 可尝试互动版故事，引导孩子复述。')
           .fontSize(14).fontColor(MUTED).width('100%')
-      }.padding(16).backgroundColor(Color.White).borderRadius(18).width('100%')
+      }.padding(16).backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 }).width('100%')
     }.width('100%')
   }
   @Builder
   SettingsPage() {
     Column({ space: 12 }) {
-      Text('联调设置').fontSize(22).fontWeight(FontWeight.Bold).fontColor(INK)
+      Row({ space: 10 }) {
+        Image($r('app.media.page_settings')).width(40).height(40)
+        Text('联调设置').fontSize(21).fontWeight(FontWeight.Bold).fontColor(INK).layoutWeight(1)
+      }.width('100%').padding(12).backgroundColor('#EAF6FF').borderRadius(18)
       Text('使用 HTTPS，或通过端口映射访问本机 HTTP。令牌仅保留在当前运行期间。').fontSize(14).fontColor(MUTED)
-      TextInput({ text: this.base, placeholder: '服务基址' }).onChange((v: string) => { this.base = v.trim(); })
-      TextInput({ text: this.token, placeholder: '家长角色令牌' }).type(InputType.Password)
+      TextInput({ text: this.base, placeholder: '服务基址' }).backgroundColor(PAPER).onChange((v: string) => { this.base = v.trim(); })
+      TextInput({ text: this.token, placeholder: '家长角色令牌' }).backgroundColor(PAPER).type(InputType.Password)
         .onChange((v: string) => { this.token = v; })
       Button('连接服务').backgroundColor(ACCENT).width('100%').onClick(() => { this.connect(); })
       Button('使用本地模拟').backgroundColor('#DDF7E5').fontColor('#197B38').width('100%').onClick(() => { this.local(); })
       Button('返回').backgroundColor(BG).fontColor(INK).width('100%').onClick(() => { this.settings = false; this.message = ''; })
-    }.width('100%').padding(16).backgroundColor(Color.White).borderRadius(18)
+    }.width('100%').padding(16).backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 })
   }
   build() {
     if (this.formal) {
@@ -316,7 +329,7 @@ struct Index {
       Row() {
         Text(this.settings ? '连接设置' : ['阅读星球', '绘本馆', '阅读成长'][this.page]).fontSize(24).fontWeight(FontWeight.Bold).fontColor(INK).layoutWeight(1)
         Text(this.state.hardware ? '真机只读' : this.status).fontSize(12).fontColor(MUTED)
-        Button('连接设置').fontSize(13).height(34).margin({ left: 8 }).backgroundColor(TINT).fontColor(ACCENT).onClick(() => { this.settings = true; this.message = ''; })
+        Button(this.settings ? '返回' : '连接设置').fontSize(13).height(34).margin({ left: 8 }).backgroundColor(TINT).fontColor(ACCENT).onClick(() => { this.settings = !this.settings; this.message = ''; })
       }.width('100%').padding(16).backgroundColor(Color.White)
       Scroll() {
         Column({ space: 10 }) {
