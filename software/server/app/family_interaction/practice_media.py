@@ -212,6 +212,12 @@ def list_reports(conn, token, child):
             except PermissionError:
                 continue
             cur.execute("SELECT pack_id FROM reading_sessions WHERE id=%s", (session,))
-            items.append({"sessionId": session, "segmentId": segment, "packId": cur.fetchone()[0],
-                          "page": source["page"], "summary": summary, "consentId": cid, "audioReady": bool(ready)})
+            pack = cur.fetchone()[0]
+            cur.execute("""SELECT id FROM reading_practice_replies WHERE session_id=%s AND segment_id=%s
+                AND member_id=%s AND revoked_at IS NULL ORDER BY created_at,id""", (session, segment, member))
+            reply_ids = [r[0] for r in cur.fetchall()]
+            from .practice_replies import _status
+            items.append({"sessionId": session, "segmentId": segment, "packId": pack,
+                          "page": source["page"], "summary": summary, "consentId": cid, "audioReady": bool(ready),
+                          "replies": [_status(cur, rid) for rid in reply_ids]})
         return {"items": items}

@@ -150,6 +150,7 @@ class PracticeMediaTests(unittest.TestCase):
                     self.assertEqual(client.post(receipt, headers=device, json={"outcome": "played"}).status_code, 200)
                     self.assertEqual(client.post(receipt, headers=device, json={"outcome": "played"}).status_code, 200)
                     self.assertEqual(client.get(status, headers=parent).json()["played"], 1)
+                    self.assertEqual(client.get(root + "/reports", headers=parent).json()["items"][0]["replies"][0]["played"], 1)
                     self.assertEqual(client.get(replies, headers=device).json()["items"], [])
                     self.assertEqual(client.delete(status, headers=parent).status_code, 200)
                     self.assertEqual(client.get(replies + "/" + rid + "/audio", headers=device).status_code, 403)

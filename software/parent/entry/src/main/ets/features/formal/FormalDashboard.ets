@@ -1,6 +1,8 @@
 import { ReadingCharacter } from '../design/ReadingCharacter';
 import { ACCENT, INK, MUTED, PAPER, TINT, LINE, WARM } from '../design/Design';
 import { http } from '@kit.NetworkKit';
+import { common } from '@kit.AbilityKit';
+import { PracticeAudio } from './PracticeAudio';
 import { StoredSession, readSession, saveSession, clearSession } from '../../services/SessionStore';
 import { InboxItem, InboxPage, InboxOpened, validInboxPage, notificationLabel } from '../../services/NotificationTypes';
 import { buildPlanBody, localPlanDate, validPlanRange } from './PlanDates';
@@ -177,6 +179,19 @@ class TaskPractice {
 class TaskPracticeList { items: TaskPractice[] = []; }
 class TaskPracticeBody { expectedRevision: number = 0; segmentIds: string[] = []; }
 class TaskPracticeResult { revision: number = 0; selected: string[] = []; }
+class PracticeSummary {
+  completion: number = 0; charactersPerMinute: number | null = null; coveredKeywords: string[] = [];
+  uncertainRanges: number[][] = []; repeatCount: number = 0; pauseCount: number = 0;
+}
+class PracticeReply { id: string = ''; pending: number = 0; delivered: number = 0; played: number = 0; interrupted: number = 0; }
+class PracticeReport {
+  sessionId: string = ''; segmentId: string = ''; packId: string = ''; page: number = 0;
+  summary: PracticeSummary = new PracticeSummary(); consentId: string | null = null; audioReady: boolean = false;
+  replies: PracticeReply[] = [];
+}
+class PracticeReports { items: PracticeReport[] = []; }
+class ClipConsentBody { segmentId: string = ''; }
+class ClipConsentResult { id: string = ''; maxSeconds: number = 10; }
 class Dashboard {
   application: string = ''; weekStart: string = ''; accountId: string = ''; children: Child[] = [];
   classes: Classroom[] = []; packs: Pack[] = [];
@@ -345,7 +360,7 @@ export struct FormalDashboard {
   @State data: Dashboard = new Dashboard();
   @State selected: number = 0;
   @State packIndex: number = 0;
-  @State tab: number = 0;
+  @State @Watch('onTabChanged') tab: number = 0;
   @State confirm: boolean = false;
   @State cancelPlanId: string = '';
   @State planStart: string = '';
@@ -460,6 +475,14 @@ export struct FormalDashboard {
   @State practiceId: string = '';
   @State practiceSegments: string[] = [];
   private practiceGeneration: number = 0;
+  @State practiceReports: PracticeReport[] = [];
+  @State voiceTarget: string = '';
+  @State voiceRecording: boolean = false;
+  @State voiceReady: boolean = false;
+  private voiceDraft: ArrayBuffer | null = null;
+  private voiceRequest: string = '';
+  private voiceGeneration: number = 0;
+  private practiceAudio: PracticeAudio = new PracticeAudio();
   @State recommendationBooks: RecommendationBook[] = [];
   @State suggestions: Suggestion[] = [];
   @State recommendationStart: string = '';
@@ -489,11 +512,17 @@ export struct FormalDashboard {
     else if (this.signedIn && !this.busy) { this.reload(); }
   }
 
+  onTabChanged(): void {
+    if (this.tab !== 12 && this.voiceTarget) { this.discardVoice(); }
+  }
+
   aboutToAppear(): void {
     this.active = true;
     this.timer = setInterval(() => {
-      if (this.foreground && this.signedIn && !this.busy && !this.confirm && !this.cancelPlanId && !this.editPlanId && !this.weeklyRecordId && !this.practiceId) {
-        if (this.tab === 11) { this.loadPractice(); } else { this.reload(); }
+      if (this.foreground && this.signedIn && !this.busy && !this.confirm && !this.cancelPlanId && !this.editPlanId && !this.weeklyRecordId && !this.practiceId && !this.voiceTarget) {
+        if (this.tab === 11) { this.loadPractice(); }
+        else if (this.tab === 12) { this.loadPracticeReports(); }
+        else { this.reload(); }
       }
     }, 15000);
     this.restoreSession();
@@ -818,6 +847,9 @@ export struct FormalDashboard {
     if (this.tab === 11 && this.role === 'parent' && this.foreground && this.signedIn && !this.practiceId) {
       await this.loadPractice();
     }
+    if (this.tab === 12 && this.role === 'parent' && this.foreground && this.signedIn && !this.voiceTarget) {
+      await this.loadPracticeReports();
+    }
   }
 
   clearCategory(): void {
@@ -1053,6 +1085,142 @@ export struct FormalDashboard {
 
   clearPractice(): void {
     this.practiceGeneration++; this.practices = []; this.practiceId = ''; this.practiceSegments = [];
+    this.clearPracticeReports();
+  }
+
+  clearPracticeReports(): void {
+    this.voiceGeneration++; this.practiceAudio.cancel();
+    this.practiceReports = []; this.voiceTarget = ''; this.voiceRecording = false; this.voiceReady = false;
+    this.voiceDraft = null; this.voiceRequest = '';
+  }
+
+  practiceReportKey(item: PracticeReport): string { return item.sessionId + ':' + item.segmentId; }
+
+  practiceMediaPath(child: string): string {
+    return '/v1/children/' + encodeURIComponent(child) + '/reading-practice';
+  }
+
+  async loadPracticeReports(): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (!child || this.busy) { return; }
+    const generation = this.voiceGeneration;
+    this.busy = true; this.message = '';
+    try {
+      const raw = await this.request(this.practiceMediaPath(child.id) + '/reports', http.RequestMethod.GET);
+      const result = JSON.parse(raw) as PracticeReports;
+      if (!this.foreground || generation !== this.voiceGeneration) { return; }
+      if (JSON.stringify(this.practiceReports) !== JSON.stringify(result.items)) { this.practiceReports = result.items; }
+    } catch (e) {
+      if (generation === this.voiceGeneration) { this.practiceReports = []; this.message = '朗读摘要加载失败'; }
+    } finally { this.busy = false; }
+  }
+
+  async practiceBinary(path: string, method: http.RequestMethod, data?: ArrayBuffer): Promise<ArrayBuffer | null> {
+    const client = http.createHttp();
+    try {
+      const options: http.HttpRequestOptions = {
+        method: method, connectTimeout: 5000, readTimeout: 10000,
+        header: { 'Content-Type': 'audio/wav', 'Authorization': 'Bearer ' + this.token },
+        expectDataType: method === http.RequestMethod.GET ? http.HttpDataType.ARRAY_BUFFER : http.HttpDataType.STRING,
+        extraData: data
+      };
+      const result = await client.request(this.endpoint + path, options);
+      if (result.responseCode !== 200) { throw new Error('音频请求失败'); }
+      return method === http.RequestMethod.GET ? result.result as ArrayBuffer : null;
+    } finally { client.destroy(); }
+  }
+
+  async clipConsent(item: PracticeReport, revoke: boolean): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (!child || this.busy) { return; }
+    this.busy = true; this.message = '';
+    try {
+      const base = this.practiceMediaPath(child.id);
+      if (revoke && item.consentId) {
+        await this.request(base + '/consents/' + encodeURIComponent(item.consentId), http.RequestMethod.DELETE);
+      } else if (!revoke) {
+        const body = new ClipConsentBody(); body.segmentId = item.segmentId;
+        await this.request(base + '/' + encodeURIComponent(item.sessionId) + '/consents',
+          http.RequestMethod.POST, JSON.stringify(body));
+      }
+    } catch (e) { this.message = '授权操作失败'; return; }
+    finally { this.busy = false; }
+    await this.loadPracticeReports();
+  }
+
+  async playChildClip(item: PracticeReport): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (!child || !item.consentId || !item.audioReady || this.busy) { return; }
+    const generation = this.voiceGeneration;
+    this.busy = true; this.message = '';
+    try {
+      const data = await this.practiceBinary(this.practiceMediaPath(child.id) + '/consents/' +
+        encodeURIComponent(item.consentId) + '/audio', http.RequestMethod.GET);
+      if (data && this.foreground && generation === this.voiceGeneration) { await this.practiceAudio.play(data); }
+    } catch (e) { if (generation === this.voiceGeneration) { this.message = '片段不可播放或授权已撤回'; } }
+    finally { this.busy = false; }
+  }
+
+  async recordVoice(item: PracticeReport): Promise<void> {
+    if (this.busy || this.voiceRecording) { return; }
+    const generation = this.voiceGeneration;
+    this.voiceTarget = this.practiceReportKey(item); this.voiceRecording = true; this.voiceReady = false;
+    this.voiceDraft = null; this.voiceRequest = '';
+    try {
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const data = await this.practiceAudio.record(context);
+      if (generation !== this.voiceGeneration || !this.foreground) { return; }
+      this.voiceDraft = data; this.voiceReady = true;
+      this.voiceRequest = Date.now().toString() + '-' + Math.floor(Math.random() * 1000000).toString();
+    } catch (e) {
+      if (generation === this.voiceGeneration) {
+        this.voiceTarget = ''; this.voiceReady = false; this.voiceDraft = null;
+        this.message = e instanceof Error ? e.message : '录音失败，请检查麦克风权限';
+      }
+    }
+    finally { if (generation === this.voiceGeneration) { this.voiceRecording = false; } }
+  }
+
+  async previewVoice(): Promise<void> {
+    if (!this.voiceDraft || this.busy) { return; }
+    this.busy = true;
+    try { await this.practiceAudio.play(this.voiceDraft); }
+    catch (e) { this.message = '语音预览失败'; }
+    finally { this.busy = false; }
+  }
+
+  async sendVoice(item: PracticeReport): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (!child || this.busy || !this.voiceDraft || !this.voiceRequest || this.voiceTarget !== this.practiceReportKey(item)) { return; }
+    const generation = this.voiceGeneration;
+    this.busy = true; this.message = '';
+    try {
+      await this.practiceBinary(this.practiceMediaPath(child.id) + '/reports/' + encodeURIComponent(item.sessionId) + '/' +
+        encodeURIComponent(item.segmentId) + '/replies/' + encodeURIComponent(this.voiceRequest),
+        http.RequestMethod.PUT, this.voiceDraft);
+      if (generation !== this.voiceGeneration) { return; }
+      this.voiceDraft = null; this.voiceTarget = ''; this.voiceReady = false; this.voiceRequest = '';
+      this.message = '语音回复已发送';
+    } catch (e) { if (generation === this.voiceGeneration) { this.message = '发送失败，可重试同一录音'; } return; }
+    finally { this.busy = false; }
+    await this.loadPracticeReports();
+  }
+
+  discardVoice(): void {
+    this.voiceGeneration++; this.practiceAudio.cancel();
+    this.voiceTarget = ''; this.voiceRecording = false; this.voiceReady = false;
+    this.voiceDraft = null; this.voiceRequest = '';
+  }
+
+  async revokeVoice(id: string): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (!child || this.busy) { return; }
+    this.busy = true;
+    try {
+      await this.request(this.practiceMediaPath(child.id) + '/replies/' + encodeURIComponent(id), http.RequestMethod.DELETE);
+    } catch (e) { this.message = '撤回失败'; return; }
+    finally { this.busy = false; }
+    await this.loadPracticeReports();
   }
 
   async loadPractice(): Promise<void> {
@@ -2018,6 +2186,57 @@ export struct FormalDashboard {
     }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 })
   }
   @Builder
+  PracticeReportsView() {
+    Column({ space: 10 }) {
+      this.Title('朗读摘要与语音鼓励')
+      Button('刷新朗读摘要').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy && !this.voiceTarget)
+        .onClick(() => { this.loadPracticeReports(); })
+      if (this.practiceReports.length === 0) { Text('暂无获准的朗读摘要').fontColor(MUTED) }
+      ForEach(this.practiceReports, (item: PracticeReport) => {
+        Column({ space: 8 }) {
+          Text(this.packTitle(item.packId) + ' · 第 ' + item.page + ' 页').fontSize(17).fontColor(INK)
+            .fontWeight(FontWeight.Bold)
+          Text('完成度 ' + Math.round(item.summary.completion * 100) + '% · 重读 ' + item.summary.repeatCount +
+            ' 次 · 停顿 ' + item.summary.pauseCount + ' 次').fontColor(MUTED)
+          Text('文字速率 ' + (item.summary.charactersPerMinute === null ? '暂无' :
+            Math.round(item.summary.charactersPerMinute).toString() + ' 字/分') +
+            ' · 关键词 ' + (item.summary.coveredKeywords.join('、') || '暂无')).fontColor(MUTED)
+          Text('低置信范围 ' + item.summary.uncertainRanges.length + ' 处').fontColor(MUTED)
+          if (!item.consentId) {
+            Button('单独允许采集本页段 10 秒录音').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+              .onClick(() => { this.clipConsent(item, false); })
+          } else {
+            if (item.audioReady) {
+              Button('播放获准片段').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+                .onClick(() => { this.playChildClip(item); })
+            } else { Text('已授权，等待设备采集').fontColor(MUTED) }
+            Button('撤回片段授权').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+              .onClick(() => { this.clipConsent(item, true); })
+          }
+          if (!this.voiceTarget) {
+            Button('录制语音鼓励').backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy)
+              .onClick(() => { this.recordVoice(item); })
+          } else if (this.voiceTarget === this.practiceReportKey(item)) {
+            if (this.voiceRecording) {
+              Button('结束录音').backgroundColor(ACCENT).fontColor(Color.White).onClick(() => { this.practiceAudio.stop(); })
+            } else if (this.voiceReady) {
+              Button('试听录音').enabled(!this.busy).onClick(() => { this.previewVoice(); })
+              Button('确认发送语音').backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy)
+                .onClick(() => { this.sendVoice(item); })
+            }
+            Button('取消录音').enabled(!this.busy).onClick(() => { this.discardVoice(); })
+          }
+          ForEach(item.replies, (r: PracticeReply) => {
+            Text('待送达 ' + r.pending + ' · 已送达 ' + r.delivered + ' · 已播放 ' + r.played +
+              ' · 中断 ' + r.interrupted).fontSize(13).fontColor(MUTED)
+            Button('撤回此语音').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+              .onClick(() => { this.revokeVoice(r.id); })
+          }, (r: PracticeReply) => r.id + ':' + r.played + ':' + r.delivered)
+        }.width('100%').padding(12).backgroundColor('#F3F6FA').borderRadius(16)
+      }, (item: PracticeReport) => this.practiceReportKey(item) + ':' + JSON.stringify(item))
+    }.width('100%').padding(16).backgroundColor(Color.White).borderRadius(22)
+  }
+  @Builder
   TaskPracticeView() {
     Column({ space: 10 }) {
       this.Title('读给爸爸妈妈听')
@@ -2746,6 +2965,8 @@ export struct FormalDashboard {
                 .enabled(!this.busy).onClick(() => { this.tab = 9; this.loadFamilyReading(); })
               Button('读给爸爸妈妈听').backgroundColor(this.tab === 11 ? TINT : '#F3F6FA').fontColor(ACCENT)
                 .enabled(!this.busy).onClick(() => { this.tab = 11; this.loadPractice(); })
+              Button('朗读摘要与语音鼓励').backgroundColor(this.tab === 12 ? TINT : '#F3F6FA').fontColor(ACCENT)
+                .enabled(!this.busy && !this.voiceTarget).onClick(() => { this.tab = 12; this.loadPracticeReports(); })
             }
             if (this.tab === 1) { this.Catalog() }
             else if (this.tab === 2 && this.role === 'parent') { this.DevicePairing() }
@@ -2758,6 +2979,7 @@ export struct FormalDashboard {
             else if (this.tab === 9 && this.role === 'parent') { this.FamilyReadingView() }
             else if (this.tab === 10) { this.NotificationInbox() }
             else if (this.tab === 11 && this.role === 'parent') { this.TaskPracticeView() }
+            else if (this.tab === 12 && this.role === 'parent') { this.PracticeReportsView() }
             else if (this.role === 'parent') { this.ParentReport() }
             else { this.TeacherBoard() }
           }
