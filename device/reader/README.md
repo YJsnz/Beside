@@ -61,3 +61,17 @@
 宿主将开书、累计进度、覆盖区间、提问次数和结束事件写入 `state_dir/reading-journal.sqlite3`。跟读示范不计入阅读时间。队列仅保存事件元数据，重启后可继续读取。运行 `--upload` 会先刷新授权，再补传一个批次。事件关联开书时的授权 ID，撤销后重新授权也不会上传旧会话。未获准事件留在本地等待处理。默认使用手动同步。
 
 配置 `sync_interval_seconds` 为 30 至 300 秒可启用后台刷新和补传。网络失败会退避重试，阅读线程继续使用未过期授权。退出时等待同步任务释放资源。未配置时保持手动同步。
+# 设备首次配对
+
+服务端先由可信运维流程为已登记设备签发出厂凭据，凭据仅保存到设备私有文件。服务端须配置随机的 `PAIRING_CODE_HMAC_KEY`。设备输入需先映射到 Linux input event 和确认键码，实际接线与键码需在板端核验。
+
+在设备仓库根目录运行以下命令，替换路径和设备编号。数字音频目录包含同一音色的 `0.wav` 至 `9.wav`。家长在正式看板的家庭设备页输入设备编号和播报的八位码，随后按设备确认键。
+
+```bash
+python3 -m device.reader.pairing --api-url https://服务域名 \
+  --device-id 设备编号 --factory-token-file /私有目录/factory-token \
+  --credential-file /私有目录/device.json --input-device /dev/input/eventX \
+  --key-code 设备键码 --digits-dir /数字音频目录 --audio-device default
+```
+
+台架调试可用 `--console` 显示配对码，正式设备应配置数字音频。确认成功后设置 `BESIDE_DEVICE_CREDENTIAL_FILE` 为上述凭据文件路径，再启动已有 `serve` 的准备、同步和阅读命令。读取时使用绑定编号作为本地作用域。私有文件权限应为 0600，所在目录为 0700。不要将凭据提交到仓库或粘贴到日志。已有凭据的设备须先走解绑与清理流程。

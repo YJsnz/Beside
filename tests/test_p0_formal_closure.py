@@ -81,19 +81,25 @@ class FormalClosureTests(unittest.TestCase):
         self.assertIn(family.status_code, (200, 201), family.text)
         family_id = family.json()["family_id"]
         f.conn.execute("INSERT INTO devices(id,bootstrap_ref) VALUES ('test-device','test-bootstrap')")
-        factory = {"Authorization": "Bearer " + issue_factory_credential(f.conn, "test-device")}
-        challenge = f.client.post("/v1/pairings", headers=factory)
-        self.assertEqual(challenge.status_code, 201, challenge.text)
-        p = challenge.json()
+        from device.reader.pairing import PairingClient, load_credential
+        factory_token = issue_factory_credential(f.conn, "test-device")
+        def transport(method, url, headers, body, timeout):
+            response = f.client.request(method, urlsplit(url).path, headers=headers, content=body)
+            return FakeResponse(response.status_code, response.content, response.headers)
+        client = PairingClient("https://example.invalid", factory_token, transport=transport)
+        p = client.start()
         claim = f.client.post("/v1/pairings/claim", headers=parent,
             json={"family_id": family_id, "device_id": "test-device", "code": p["code"]})
         self.assertEqual(claim.status_code, 200, claim.text)
         def devices():
             return f.client.get("/v1/app/parent/dashboard", headers=parent).json()["families"][0]["devices"]
         self.assertEqual(devices()[0]["status"], "pending")
-        confirmed = f.client.post("/v1/pairings/" + p["challenge_id"] + "/confirm", headers=factory,
-                                  json={"confirmation_token": p["confirmation_token"]})
-        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        with tempfile.TemporaryDirectory() as directory:
+            credential = Path(directory) / "private" / "device.json"
+            self.assertFalse(client.confirm(p, lambda: False, credential))
+            self.assertFalse(credential.exists())
+            self.assertTrue(client.confirm(p, lambda: True, credential))
+            self.assertTrue(load_credential(credential)["device_token"])
         self.assertEqual(devices()[0]["status"], "bound")
         self.assertNotIn(p["code"], json.dumps(devices()))
 

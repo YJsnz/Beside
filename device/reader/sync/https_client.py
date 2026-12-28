@@ -380,7 +380,7 @@ def _call_read(read: Callable[..., Any], amount: int) -> Tuple[bool, Any]:
         return False, None
 
 
-def _respond(response: Any) -> bytes:
+def _respond(response: Any, allowed_status=(200,)) -> bytes:
     """Validate status and read a bounded response body; caller closes it."""
     status = _extract_status(response)
     if status is None:
@@ -389,7 +389,7 @@ def _respond(response: Any) -> bytes:
         raise RedirectError(status)
     if status in (401, 403):
         raise AuthenticationError(status)
-    if status != 200:
+    if status not in allowed_status:
         raise HttpStatusError(status)
 
     declared_length = _declared_content_length(response)
@@ -564,7 +564,7 @@ class ReadingHttpsClient:
             return RedirectError(status_code)
         return HttpStatusError(status_code)
 
-    def _send(self, headers: Dict[str, str], body: bytes, *, method="POST", query=None) -> bytes:
+    def _send(self, headers: Dict[str, str], body: bytes, *, method="POST", query=None, allowed_status=(200,)) -> bytes:
         if method not in ("POST", "GET"):
             raise RequestValidationError("unsupported request method")
         url = self.endpoint_url + ("?" + urlencode(query) if query else "")
@@ -610,7 +610,7 @@ class ReadingHttpsClient:
             raise NetworkError("network request failed")
 
         try:
-            return _respond(response)
+            return _respond(response, allowed_status)
         finally:
             _close_response(response)
 

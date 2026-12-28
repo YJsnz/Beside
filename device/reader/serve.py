@@ -30,6 +30,7 @@ from .library.download_install import DownloadInstallError
 from .library.free_prepare import FreePackPreparer
 from .library.delivery_ack import DeliveryAckClient
 from .loop import ReaderLoop
+from .pairing import load_credential
 from .runtime import ReaderRuntime
 from .session.card_registry import CardRegistry
 from .speech.monitor import SpeechMonitor, validate_monitor_options
@@ -44,6 +45,12 @@ from .sync.host_worker import HostSyncWorker
 from .sync.journaled_reader import JournaledReader
 from .sync.reading_journal import ReadingJournal
 from .sync.replica import SyncReplica
+
+
+def device_token():
+    """Use a private pairing credential file when configured, or the existing environment token."""
+    path = os.environ.get("BESIDE_DEVICE_CREDENTIAL_FILE")
+    return load_credential(path)["device_token"] if path else os.environ.get("BESIDE_DEVICE_TOKEN", "")
 
 
 @dataclass(frozen=True)
@@ -119,8 +126,10 @@ class Settings:
                 raise ValueError("invalid or mismatched TTS configuration")
             tts = {**tts, "python": (path.parent / tts["python"]).resolve(),
                    "model_dir": (path.parent / tts["model_dir"]).resolve()}
+        credential_path = os.environ.get("BESIDE_DEVICE_CREDENTIAL_FILE")
+        scope = load_credential(credential_path)["binding_id"] if credential_path else string("scope")
         return cls(location("library_root"), location("state_dir"), location("replica_path"), location("model_root"),
-                   string("scope"), registry, child, string("audio_input", "plughw:CARD=Device,DEV=0"),
+                   scope, registry, child, string("audio_input", "plughw:CARD=Device,DEV=0"),
                    string("audio_output", "plughw:CARD=Device,DEV=0"), string("i2c_device", "/dev/i2c-3"),
                    address, voice_id, url, echo, tts, interval, validate_monitor_options(data.get("speech_monitor")), remote_voice)
 
@@ -370,10 +379,8 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
 
     dynamic = None
     if settings.api_url:
-        def token():
-            return os.environ.get("BESIDE_DEVICE_TOKEN", "")
-        if token():
-            dynamic = DynamicAnswerClient(settings.api_url, token, voice_id=settings.voice_id if settings.remote_voice else None)
+        if device_token():
+            dynamic = DynamicAnswerClient(settings.api_url, device_token, voice_id=settings.voice_id if settings.remote_voice else None)
 
     with ExitStack() as stack:
         journal = ReadingJournal(settings.state_dir / "reading-journal.sqlite3")
@@ -391,7 +398,7 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
         if settings.sync_interval_seconds is not None:
             sync_stop = threading.Event()
             worker = HostSyncWorker(lambda: upload_reading_batch(settings,
-                lambda: os.environ.get("BESIDE_DEVICE_TOKEN", "")),
+                device_token),
                 interval=settings.sync_interval_seconds, on_status=on_status)
             thread = threading.Thread(target=worker.run, args=(sync_stop,), name="reader-sync", daemon=True)
             thread.start()
@@ -420,15 +427,15 @@ def main(argv=None):
     try:
         settings = Settings.load(args.config)
         if args.prepare:
-            count = prepare_authorized_packs(settings, lambda: os.environ.get("BESIDE_DEVICE_TOKEN", ""))
+            count = prepare_authorized_packs(settings, device_token)
             print(f"authorized packs prepared: {count}", flush=True)
             return 0
         if args.upload:
-            acknowledged, preserved = upload_reading_batch(settings, lambda: os.environ.get("BESIDE_DEVICE_TOKEN", ""))
+            acknowledged, preserved = upload_reading_batch(settings, device_token)
             print(f"reading upload: {acknowledged} acknowledged, {preserved} pending", flush=True)
             return 1 if preserved else 0
         if args.sync:
-            sync_authorizations(settings, lambda: os.environ.get("BESIDE_DEVICE_TOKEN", ""))
+            sync_authorizations(settings, device_token)
             print("authorization sync completed", flush=True)
             return 0
         if not settings.replica_path.is_file():
