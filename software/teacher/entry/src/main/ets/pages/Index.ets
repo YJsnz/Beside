@@ -1,5 +1,6 @@
 import { DemoAction, DemoState, TeacherService } from '../services/TeacherService';
 import { FormalDashboard } from '../features/formal/FormalDashboard';
+import { ACCENT, INK, MUTED, PAPER, TINT } from '../features/design/Design';
 
 @Entry
 @Component
@@ -135,7 +136,7 @@ struct Index {
   @Builder
   Heading(title: string, suffix: string, color: string, background: string) {
     Row() {
-      Text(title).fontSize(16).fontWeight(FontWeight.Bold).fontColor('#182431').layoutWeight(1)
+      Text(title).fontSize(16).fontWeight(FontWeight.Bold).fontColor('#203448').layoutWeight(1)
       this.Pill(suffix, color, background)
     }.width('100%')
   }
@@ -143,14 +144,16 @@ struct Index {
   @Builder
   BookCard(book: string) {
     Row() {
-      Text(book === this.selected ? '●' : '○').fontColor('#7A4FD4').fontSize(18).margin({ right: 10 })
+      Image(book === '池塘纸船' ? $r('app.media.cover_0') : book === '月亮晚安' ? $r('app.media.cover_1') :
+        book === '好饿的毛毛虫' ? $r('app.media.cover_2') : $r('app.media.cover_3'))
+        .width(36).height(46).objectFit(ImageFit.Contain).margin({ right: 10 })
       Column({ space: 3 }) {
-        Text('《' + book + '》').fontSize(15).fontColor('#182431')
+        Text('《' + book + '》').fontSize(15).fontColor('#203448')
         Text(this.allowed(book) ? '白名单已通过' : (book === '大象巴巴' ? '内容审核中' : '真机仅支持池塘纸船'))
-          .fontSize(12).fontColor('#697688')
+          .fontSize(12).fontColor('#526579')
       }.alignItems(HorizontalAlign.Start).layoutWeight(1)
     }.width('100%').padding(10).borderRadius(10)
-      .backgroundColor(book === this.selected ? '#F3ECFD' : '#F6F7F9')
+      .backgroundColor(book === this.selected ? '#ECE5F8' : '#EDF0E8')
       .opacity(this.allowed(book) ? 1 : 0.55)
       .onClick(() => {
         if (this.snapshot.phase === 'idle' || this.snapshot.phase === 'finished') {
@@ -163,14 +166,14 @@ struct Index {
   PublishCard() {
     Column({ space: 10 }) {
       Row() {
-        Text('📚 发布本周阅读任务').fontSize(16).fontWeight(FontWeight.Bold).fontColor('#182431').layoutWeight(1)
+        Text('发布本周阅读任务').fontSize(16).fontWeight(FontWeight.Bold).fontColor('#203448').layoutWeight(1)
         Text(this.snapshot.phase === 'idle' ? '未发布' : '已发布').fontSize(12)
-          .fontColor(this.snapshot.phase === 'idle' ? '#B85D1D' : '#21884A')
-          .backgroundColor(this.snapshot.phase === 'idle' ? '#FDF1E7' : '#E6F6EC')
+          .fontColor(this.snapshot.phase === 'idle' ? '#865017' : '#176744')
+          .backgroundColor(this.snapshot.phase === 'idle' ? '#ECE5F8' : '#DFF0E5')
           .padding({ left: 10, right: 10, top: 4, bottom: 4 }).borderRadius(14)
       }.width('100%')
       Button('《' + this.selected + '》  ▾').width('100%').height(42)
-        .backgroundColor('#F3ECFD').fontColor('#7044B9')
+        .backgroundColor('#ECE5F8').fontColor('#60469B')
         .enabled(this.snapshot.phase === 'idle' || this.snapshot.phase === 'finished')
         .onClick(() => { this.choosing = !this.choosing; })
       if (this.choosing) {
@@ -178,13 +181,13 @@ struct Index {
       }
       if (!TeacherService.allowedBook(this.selected) || (this.snapshot.hardware && this.selected !== '池塘纸船')) {
         Text(this.selected === '大象巴巴' ? '内容审核中，暂不可发布' : '真机联调仅支持池塘纸船')
-          .fontSize(13).fontColor('#B85D1D').width('100%')
+          .fontSize(13).fontColor('#865017').width('100%')
       }
       Text(this.snapshot.hardware ? '讲解版本  童话' : '讲解版本  童话 · 科普 · 互动')
-        .fontSize(13).fontColor('#697688').width('100%')
+        .fontSize(13).fontColor('#526579').width('100%')
       Button(this.snapshot.phase === 'finished' ? '发布新任务' :
         this.snapshot.phase === 'idle' ? '发布任务到 ' + this.snapshot.total + ' 个家庭' : '✓ 已发布')
-        .width('100%').height(44).backgroundColor('#7A4FD4').fontColor('#FFFFFF')
+        .width('100%').height(44).backgroundColor('#60469B').fontColor('#FFFFFF')
         .enabled((this.snapshot.phase === 'idle' || this.snapshot.phase === 'finished') && TeacherService.allowedBook(this.selected) &&
           (!this.snapshot.hardware || this.selected === '池塘纸船') && !this.busy && (this.local || this.connected))
         .onClick(() => { this.confirm = true; })
@@ -195,12 +198,12 @@ struct Index {
   SampleKid(name: string, color: string) {
     Row({ space: 10 }) {
       Text(name.substring(0, 1)).width(34).height(34).textAlign(TextAlign.Center)
-        .fontColor('#465568').backgroundColor(color).borderRadius(17)
+        .fontColor('#405467').backgroundColor(color).borderRadius(17)
       Column({ space: 3 }) {
-        Text(name).fontSize(15).fontColor('#182431')
-        Text('等待阅读').fontSize(12).fontColor('#697688')
+        Text(name).fontSize(15).fontColor('#203448')
+        Text('等待阅读').fontSize(12).fontColor('#526579')
       }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-      this.Pill('待阅读', '#B85D1D', '#FDF1E7')
+      this.Pill('待阅读', '#865017', '#ECE5F8')
     }.width('100%').padding({ top: 5, bottom: 5 })
   }
 
@@ -208,41 +211,41 @@ struct Index {
   BoardCard() {
     Column({ space: 10 }) {
       Row() {
-        Text('📊 班级完成看板').fontSize(16).fontWeight(FontWeight.Bold).fontColor('#182431').layoutWeight(1)
+        Text('班级完成看板').fontSize(16).fontWeight(FontWeight.Bold).fontColor('#203448').layoutWeight(1)
         Text('完成率 ' + Math.floor(this.snapshot.completed * 100 / this.snapshot.total) + '%')
-          .fontSize(12).fontColor('#21884A').backgroundColor('#E6F6EC')
+          .fontSize(12).fontColor('#176744').backgroundColor('#DFF0E5')
           .padding({ left: 10, right: 10, top: 4, bottom: 4 }).borderRadius(14)
       }.width('100%')
       Row() {
         Row().width(Math.floor(this.snapshot.completed * 100 / this.snapshot.total) + '%')
-          .height(9).borderRadius(5).backgroundColor('#7A4FD4')
-      }.width('100%').height(9).borderRadius(5).backgroundColor('#EDF0F4')
+          .height(9).borderRadius(5).backgroundColor('#60469B')
+      }.width('100%').height(9).borderRadius(5).backgroundColor('#DCE3DF')
       Text('已完成 ' + this.snapshot.completed + ' / ' + this.snapshot.total + ' 个家庭')
-        .fontSize(13).fontColor('#697688').width('100%')
+        .fontSize(13).fontColor('#526579').width('100%')
       Row({ space: 10 }) {
-        Text(this.local ? '朵' : '阅').fontSize(17).fontColor('#B85D1D').backgroundColor('#FDF1E7').width(36).height(36)
+        Text(this.local ? '朵' : '阅').fontSize(17).fontColor('#865017').backgroundColor('#ECE5F8').width(36).height(36)
           .textAlign(TextAlign.Center).borderRadius(18)
         Column({ space: 3 }) {
-          Text(this.local ? '朵朵' : '任务阅读状态').fontSize(15).fontColor('#182431')
+          Text(this.local ? '朵朵' : '任务阅读状态').fontSize(15).fontColor('#203448')
           Text(this.snapshot.book.length > 0 ? '《' + this.snapshot.book + '》' : '等待任务发布')
-            .fontSize(12).fontColor('#697688')
+            .fontSize(12).fontColor('#526579')
         }.alignItems(HorizontalAlign.Start).layoutWeight(1)
         Text(this.snapshot.phase === 'assigned' ? '待阅读' :
           this.snapshot.phase === 'reading' ? '阅读中' :
           this.snapshot.phase === 'finished' ? '已完成' : '未开始')
-          .fontSize(12).fontColor('#7044B9').backgroundColor('#F3ECFD')
+          .fontSize(12).fontColor('#60469B').backgroundColor('#ECE5F8')
           .padding({ left: 10, right: 10, top: 4, bottom: 4 }).borderRadius(14)
       }.width('100%').padding({ top: 8, bottom: 4 })
       Text('累计 ' + (this.snapshot.seconds < 60 ? this.snapshot.seconds + ' 秒' :
         Math.floor(this.snapshot.seconds / 60) + ' 分 ' + this.snapshot.seconds % 60 + ' 秒') +
         ' · 提问 ' + this.snapshot.questions + ' 次')
-        .fontSize(13).fontColor('#697688').width('100%')
+        .fontSize(13).fontColor('#526579').width('100%')
       if (this.local) {
         ForEach(['乐乐', '果果', '豆豆', '悠悠'], (name: string, index: number) => {
-          Divider().color('#EDF0F4')
-          this.SampleKid(name, index % 2 === 0 ? '#E7EFFE' : '#E6F6EC')
+          Divider().color('#DCE3DF')
+          this.SampleKid(name, index % 2 === 0 ? '#ECE5F8' : '#DFF0E5')
         }, (name: string) => name)
-        Text('以上为本地演示名册').fontSize(11).fontColor('#697688').width('100%')
+        Text('以上为本地演示名册').fontSize(11).fontColor('#526579').width('100%')
       }
     }.width('100%').padding(16).backgroundColor('#FFFFFF').borderRadius(16)
   }
@@ -250,13 +253,13 @@ struct Index {
   @Builder
   FeedCard() {
     Column({ space: 7 }) {
-      Text('🔔 实时动态').fontSize(16).fontWeight(FontWeight.Bold).fontColor('#182431').width('100%')
+      Text('🔔 实时动态').fontSize(16).fontWeight(FontWeight.Bold).fontColor('#203448').width('100%')
       if (this.snapshot.events.length === 0) {
-        Text('暂无动态，等待任务发布…').fontSize(13).fontColor('#697688').width('100%')
+        Text('暂无动态，等待任务发布…').fontSize(13).fontColor('#526579').width('100%')
       } else {
         ForEach(this.snapshot.events.slice(0, 6), (event: string, index: number) => {
-          Text(event).fontSize(13).fontColor('#5E6B7D').width('100%').padding({ top: 6, bottom: 6 })
-          Divider().color('#EDF0F4')
+          Text(event).fontSize(13).fontColor('#526579').width('100%').padding({ top: 6, bottom: 6 })
+          Divider().color('#DCE3DF')
         }, (event: string, index: number) => index.toString() + event)
       }
     }.width('100%').padding(16).backgroundColor('#FFFFFF').borderRadius(16)
@@ -273,9 +276,9 @@ struct Index {
       TextInput({ text: this.token, placeholder: '输入教师令牌' }).type(InputType.Password)
         .onChange((value: string) => { this.token = value; })
       Text('仅支持 HTTPS 或 127.0.0.1 / localhost 的 HTTP 端口转发。')
-        .fontSize(13).fontColor('#697688').width('100%')
-      Button('连接服务').width('100%').backgroundColor('#7A4FD4').onClick(() => { this.connect(); })
-      Button('使用本地模拟').width('100%').backgroundColor('#F3ECFD').fontColor('#7044B9')
+        .fontSize(13).fontColor('#526579').width('100%')
+      Button('连接服务').width('100%').backgroundColor('#60469B').onClick(() => { this.connect(); })
+      Button('使用本地模拟').width('100%').backgroundColor('#ECE5F8').fontColor('#60469B')
         .onClick(() => {
           this.generation++;
           this.busy = false;
@@ -299,19 +302,25 @@ struct Index {
     } else {
     Stack() {
       Column() {
+        Column({ space: 10 }) {
         Row() {
           Column({ space: 3 }) {
-            Text('🍎 园丁班 · 王老师').fontSize(21).fontWeight(FontWeight.Bold).fontColor('#182431')
+            Text('教师工作台').fontSize(12).fontColor(ACCENT).fontWeight(FontWeight.Medium)
+            Text('园丁班 · 王老师').fontSize(21).fontWeight(FontWeight.Bold).fontColor(INK)
             Text(this.local ? '本地模拟 · 教师工作台' : (this.connected ? '班级通道已连接' : '班级通道未连接'))
-              .fontSize(12).fontColor('#697688')
+              .fontSize(12).fontColor(MUTED)
           }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-          Button('正式账号').fontSize(14).backgroundColor('#F3ECFD').fontColor('#7044B9')
+          Image($r('app.media.reading_illustration')).width(100).height(72).objectFit(ImageFit.Contain)
+        }.width('100%')
+        Row({ space: 8 }) {
+          Button('正式账号').fontSize(14).backgroundColor('#ECE5F8').fontColor('#60469B')
             .onClick(() => { this.formal = true; })
-          Button('设置').fontSize(14).backgroundColor('#F3ECFD').fontColor('#7044B9')
+          Button('设置').fontSize(14).backgroundColor('#ECE5F8').fontColor('#60469B')
             .onClick(() => { this.screen = this.screen === 'settings' ? 'board' : 'settings'; })
-        }.width('100%').padding(16).backgroundColor('#F3ECFD').borderRadius(16)
+        }.width('100%')
+        }.width('100%').padding(16).backgroundColor(TINT).borderRadius(20)
         if (this.message.length > 0) {
-          Text(this.message).fontSize(13).fontColor('#7044B9').width('100%').padding(8)
+          Text(this.message).fontSize(13).fontColor('#60469B').width('100%').padding(8)
         }
         Scroll() {
           Column({ space: 12 }) {
@@ -319,36 +328,36 @@ struct Index {
               this.Settings()
             } else {
               if (this.local) {
-                Text('⚠ 模拟数据 · 讲解内容须经白名单审核').fontSize(12).fontColor('#B25E09')
-                  .backgroundColor('#FFF3E0').borderRadius(12).padding(7).width('100%')
+                Text('模拟数据 · 讲解内容须经白名单审核').fontSize(12).fontColor('#865017')
+                  .backgroundColor('#FFF0D7').borderRadius(12).padding(7).width('100%')
               }
               this.PublishCard()
               this.BoardCard()
               this.FeedCard()
               if (this.local && this.snapshot.phase !== 'idle' && this.snapshot.phase !== 'finished') {
-                Button('模拟下一步').width('100%').backgroundColor('#F3ECFD').fontColor('#7044B9')
+                Button('模拟下一步').width('100%').backgroundColor('#ECE5F8').fontColor('#60469B')
                   .onClick(() => { this.advance(); })
               }
               if (!this.local && !this.connected) {
-                Button('重新连接').width('100%').backgroundColor('#F3ECFD').fontColor('#7044B9')
+                Button('重新连接').width('100%').backgroundColor('#ECE5F8').fontColor('#60469B')
                   .onClick(() => { this.poll(); })
               }
             }
           }.width('100%').alignItems(HorizontalAlign.Start).justifyContent(FlexAlign.Start)
         }.layoutWeight(1).margin({ top: 12 }).scrollBar(BarState.Auto).align(Alignment.TopStart)
-      }.width('100%').height('100%').constraintSize({ maxWidth: 680 }).padding(16).backgroundColor('#F1F3F5')
+      }.width('100%').height('100%').constraintSize({ maxWidth: 680 }).padding(16).backgroundColor(PAPER)
       if (this.confirm) {
         Column({ space: 14 }) {
-          Text('确认发布任务').fontSize(21).fontWeight(FontWeight.Bold).fontColor('#182431')
+          Text('确认发布任务').fontSize(21).fontWeight(FontWeight.Bold).fontColor('#203448')
           Text('将《' + this.selected + '》发布到 ' + this.snapshot.total + ' 个家庭。' +
             (this.snapshot.hardware ? '真机使用童话版。' : '童话、科普和互动版本将一起发放。'))
-            .fontSize(15).fontColor('#465568')
-          Button('确认发布').width('100%').backgroundColor('#7A4FD4').onClick(() => { this.publish(); })
-          Button('返回修改').width('100%').backgroundColor('#F3ECFD').fontColor('#7044B9')
+            .fontSize(15).fontColor('#405467')
+          Button('确认发布').width('100%').backgroundColor('#60469B').onClick(() => { this.publish(); })
+          Button('返回修改').width('100%').backgroundColor('#ECE5F8').fontColor('#60469B')
             .onClick(() => { this.confirm = false; })
         }.width('86%').constraintSize({ maxWidth: 420 }).padding(20).backgroundColor('#FFFFFF').borderRadius(20)
       }
-    }.width('100%').height('100%').backgroundColor('#F1F3F5')
+    }.width('100%').height('100%').backgroundColor('#F6F3EC')
     }
   }
 }
