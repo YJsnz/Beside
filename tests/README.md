@@ -4,6 +4,10 @@
 
 `test_p0_formal_closure` 使用隔离 PostgreSQL schema、正式 HTTP 路由和合成书包。教师登录并发布后，设备领取授权和校验资源，通过正式阅读器处理模拟语音提问、续读并上传事件，再核对家长和教师看板。默认使用进程内 HTTP 传输。另测撤权后设备移除授权。
 
+`test_m1_06_closure` 串联书内检索、离线待答、丢失确认重试、家校留言、
+独立审核发布及撤权后的讨论访问。运行 `python -B -m unittest test_m1_06_closure test_question_end_to_end -v`。
+该场景使用模拟设备队列和进程内 HTTP，实际音频播放另行验收。
+
 在项目根目录安装服务端测试依赖，设置 `BESIDE_TEST_DATABASE_URL` 为允许创建隔离 schema 的测试数据库连接串，并将项目根目录、`software/server` 和 `tests` 加入 `PYTHONPATH`。运行 `python -B -m unittest test_p0_formal_closure -v`。测试会创建和清理独立 schema。
 
 如需 K1 真机协议联调，安装 `uvicorn` 和 `cryptography`，确认 SSH 别名可登录并支持回环转发，再设置 `BESIDE_P0_K1_SSH=k1` 执行同一命令。脚本将当前 Git 提交的源码解包至板端临时目录，使用临时受信证书和 SSH 转发访问测试服务，结束后清理。板端使用模拟卡片、语音输入和音频输出，不能替代实体外设或鸿蒙页面操作验收。测试会占用本机及板端的 18767 端口。

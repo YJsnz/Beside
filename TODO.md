@@ -434,7 +434,7 @@
 
 ### E2E 答疑联调
 
-- [ ] E2E-05 联调 · 执行 M1-06 及断网待答脚本 → 核实一次投递、审核发布、留言隔离与撤回行为。
+- [x] E2E-05 联调 · 执行 M1-06 及断网待答脚本 → 核实一次投递、审核发布、留言隔离与撤回行为。
 - [ ] E2E-06 真机 · K1 Mini 与两款鸿蒙应用联合试读 → 记录各端构建版本、响应时延、断网恢复和实际回放。
 
 ## M2 家庭与教学增强
@@ -980,6 +980,7 @@
 | 2026-12-28 | R26-01 | Windows、隔离 PostgreSQL | 通过正式接口验证七天范围、50 条分页、来源与任务结果、跨家庭拒绝和过期游标拒绝。 |
 | 2026-12-28 | R26-02 | Windows、DevEco SDK、Node | 家长 HAP 构建通过，9 项 Node 测试通过。切换孩子、撤权和迟到时间线响应不会显示旧孩子记录。鸿蒙点击未测。 |
 | 2026-12-29 | R03-03 | Windows、隔离 PostgreSQL、DevEco | test_question_answers 通过，验证家长授权、书页原文、版本冲突、草稿不发布和撤权。家长 HAP 构建成功，未进行鸿蒙真机点击。 |
+| 2026-12-29 | E2E-05 | Windows、隔离 PostgreSQL、模拟设备与进程内 HTTP | test_m1_06_closure、test_question_end_to_end 共 7 项通过。验证命中与未命中、断网及丢确认重试、留言独立、审核后命中和撤权隔离。 |
 | 2026-12-29 | R32-01 | Windows、隔离 PostgreSQL、HTTP | test_question_answers、test_serve_privacy 通过。检查通知字段白名单、无正文日志及服务入口关闭访问日志。 |
 | 2026-12-29 | MSG-05 | Windows、隔离 PostgreSQL、HTTP、DevEco | test_question_answers、test_app_dashboard_db 通过，撤回问题授权后旧消息接口拒绝、任务讨论仍可读。双端 HAP 构建成功，后台清理和前台轮询待鸿蒙真机验证。 |
 | 2026-12-29 | MSG-04 | Windows、隔离 PostgreSQL、HTTP、DevEco | test_question_answers 通过，验证教师回复不生成补答或发布知识。教师 HAP 构建成功，含未读通知入口，未做鸿蒙真机点击。 |
