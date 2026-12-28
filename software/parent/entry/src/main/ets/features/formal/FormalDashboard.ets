@@ -2,7 +2,7 @@ import { ReadingCharacter } from '../design/ReadingCharacter';
 import { ACCENT, INK, MUTED, PAPER, TINT, LINE, WARM } from '../design/Design';
 import { http } from '@kit.NetworkKit';
 import { buildPlanBody, localPlanDate, validPlanRange } from './PlanDates';
-import { selectionIndex } from './Selection';
+import { selectionIndex, sameTimelineChild } from './Selection';
 function validEndpoint(url: string): boolean {
   return /^https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?$/.test(url) ||
     /^http:\/\/(127\.0\.0\.1|localhost)(:[0-9]+)?$/.test(url);
@@ -23,6 +23,11 @@ class PairedDevice {
 class ProfileBody { enabled: boolean = false; }
 class Family { id: string = ''; label: string = ''; devices: PairedDevice[] = []; children: Child[] = []; }
 class Recent { id: string = ''; bookId: string = ''; startedAt: string = ''; finished: boolean = false; effectiveMs: number = 0; }
+class TimelineEntry {
+  id: string = ''; bookId: string = ''; packId: string = ''; startedAt: string = '';
+  finished: boolean = false; effectiveMs: number = 0; source: string = ''; taskResult: string = '';
+}
+class TimelinePage { items: TimelineEntry[] = []; nextBefore: string = ''; }
 class Plan {
   id: string = ''; packId: string = ''; startDate: string = ''; endDate: string = '';
   revision: number = 0; segmentIds: string[] = []; readingStatus: string = 'pending';
@@ -36,6 +41,7 @@ class Child {
   id: string = ''; nickname: string = ''; daysMs: number[] = []; questions: number = 0;
   recent: Recent[] = []; plans: Plan[] = [];
   enrollments: Enrollment[] = [];
+  timeline: TimelineEntry[] = []; timelineNext: string = '';
 }
 class Task { id: string = ''; revision: number = 0; total: number = 0; completed: number = 0; reading: number = 0; }
 class Classroom { id: string = ''; name: string = ''; tasks: Task[] = []; }
@@ -82,6 +88,9 @@ export struct FormalDashboard {
   @State joinBoard: boolean = false;
   @State joinMemory: boolean = false;
   @State leaveId: string = '';
+  @State timelineExtra: TimelineEntry[] = [];
+  @State timelineCursor: string = '';
+  @State timelineLoaded: boolean = false;
   private token: string = '';
   private endpoint: string = '';
   private requestKey: string = '';
@@ -131,11 +140,42 @@ export struct FormalDashboard {
     const ids = this.role === 'parent' ? next.children.map((c: Child) => c.id) :
       next.classes.map((c: Classroom) => c.id);
     this.selected = selectionIndex(ids, oldId || '');
+    if (this.role === 'parent') {
+      const child = next.children[this.selected];
+      if (!sameTimelineChild(this.active, child ? child.id : '', oldId || '')) {
+        this.timelineExtra = []; this.timelineLoaded = false;
+      }
+      if (!this.timelineLoaded) { this.timelineCursor = child ? (child.timelineNext || '') : ''; }
+    }
     this.packIndex = 0;
     if (oldPack) {
       const index = next.packs.findIndex((p: Pack) => p.id === oldPack);
       if (index >= 0) { this.packIndex = index; }
     }
+  }
+  timelineItems(): TimelineEntry[] {
+    const child = this.data.children[this.selected];
+    if (!child) { return []; }
+    const result: TimelineEntry[] = (child.timeline || []).slice();
+    this.timelineExtra.forEach((item: TimelineEntry) => {
+      if (!result.some((entry: TimelineEntry) => entry.id === item.id)) { result.push(item); }
+    });
+    return result;
+  }
+  async loadTimeline(): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (this.busy || !child || !this.timelineCursor) { return; }
+    this.busy = true; this.message = '';
+    try {
+      const raw = await this.request('/v1/children/' + encodeURIComponent(child.id) +
+        '/timeline?before=' + encodeURIComponent(this.timelineCursor), http.RequestMethod.GET);
+      const page = JSON.parse(raw) as TimelinePage;
+      if (!Array.isArray(page.items)) { throw new Error('时间线格式错误'); }
+      if (!sameTimelineChild(this.active, this.data.children[this.selected]?.id || '', child.id)) { return; }
+      this.timelineExtra = this.timelineExtra.concat(page.items);
+      this.timelineCursor = page.nextBefore || ''; this.timelineLoaded = true;
+    } catch (e) { this.message = e instanceof Error ? e.message : '加载失败'; }
+    finally { this.busy = false; }
   }
   async login(): Promise<void> {
     if (this.busy) { return; }
@@ -230,6 +270,7 @@ export struct FormalDashboard {
         http.RequestMethod.POST, JSON.stringify(body), this.childRequestKey);
       const child = JSON.parse(raw) as ChildResult;
       this.newChildName = ''; this.childRequestKey = '';
+      this.timelineExtra = []; this.timelineCursor = ''; this.timelineLoaded = false;
       this.joinCode = ''; this.joinQuestion = false; this.joinBoard = false; this.joinMemory = false; this.leaveId = '';
       try {
         await this.refresh();
@@ -465,6 +506,7 @@ export struct FormalDashboard {
           Button(c.nickname).width('100%').backgroundColor(i === this.selected ? TINT : '#F3F6FA').fontColor(i === this.selected ? ACCENT : MUTED).border({ width: 1, color: i === this.selected ? '#76DA84' : '#F3F6FA' })
             .enabled(!this.busy).onClick(() => {
               this.selected = i; this.confirm = false; this.cancelPlanId = ''; this.editPlanId = '';
+              this.timelineExtra = []; this.timelineLoaded = false; this.timelineCursor = c.timelineNext || '';
               this.joinCode = ''; this.joinQuestion = false; this.joinBoard = false; this.joinMemory = false; this.leaveId = '';
             })
         }, (c: Child, i: number) => c.id + ':' + (i === this.selected).toString())
@@ -596,11 +638,25 @@ export struct FormalDashboard {
           }.width('100%').padding(10).backgroundColor(TINT).borderRadius(10)
         }, (p: Plan) => p.id + ':' + p.revision + ':' + p.readingStatus + ':' + (this.cancelPlanId === p.id).toString())
         if (this.data.children[this.selected].plans.length === 0) { Text('暂无家庭计划') }
-        this.Title('最近阅读')
-        ForEach(this.data.children[this.selected].recent, (r: Recent) => {
-          Text(r.bookId + ' · ' + Math.floor(r.effectiveMs / 1000) + ' 秒 · ' +
-            (r.finished ? '已完成' : '未完成')).fontSize(14)
-        }, (r: Recent) => r.id + ':' + r.finished.toString() + ':' + r.effectiveMs.toString())
+        this.Title('最近七天阅读')
+        if (this.timelineItems().length === 0) { Text('近七天暂无阅读记录').fontColor(MUTED) }
+        ForEach(this.timelineItems(), (r: TimelineEntry) => {
+          Column({ space: 3 }) {
+            Text((this.data.packs.find((p: Pack) => p.id === r.packId)?.title || r.bookId) + ' · ' + (r.source === 'class' ? '班级任务' :
+              r.source === 'family' ? '家庭计划' : '自由阅读')).fontSize(14).fontWeight(FontWeight.Bold)
+            Text(r.startedAt + ' · ' + Math.floor(r.effectiveMs / 1000) + ' 秒 · ' +
+              (r.finished ? '本次已结束' : '本次未结束')).fontSize(12).fontColor(MUTED)
+            if (r.taskResult) {
+              Text('任务 · ' + (r.taskResult === 'completed' ? '已完成' :
+                r.taskResult === 'reading' ? '阅读中' : r.taskResult === 'cancelled' ? '已取消' : '待阅读'))
+                .fontSize(12).fontColor(MUTED)
+            }
+          }.alignItems(HorizontalAlign.Start)
+        }, (r: TimelineEntry) => r.id + ':' + r.finished.toString() + ':' + r.effectiveMs.toString() + ':' + r.taskResult)
+        if (this.timelineCursor) {
+          Button('加载更早记录').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+            .onClick(() => { this.loadTimeline(); })
+        }
       }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 })
     }
   }
