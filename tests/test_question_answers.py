@@ -177,9 +177,16 @@ class QuestionAnswerTests(unittest.TestCase):
         self.assertIsNone(retrieve_reviewed_knowledge(c, "other-pack", "s1", "纸船漂向哪里").answer)
         c.execute("UPDATE question_reviewers SET revoked_at=now() WHERE account_id='reviewer'")
         self.assertEqual(review_inbox(c, "parent", "R"*43)["items"], [])
-        c.execute("UPDATE class_grants SET revoked_at=now() WHERE id='qg'")
+        with patch.dict(os.environ, {"DATABASE_URL": url}), TestClient(app) as client:
+            path = "/v1/parent/enrollments/en/revoke-question"
+            self.assertEqual(client.post(path, headers={"Authorization": "Bearer " + "B"*43}).status_code, 403)
+            self.assertEqual(client.post(path, headers={"Authorization": "Bearer " + "A"*43}).status_code, 200)
+            self.assertEqual(client.post(path, headers={"Authorization": "Bearer " + "A"*43}).status_code, 200)
+            self.assertEqual(client.get("/v1/app/teacher/discussions/" + question_thread + "/messages",
+                headers={"Authorization": "Bearer " + "C"*43}).status_code, 403)
         self.assertEqual(question_inbox(c, "teacher", "C"*43)["items"], [])
         self.assertEqual([x["id"] for x in list_discussions(c, "teacher", "C"*43)["items"]], [task_thread])
+        self.assertEqual(discussion_messages(c, "teacher", "C"*43, task_thread)["items"][0]["body"], "谢谢老师")
         with self.assertRaises(PermissionError):
             discussion_messages(c, "teacher", "C"*43, question_thread)
         with self.assertRaises(PermissionError):

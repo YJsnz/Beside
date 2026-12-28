@@ -13,7 +13,7 @@ class LoginResult { token: string = ''; }
 class FamilyBody { family_label: string = ''; child_nickname: string = ''; }
 class ChildBody { child_nickname: string = ''; }
 class ChildResult { child_id: string = ''; }
-class Enrollment { id: string = ''; className: string = ''; status: string = ''; }
+class Enrollment { id: string = ''; className: string = ''; status: string = ''; questionGranted: boolean = false; }
 class EnrollmentBody { childId: string = ''; code: string = ''; purposes: string[] = []; }
 class ClaimBody { family_id: string = ''; device_id: string = ''; code: string = ''; }
 class PairedDevice {
@@ -74,6 +74,7 @@ class PublishBody { classId: string = ''; packId: string = ''; requestKey: strin
 
 @Component
 export struct FormalDashboard {
+  @StorageLink('besideForeground') @Watch('onVisibilityChanged') foreground: boolean = true;
   @Prop role: string = 'parent';
   onClose: () => void = () => {};
   @State address: string = 'http://127.0.0.1:8000';
@@ -107,6 +108,7 @@ export struct FormalDashboard {
   @State joinBoard: boolean = false;
   @State joinMemory: boolean = false;
   @State leaveId: string = '';
+  @State revokeQuestionId: string = '';
   @State timelineExtra: TimelineEntry[] = [];
   @State timelineCursor: string = '';
   @State timelineLoaded: boolean = false;
@@ -132,12 +134,18 @@ export struct FormalDashboard {
   private active: boolean = true;
   private timer: number = -1;
 
+  onVisibilityChanged(): void {
+    if (!this.foreground) { this.clearDiscussionCache(); }
+    else if (this.signedIn && !this.busy) { this.reload(); }
+  }
+
   aboutToAppear(): void {
     this.active = true;
-    this.timer = setInterval(() => { if (this.signedIn && !this.busy && !this.confirm && !this.cancelPlanId && !this.editPlanId) { this.reload(); } }, 15000);
+    this.timer = setInterval(() => { if (this.foreground && this.signedIn && !this.busy && !this.confirm && !this.cancelPlanId && !this.editPlanId) { this.reload(); } }, 15000);
   }
   aboutToDisappear(): void {
     this.active = false; clearInterval(this.timer); this.token = ''; this.password = '';
+    this.clearDiscussionCache(); this.questionItems = [];
   }
 
   async request(path: string, method: http.RequestMethod, body: string = '', key: string = ''): Promise<string> {
@@ -231,8 +239,42 @@ export struct FormalDashboard {
   async reload(): Promise<void> {
     if (this.busy) { return; }
     this.busy = true; this.message = '';
-    try { await this.refresh(); }
-    catch (e) { this.message = e instanceof Error ? e.message : '刷新失败'; }
+    try { await this.refresh(); if (this.tab === 4) { await this.refreshDiscussionAccess(); } }
+    catch (e) { this.clearDiscussionCache(); this.message = e instanceof Error ? e.message : '刷新失败'; }
+    finally { this.busy = false; }
+  }
+
+  clearDiscussionCache(): void {
+    this.candidates = []; this.threads = []; this.messages = []; this.threadId = '';
+    this.candidateKey = ''; this.discussionText = ''; this.messageKey = ''; this.messageBody = '';
+    this.moreMessages = false; this.sourceFilter = '';
+  }
+
+  async refreshDiscussionAccess(): Promise<void> {
+    try {
+      const raw = await this.request('/v1/app/parent/discussions', http.RequestMethod.GET);
+      const page = JSON.parse(raw) as DiscussionPage;
+      if (!Array.isArray(page.items)) { throw new Error('讨论格式错误'); }
+      if (!this.active || !this.foreground) { this.clearDiscussionCache(); return; }
+      this.threads = page.items;
+      if (this.threadId && !page.items.some((t: DiscussionItem) => t.id === this.threadId)) {
+        this.threadId = ''; this.messages = []; this.discussionText = ''; this.messageKey = ''; this.messageBody = '';
+      }
+      this.candidates = [];
+      const candidates = await this.request('/v1/app/parent/discussion-candidates', http.RequestMethod.GET);
+      if (this.active && this.foreground) { this.candidates = (JSON.parse(candidates) as DiscussionPage).items; }
+    } catch (e) { this.clearDiscussionCache(); throw new Error('讨论授权已变化或网络不可用'); }
+  }
+
+  async revokeQuestion(id: string): Promise<void> {
+    if (this.busy) { return; }
+    this.busy = true; this.message = '';
+    try {
+      await this.request('/v1/parent/enrollments/' + encodeURIComponent(id) + '/revoke-question', http.RequestMethod.POST);
+      this.clearDiscussionCache(); this.revokeQuestionId = '';
+      try { await this.refresh(); this.message = '已撤回提问授权，任务授权保留'; }
+      catch (e) { this.message = '已撤回，请刷新'; }
+    } catch (e) { this.message = e instanceof Error ? e.message : '撤回失败'; }
     finally { this.busy = false; }
   }
 
@@ -257,7 +299,7 @@ export struct FormalDashboard {
     try {
       const candidates = await this.request('/v1/app/parent/discussion-candidates', http.RequestMethod.GET);
       const threads = await this.request('/v1/app/parent/discussions', http.RequestMethod.GET);
-      if (this.active) {
+      if (this.active && this.foreground) {
         this.candidates = (JSON.parse(candidates) as DiscussionPage).items;
         this.threads = (JSON.parse(threads) as DiscussionPage).items;
       }
@@ -272,6 +314,7 @@ export struct FormalDashboard {
     body.kind = item.kind; body.sourceId = item.source_id; body.teacherId = item.teacher_id;
     try {
       const raw = await this.request('/v1/app/parent/discussions', http.RequestMethod.POST, JSON.stringify(body));
+      if (!this.active || !this.foreground) { return; }
       const id = (JSON.parse(raw) as OpenDiscussionResult).id;
       if (!id) { throw new Error('讨论响应格式错误'); }
       this.threadId = id; this.candidateKey = ''; this.messages = [];
@@ -287,7 +330,7 @@ export struct FormalDashboard {
     const path = '/v1/app/parent/discussions/' + encodeURIComponent(id);
     const raw = await this.request(path + '/messages?after=' + after.toString(), http.RequestMethod.GET);
     const page = JSON.parse(raw) as MessagePage;
-    if (!Array.isArray(page.items) || !this.active || id !== this.threadId) { return; }
+    if (!Array.isArray(page.items) || !this.active || !this.foreground || id !== this.threadId) { return; }
     this.messages = append ? this.messages.concat(page.items) : page.items;
     this.moreMessages = page.hasMore;
     if (this.messages.length) {
@@ -551,6 +594,7 @@ export struct FormalDashboard {
     try { await this.request('/v1/auth/' + this.role + '/logout', http.RequestMethod.POST); this.message = '已退出'; }
     catch (e) { this.message = '本机已退出，服务端注销未确认'; }
     finally {
+      this.clearDiscussionCache(); this.questionItems = []; this.draftId = ''; this.revokeQuestionId = '';
       this.token = ''; this.password = ''; this.signedIn = false; this.data = new Dashboard();
       this.selected = 0; this.tab = 0; this.confirm = false; this.requestKey = ''; this.busy = false;
       this.editPlanId = ''; this.cancelPlanId = '';
@@ -813,6 +857,16 @@ export struct FormalDashboard {
         ForEach(this.data.children[this.selected].enrollments, (e: Enrollment) => {
           Column({ space: 6 }) {
             Text(e.className + (e.status === 'active' ? ' · 已入班' : ' · 等待审批'))
+            if (e.questionGranted) {
+              if (this.revokeQuestionId === e.id) {
+                Button('确认撤回提问及相关讨论授权').backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy)
+                  .onClick(() => { this.revokeQuestion(e.id); })
+                Button('取消').backgroundColor(TINT).fontColor(ACCENT).onClick(() => { this.revokeQuestionId = ''; })
+              } else {
+                Button('撤回提问授权').backgroundColor(TINT).fontColor(ACCENT)
+                  .onClick(() => { this.revokeQuestionId = e.id; })
+              }
+            }
             if (this.leaveId === e.id) {
               Button('确认退出并撤销班级授权').backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy)
                 .onClick(() => { this.leaveClass(e.id); })
@@ -822,7 +876,8 @@ export struct FormalDashboard {
                 .onClick(() => { this.leaveId = e.id; })
             }
           }.width('100%').padding(8).backgroundColor(TINT).borderRadius(10)
-        }, (e: Enrollment) => e.id + ':' + e.status + ':' + (this.leaveId === e.id).toString())
+        }, (e: Enrollment) => e.id + ':' + e.status + ':' + e.questionGranted.toString() + ':' +
+          (this.leaveId === e.id).toString() + ':' + (this.revokeQuestionId === e.id).toString())
         Text('申请入班将授权教师查看该孩子的班级任务进度。其他内容需单独选择。')
           .fontSize(13).fontColor(MUTED)
         TextInput({ text: this.joinCode, placeholder: '八位班码' }).enabled(!this.busy)

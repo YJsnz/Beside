@@ -70,6 +70,7 @@ class PlanBody { pack_id: string = ''; segment_ids: string[] = []; start_date: s
 
 @Component
 export struct FormalDashboard {
+  @StorageLink('besideForeground') @Watch('onVisibilityChanged') foreground: boolean = true;
   @State threads: DiscussionItem[] = [];
   @State messages: DiscussionMessage[] = [];
   @State threadId: string = '';
@@ -116,12 +117,18 @@ export struct FormalDashboard {
   private active: boolean = true;
   private timer: number = -1;
 
+  onVisibilityChanged(): void {
+    if (!this.foreground) { this.clearDiscussionCache(); }
+    else if (this.signedIn && !this.busy) { this.reload(); }
+  }
+
   aboutToAppear(): void {
     this.active = true;
-    this.timer = setInterval(() => { if (this.signedIn && !this.busy && !this.confirm) { this.reload(); } }, 15000);
+    this.timer = setInterval(() => { if (this.foreground && this.signedIn && !this.busy && !this.confirm) { this.reload(); } }, 15000);
   }
   aboutToDisappear(): void {
     this.active = false; clearInterval(this.timer); this.token = ''; this.password = '';
+    this.clearDiscussionCache(); this.questionItems = [];
   }
 
   async request(path: string, method: http.RequestMethod, body: string = '', key: string = ''): Promise<string> {
@@ -265,8 +272,13 @@ export struct FormalDashboard {
     if (this.busy) { return; }
     this.busy = true; this.message = '';
     try { await this.refresh(); await this.refreshNotifications(); }
-    catch (e) { this.message = e instanceof Error ? e.message : '刷新失败'; }
+    catch (e) { this.clearDiscussionCache(); this.message = e instanceof Error ? e.message : '刷新失败'; }
     finally { this.busy = false; }
+  }
+
+  clearDiscussionCache(): void {
+    this.threads = []; this.messages = []; this.threadId = ''; this.discussionText = '';
+    this.messageKey = ''; this.messageBody = ''; this.moreMessages = false; this.unreadCount = 0;
   }
 
   async refreshNotifications(): Promise<void> {
@@ -275,13 +287,14 @@ export struct FormalDashboard {
       const raw = await this.request('/v1/app/teacher/discussions', http.RequestMethod.GET);
       const page = JSON.parse(raw) as DiscussionPage;
       if (!Array.isArray(page.items)) { throw new Error('通知格式错误'); }
+      if (!this.active || !this.foreground) { this.clearDiscussionCache(); return; }
       if (this.active) { this.threads = page.items; }
       this.unreadCount = page.items.reduce((sum: number, t: DiscussionItem) => sum + t.unread, 0);
       if (this.threadId && !this.threads.some((t: DiscussionItem) => t.id === this.threadId)) {
         this.threadId = ''; this.messages = []; this.discussionText = '';
       }
     } catch (e) {
-      this.threads = []; this.threadId = ''; this.messages = []; this.discussionText = ''; this.unreadCount = 0;
+      this.clearDiscussionCache();
       throw new Error('讨论已不可用，请重新刷新');
     }
   }
@@ -350,7 +363,7 @@ export struct FormalDashboard {
     const path = '/v1/app/teacher/discussions/' + encodeURIComponent(id);
     const raw = await this.request(path + '/messages?after=' + after.toString(), http.RequestMethod.GET);
     const page = JSON.parse(raw) as MessagePage;
-    if (!Array.isArray(page.items) || !this.active || id !== this.threadId) { return; }
+    if (!Array.isArray(page.items) || !this.active || !this.foreground || id !== this.threadId) { return; }
     this.messages = append ? this.messages.concat(page.items) : page.items;
     this.moreMessages = page.hasMore;
     if (this.messages.length) {
@@ -445,6 +458,7 @@ export struct FormalDashboard {
     try { await this.request('/v1/auth/' + this.role + '/logout', http.RequestMethod.POST); this.message = '已退出'; }
     catch (e) { this.message = '本机已退出，服务端注销未确认'; }
     finally {
+      this.clearDiscussionCache(); this.questionItems = []; this.draftId = '';
       this.token = ''; this.password = ''; this.signedIn = false; this.data = new Dashboard();
       this.selected = 0; this.tab = 0; this.confirm = false; this.requestKey = ''; this.busy = false;
       this.className = ''; this.classRequestKey = ''; this.inviteCode = ''; this.inviteClassId = ''; this.editTaskId = ''; this.editRevision = 0;

@@ -172,6 +172,21 @@ def leave_class(conn, token, enrollment_id):
         return "ended"
 
 
+def revoke_question_grant(conn, token, enrollment_id):
+    """Revoke teaching question text without ending task feedback authorization."""
+    with conn.transaction(), conn.cursor() as cur:
+        account = _principal(conn, cur, "parent", token)
+        cur.execute("""SELECT e.id FROM enrollments e JOIN child_access a ON a.child_id=e.child_id
+            JOIN family_members m ON m.id=a.member_id AND m.family_id=a.family_id
+            WHERE e.id=%s AND m.account_id=%s AND m.ended_at IS NULL AND a.role='guardian'
+            FOR UPDATE OF e FOR SHARE OF a,m""", (enrollment_id, account))
+        if not cur.fetchone():
+            raise ClassDenied()
+        cur.execute("""UPDATE class_grants SET revoked_at=now() WHERE enrollment_id=%s
+            AND purpose='question_text' AND revoked_at IS NULL""", (enrollment_id,))
+        return "revoked"
+
+
 def _lead(cur, account, class_id):
     cur.execute("SELECT id FROM classrooms WHERE id=%s FOR UPDATE", (class_id,))
     if not cur.fetchone():

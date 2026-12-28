@@ -426,7 +426,7 @@
 - [x] MSG-02 共享 · 实现文字发送和重试 → 重发不重复，未读位置独立且不会倒退。
 - [x] MSG-03 家长 · 从任务或问题发起留言 → 发送前显示接收人、孩子和事项。
 - [x] MSG-04 教师 · 从通知进入讨论并回复 → 留言不会触发补答发布或机器人播报。
-- [ ] MSG-05 服务 · 撤回问题讨论授权 → 旧通知及缓存不再显示正文，相关任务讨论仍可见。
+- [x] MSG-05 服务 · 撤回问题讨论授权 → 旧通知及缓存不再显示正文，相关任务讨论仍可见。
 
 ### R32 基本脱敏
 
@@ -980,6 +980,7 @@
 | 2026-12-28 | R26-01 | Windows、隔离 PostgreSQL | 通过正式接口验证七天范围、50 条分页、来源与任务结果、跨家庭拒绝和过期游标拒绝。 |
 | 2026-12-28 | R26-02 | Windows、DevEco SDK、Node | 家长 HAP 构建通过，9 项 Node 测试通过。切换孩子、撤权和迟到时间线响应不会显示旧孩子记录。鸿蒙点击未测。 |
 | 2026-12-29 | R03-03 | Windows、隔离 PostgreSQL、DevEco | test_question_answers 通过，验证家长授权、书页原文、版本冲突、草稿不发布和撤权。家长 HAP 构建成功，未进行鸿蒙真机点击。 |
+| 2026-12-29 | MSG-05 | Windows、隔离 PostgreSQL、HTTP、DevEco | test_question_answers、test_app_dashboard_db 通过，撤回问题授权后旧消息接口拒绝、任务讨论仍可读。双端 HAP 构建成功，后台清理和前台轮询待鸿蒙真机验证。 |
 | 2026-12-29 | MSG-04 | Windows、隔离 PostgreSQL、HTTP、DevEco | test_question_answers 通过，验证教师回复不生成补答或发布知识。教师 HAP 构建成功，含未读通知入口，未做鸿蒙真机点击。 |
 | 2026-12-29 | MSG-03 | Windows、隔离 PostgreSQL、DevEco | test_question_answers 通过，家长按任务或获准问题打开讨论，发送前显示孩子和教师。家长 HAP 构建成功，未做鸿蒙真机点击。 |
 | 2026-12-29 | MSG-02 | Windows、隔离 PostgreSQL、HTTP | test_question_answers 通过，验证发送重试去重、冲突拒绝、分页读取、双方独立未读与已读位置不倒退。 |

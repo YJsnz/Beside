@@ -190,13 +190,17 @@ def dashboard(conn, application, token, now=None):
                     ended = [(sid, start) for sid, start, finished in sessions if finished]
                     complete = _selected_coverage_complete(cur, plan["packId"], plan["segmentIds"], ended)
                     plan["readingStatus"] = "completed" if complete else "reading" if sessions else "pending"
-                cur.execute("""SELECT e.id,c.name,e.status FROM enrollments e
+                cur.execute("""SELECT e.id,c.name,e.status,EXISTS (
+                    SELECT 1 FROM class_grants g WHERE g.enrollment_id=e.id AND g.purpose='question_text'
+                    AND g.revoked_at IS NULL AND g.granted_at<=now()
+                    AND (g.expires_at IS NULL OR g.expires_at>now())) FROM enrollments e
                     JOIN classrooms c ON c.id=e.class_id WHERE e.child_id=%s
                       AND e.status IN ('pending','active')
                       AND EXISTS (SELECT 1 FROM child_access a JOIN family_members m ON m.id=a.member_id
                         WHERE a.child_id=e.child_id AND a.role='guardian' AND m.account_id=%s
                           AND m.ended_at IS NULL) ORDER BY e.id""", (child_id, principal.account_id))
-                enrollments = [{"id": i, "className": n, "status": s} for i, n, s in cur.fetchall()]
+                enrollments = [{"id": i, "className": n, "status": s, "questionGranted": granted}
+                               for i, n, s, granted in cur.fetchall()]
                 result["children"].append({"id": child_id, "nickname": nickname,
                     "daysMs": days, "questions": questions, "recent": recent, "plans": plans,
                     "timeline": timeline["items"], "timelineNext": timeline["nextBefore"],

@@ -91,6 +91,14 @@ async def leave_class(enrollment_id: str, authorization: str | None = Header(def
     return JSONResponse(content, status, headers={"Cache-Control": "no-store"})
 
 
+@router.post("/v1/parent/enrollments/{enrollment_id}/revoke-question")
+async def revoke_question(enrollment_id: str, authorization: str | None = Header(default=None)):
+    def operation(conn, token):
+        return {"status": service.revoke_question_grant(conn, token, enrollment_id)}
+    status, content = await run_in_threadpool(_run, authorization, operation)
+    return JSONResponse(content, status, headers={"Cache-Control": "no-store"})
+
+
 class TeacherInviteBody(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     accountId: str
