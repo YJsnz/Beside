@@ -1,10 +1,12 @@
 """Conservative consecutive unread counts from reconciled device observations."""
 from datetime import timedelta
 from zoneinfo import ZoneInfo
+import uuid
 
 from .daily_limits import _policy
 from .encouragement import _guardian, _profile, _id
 from ..questions.answers import _principal
+from ..sync.outbox import queue_change
 
 
 def observe(conn, token, profile, journal_complete):
@@ -94,3 +96,39 @@ def save_threshold(conn, token, child, days, expected):
                 ON CONFLICT(child_id) DO UPDATE SET threshold_days=EXCLUDED.threshold_days,
                 revision=EXCLUDED.revision""", (child, days, rev+1))
         return _status(cur, child)
+
+
+def queue_due(conn):
+    """Materialize one notification per child cycle and current guardian."""
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute("""SELECT DISTINCT p.child_id FROM unread_day_observations o
+            JOIN device_profiles p ON p.id=o.profile_id WHERE p.ended_at IS NULL ORDER BY p.child_id""")
+        children = [r[0] for r in cur.fetchall()]
+    count = 0
+    for child in children:
+        with conn.transaction(), conn.cursor() as cur:
+            cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("unread:"+child,))
+            status = _status(cur, child)
+            if not status["reached"]:
+                continue
+            cycle = status["lastReadDay"] or "initial"
+            rid = uuid.uuid4().hex
+            cur.execute("""INSERT INTO unread_reminders(id,child_id,cycle_key,consecutive_days)
+                VALUES (%s,%s,%s,%s) ON CONFLICT(child_id,cycle_key) DO NOTHING RETURNING id""",
+                (rid, child, cycle, status["consecutiveDays"]))
+            row = cur.fetchone()
+            if not row:
+                cur.execute("SELECT id FROM unread_reminders WHERE child_id=%s AND cycle_key=%s", (child, cycle))
+                rid = cur.fetchone()[0]
+            cur.execute("""SELECT DISTINCT m.account_id FROM child_access a JOIN children c ON c.id=a.child_id
+                JOIN family_members m ON m.id=a.member_id AND m.family_id=c.family_id AND m.ended_at IS NULL
+                JOIN accounts u ON u.id=m.account_id AND u.disabled_at IS NULL
+                WHERE a.child_id=%s AND a.role='guardian' ORDER BY m.account_id""", (child,))
+            accounts = [r[0] for r in cur.fetchall()]
+            for account in accounts:
+                cur.execute("""INSERT INTO unread_reminder_recipients VALUES (%s,%s)
+                    ON CONFLICT DO NOTHING RETURNING account_id""", (rid, account))
+                if cur.fetchone():
+                    queue_change(cur, account, "unread_reading", rid)
+                    count += 1
+    return count

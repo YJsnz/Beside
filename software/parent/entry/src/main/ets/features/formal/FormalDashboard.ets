@@ -204,6 +204,10 @@ class DailyLimit {
   day: string = ''; effectiveMs: number = 0;
 }
 class DailyLimitUpdate { limitMinutes: number | null = null; timeZone: string = ''; expectedRevision: number = 0; }
+class UnreadReading {
+  thresholdDays: number = 3; revision: number = 0; consecutiveDays: number = 0; reached: boolean = false;
+}
+class UnreadUpdate { thresholdDays: number = 3; expectedRevision: number = 0; }
 class Dashboard {
   application: string = ''; weekStart: string = ''; accountId: string = ''; children: Child[] = [];
   classes: Classroom[] = []; packs: Pack[] = [];
@@ -304,7 +308,7 @@ export struct FormalDashboard {
       if (this.inboxOpenedId) {
         detail = JSON.parse(await this.request(path + '/' + encodeURIComponent(this.inboxOpenedId) + '/open',
           http.RequestMethod.POST, '{}')) as InboxOpened;
-        if (detail.kind !== 'class_task' || !detail.resourceId) { detail = null; }
+        if ((detail.kind !== 'class_task' && detail.kind !== 'unread_reading') || !detail.resourceId) { detail = null; }
       }
       if (!this.active || !this.foreground || generation !== this.inboxGeneration) { return; }
       this.inboxItems = append ? this.inboxItems.concat(page.items) : page.items;
@@ -323,7 +327,9 @@ export struct FormalDashboard {
       const detail = JSON.parse(await this.request(path, http.RequestMethod.POST, '{}')) as InboxOpened;
       if (!this.active || !this.foreground || generation !== this.inboxGeneration || !detail.resourceId) { return; }
       if (detail.kind === 'discussion') { thread = detail.resourceId; }
-      else if (detail.kind === 'class_task') { this.inboxOpenedId = item.id; this.inboxDetail = detail; }
+      else if (detail.kind === 'class_task' || detail.kind === 'unread_reading') {
+        this.inboxOpenedId = item.id; this.inboxDetail = detail;
+      }
       else { throw new Error('通知类型不可用'); }
       await this.refreshInbox();
     } catch (e) {
@@ -340,7 +346,9 @@ export struct FormalDashboard {
         .onClick(() => { this.inboxError = ''; this.inboxOpenedId = ''; this.inboxDetail = null; this.refreshInbox(); })
       if (this.inboxDetail) {
         Text(this.inboxDetail.title || '班级阅读任务').fontSize(18).fontWeight(FontWeight.Bold).fontColor(INK)
-        Text(this.inboxDetail.dueDate ? '截止日期 ' + this.inboxDetail.dueDate : '未设置截止日期').fontColor(MUTED)
+        if (this.inboxDetail.kind === 'class_task') {
+          Text(this.inboxDetail.dueDate ? '截止日期 ' + this.inboxDetail.dueDate : '未设置截止日期').fontColor(MUTED)
+        }
         Button('返回收件箱').backgroundColor(TINT).fontColor(ACCENT)
           .onClick(() => { this.inboxOpenedId = ''; this.inboxDetail = null; })
       } else {
@@ -507,6 +515,9 @@ export struct FormalDashboard {
   @State dailyZone: string = 'Asia/Shanghai';
   @State dailyEditing: boolean = false;
   private dailyGeneration: number = 0;
+  @State unreadReading: UnreadReading = new UnreadReading();
+  @State unreadThreshold: string = '3';
+  @State unreadEditing: boolean = false;
   @State recommendationBooks: RecommendationBook[] = [];
   @State suggestions: Suggestion[] = [];
   @State recommendationStart: string = '';
@@ -547,7 +558,7 @@ export struct FormalDashboard {
         if (this.tab === 11) { this.loadPractice(); }
         else if (this.tab === 12) { this.loadPracticeReports(); }
         else if (this.tab === 13) { if (!this.familyVoicePlaying) { this.loadFamilyVoice(); } }
-        else if (this.tab === 14) { if (!this.dailyEditing) { this.loadDailyLimit(); } }
+        else if (this.tab === 14) { if (!this.dailyEditing && !this.unreadEditing) { this.loadDailyLimit(); } }
         else { this.reload(); }
       }
     }, 15000);
@@ -1119,6 +1130,7 @@ export struct FormalDashboard {
   clearDailyLimit(): void {
     this.dailyGeneration++; this.dailyLimit = new DailyLimit(); this.dailyMinutes = '';
     this.dailyZone = 'Asia/Shanghai'; this.dailyEditing = false;
+    this.unreadReading = new UnreadReading(); this.unreadThreshold = '3'; this.unreadEditing = false;
   }
 
   async loadDailyLimit(): Promise<void> {
@@ -1136,6 +1148,7 @@ export struct FormalDashboard {
     } catch (e) {
       if (generation === this.dailyGeneration) { this.message = '每日上限加载失败或权限已变更'; }
     } finally { this.busy = false; }
+    if (generation === this.dailyGeneration && this.foreground) { await this.loadUnreadReading(); }
   }
 
   async saveDailyLimit(disable: boolean): Promise<void> {
@@ -1159,6 +1172,43 @@ export struct FormalDashboard {
       this.message = disable ? '每日提醒已关闭' : '每日上限已保存';
     } catch (e) {
       if (generation === this.dailyGeneration) { this.message = '保存失败，请重新加载并核对版本或时区'; }
+    } finally { this.busy = false; }
+  }
+
+  async loadUnreadReading(): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (!child || this.busy) { return; }
+    const generation = this.dailyGeneration;
+    this.busy = true;
+    try {
+      const raw = await this.request('/v1/children/' + encodeURIComponent(child.id) + '/unread-reading', http.RequestMethod.GET);
+      if (!this.foreground || generation !== this.dailyGeneration) { return; }
+      this.unreadReading = JSON.parse(raw) as UnreadReading;
+      this.unreadThreshold = this.unreadReading.thresholdDays.toString(); this.unreadEditing = false;
+    } catch (e) {
+      if (generation === this.dailyGeneration) { this.message = '未读统计加载失败或权限已变更'; }
+    } finally { this.busy = false; }
+  }
+
+  async saveUnreadReading(): Promise<void> {
+    const child = this.data.children[this.selected];
+    const days = Number(this.unreadThreshold);
+    if (!child || this.busy) { return; }
+    if (!/^\d+$/.test(this.unreadThreshold) || days < 1 || days > 30) {
+      this.message = '请输入 1 至 30 天'; return;
+    }
+    const generation = this.dailyGeneration;
+    const body = new UnreadUpdate(); body.thresholdDays = days; body.expectedRevision = this.unreadReading.revision;
+    this.busy = true;
+    try {
+      const raw = await this.request('/v1/children/' + encodeURIComponent(child.id) + '/unread-reading',
+        http.RequestMethod.PUT, JSON.stringify(body));
+      if (!this.foreground || generation !== this.dailyGeneration) { return; }
+      this.unreadReading = JSON.parse(raw) as UnreadReading;
+      this.unreadThreshold = this.unreadReading.thresholdDays.toString(); this.unreadEditing = false;
+      this.message = '未读提醒阈值已保存';
+    } catch (e) {
+      if (generation === this.dailyGeneration) { this.message = '保存失败，请重新加载设置'; }
     } finally { this.busy = false; }
   }
 
@@ -2361,6 +2411,17 @@ export struct FormalDashboard {
         .onClick(() => { this.saveDailyLimit(true); })
       Button('重新加载设置').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
         .onClick(() => { this.loadDailyLimit(); })
+      Text('连续未读提醒').fontSize(18).fontWeight(FontWeight.Bold).fontColor(INK)
+      Text('已确认连续未读 ' + this.unreadReading.consecutiveDays.toString() + ' 天，离线未知日期不计入。').fontColor(MUTED)
+      Row({ space: 8 }) {
+        Button('3 天').enabled(!this.busy).onClick(() => { this.unreadThreshold = '3'; this.unreadEditing = true; })
+        Button('7 天').enabled(!this.busy).onClick(() => { this.unreadThreshold = '7'; this.unreadEditing = true; })
+        Button('14 天').enabled(!this.busy).onClick(() => { this.unreadThreshold = '14'; this.unreadEditing = true; })
+      }
+      TextInput({ text: this.unreadThreshold, placeholder: '输入 1 至 30 天' }).type(InputType.Number)
+        .enabled(!this.busy).onChange((value: string) => { this.unreadThreshold = value; this.unreadEditing = true; })
+      Button('保存未读提醒阈值').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+        .onClick(() => { this.saveUnreadReading(); })
     }.width('100%').padding(16).backgroundColor(Color.White).borderRadius(22)
   }
   @Builder

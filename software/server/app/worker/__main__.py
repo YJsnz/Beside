@@ -3,10 +3,12 @@ import argparse
 import os
 import signal
 import threading
+import time
 
 import psycopg
 
 from .notifications import deliver_one
+from ..family_interaction.unread_days import queue_due
 
 
 def main():
@@ -16,9 +18,13 @@ def main():
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
+    next_unread = 0.0
     while not stop.is_set():
         try:
             with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True, connect_timeout=3) as conn:
+                if time.monotonic() >= next_unread:
+                    queue_due(conn)
+                    next_unread = time.monotonic() + 60
                 status = deliver_one(conn)
         except (psycopg.Error, KeyError):
             status = "unavailable"

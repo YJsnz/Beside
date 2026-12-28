@@ -46,6 +46,11 @@ def open_notification(conn, role, token, notification_id):
         if not row or not recipient_authorized(cur, account, row["kind"], row["resource_id"], role):
             raise PermissionError()
         detail = {"kind": row["kind"], "resourceId": row["resource_id"]}
+        if row["kind"] == "unread_reading":
+            cur.execute("""SELECT r.consecutive_days,c.nickname FROM unread_reminders r
+                JOIN children c ON c.id=r.child_id WHERE r.id=%s""", (row["resource_id"],))
+            reminder = cur.fetchone()
+            detail["title"] = str(reminder["nickname"]) + " 已连续 " + str(reminder["consecutive_days"]) + " 天未阅读"
         if row["kind"] == "class_task":
             cur.execute("""SELECT p.manifest_bytes,v.rules FROM assignments a
                 JOIN enrollments e ON e.id=a.enrollment_id AND e.status='active'

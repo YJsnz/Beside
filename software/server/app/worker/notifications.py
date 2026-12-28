@@ -6,6 +6,15 @@ def recipient_authorized(cur, account, kind, resource, role=None):
     cur.execute("SELECT id FROM accounts WHERE id=%s AND disabled_at IS NULL FOR SHARE", (account,))
     if not cur.fetchone():
         return False
+    if kind == "unread_reading":
+        if role not in (None, "parent"):
+            return False
+        cur.execute("""SELECT 1 FROM unread_reminders r JOIN unread_reminder_recipients n ON n.reminder_id=r.id
+            JOIN child_access a ON a.child_id=r.child_id AND a.role='guardian'
+            JOIN family_members m ON m.id=a.member_id AND m.family_id=a.family_id AND m.ended_at IS NULL
+            WHERE r.id=%s AND n.account_id=%s AND m.account_id=%s FOR SHARE OF r,n,a,m""",
+            (resource, account, account))
+        return cur.fetchone() is not None
     if kind == "class_task":
         if role not in (None, "parent"):
             return False

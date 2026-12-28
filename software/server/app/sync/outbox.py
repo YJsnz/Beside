@@ -2,7 +2,7 @@
 import re
 import uuid
 
-KINDS = frozenset(("class_task", "discussion", "family_plan", "question", "permission"))
+KINDS = frozenset(("class_task", "discussion", "family_plan", "question", "permission", "unread_reading"))
 
 
 def queue_change(cur, account_id, kind, resource_id, operation="upsert"):
