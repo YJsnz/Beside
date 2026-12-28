@@ -258,6 +258,10 @@ class ClassroomFlowTests(unittest.TestCase):
             teacher_board = self.f.client.get("/v1/app/teacher/dashboard", headers=teacher).json()
             self.assertEqual(parent_board["children"][0]["questions"], 1)
             self.assertEqual(teacher_board["classes"][0]["tasks"][0]["completed"], 1)
+            self.assertEqual(teacher_board["classes"][0]["tasks"][0]["students"][0]["status"], "completed")
+            stranger = self.account("stranger", "teacher")
+            other_board = self.f.client.get("/v1/app/teacher/dashboard", headers=stranger).json()
+            self.assertEqual(other_board["classes"], [])
             selected = [manifest["segments"][-1]["segmentId"]]
             draft = {"classId": classroom, "packId": pack, "requestKey": "selected-task",
                      "segmentIds": selected, "childIds": [family["child_id"]], "dueDate": "2030-01-01"}
@@ -328,6 +332,10 @@ class ClassroomFlowTests(unittest.TestCase):
                                           (first.json()["taskId"],)).fetchall()
         self.assertEqual(assignments, [(children[0], 1)])
 
+        board = self.f.client.get("/v1/app/teacher/dashboard", headers=teacher).json()
+        task = next(t for t in board["classes"][0]["tasks"] if t["id"] == first.json()["taskId"])
+        self.assertEqual(task["students"], [{"childId": children[0], "nickname": "孩子甲", "status": "pending"}])
+        self.assertNotIn(children[1], str(task["students"]))
         task_id = first.json()["taskId"]
         path = "/v1/teacher/tasks/" + task_id + "/cancel"
         self.assertEqual(self.f.client.post(path, headers=parent).status_code, 401)

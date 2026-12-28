@@ -182,6 +182,25 @@ def dashboard(conn, application, token, now=None):
                               "reading": reading, "segmentIds": rules.get("segmentIds", []),
                               "dueDate": rules.get("dueDate"), "cancelled": True}
                              for i, rev, pack, rules, n, done, reading in cur.fetchall())
+                # Batch student details for the already-authorized task projection.
+                details = {(task["id"], task["revision"]): [] for task in tasks}
+                if details:
+                    cur.execute("""
+                        SELECT a.task_id,a.revision,c.id,c.nickname,a.status FROM assignments a
+                        JOIN children c ON c.id=a.child_id
+                        JOIN enrollments e ON e.id=a.enrollment_id AND e.status='active'
+                        JOIN class_grants g ON g.id=a.feedback_grant_id AND g.revoked_at IS NULL
+                        WHERE a.task_id=ANY(%s) AND a.class_id=%s
+                          AND (g.expires_at IS NULL OR g.expires_at>now())
+                          AND EXISTS (SELECT 1 FROM teaching h WHERE h.class_id=a.class_id
+                            AND h.account_id=%s AND h.ended_at IS NULL)
+                        ORDER BY c.nickname,c.id
+                    """, (list({task["id"] for task in tasks}), class_id, principal.account_id))
+                    for task_id, revision, child, nickname, status in cur.fetchall():
+                        if (task_id, revision) in details:
+                            details[(task_id, revision)].append({"childId": child, "nickname": nickname, "status": status})
+                for task in tasks:
+                    task["students"] = details[(task["id"], task["revision"])]
                 cur.execute("""SELECT e.id,c.nickname,e.status,c.id FROM enrollments e
                     JOIN children c ON c.id=e.child_id WHERE e.class_id=%s
                       AND e.status IN ('pending','active')

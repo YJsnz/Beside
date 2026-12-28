@@ -19,9 +19,10 @@ class Child {
   id: string = ''; nickname: string = ''; daysMs: number[] = []; questions: number = 0;
   recent: Recent[] = []; plans: Plan[] = [];
 }
+class StudentProgress { childId: string = ''; nickname: string = ''; status: string = ''; }
 class Task {
   id: string = ''; packId: string = ''; revision: number = 0; total: number = 0; completed: number = 0;
-  reading: number = 0; segmentIds: string[] = []; dueDate: string = ''; cancelled: boolean = false;
+  reading: number = 0; segmentIds: string[] = []; dueDate: string = ''; cancelled: boolean = false; students: StudentProgress[] = [];
 }
 class Classroom { id: string = ''; name: string = ''; tasks: Task[] = []; enrollments: Enrollment[] = []; }
 class Segment { id: string = ''; page: number = 0; text: string = ''; }
@@ -452,6 +453,12 @@ export struct FormalDashboard {
               Text('完成条件 · ' + t.segmentIds.length + ' 段全部读完' + (t.dueDate ? '　截止 ' + t.dueDate : ''))
                 .fontSize(13).fontColor(MUTED)
               Text('任务编号 ' + t.id).fontSize(12).fontColor(MUTED)
+              Text('个人进度').fontSize(14).fontWeight(FontWeight.Bold)
+              ForEach(t.students, (student: StudentProgress) => {
+                Text(student.nickname + ' · ' + (student.status === 'completed' ? '已完成' :
+                  student.status === 'reading' ? '阅读中' : '待阅读')).fontSize(13).fontColor(MUTED)
+              }, (student: StudentProgress) => student.childId + ':' + student.status)
+
               if (t.cancelled) { Text('已撤销 · 历史记录保留').fontColor(MUTED) }
               else if (this.cancelId === t.id) {
                 Text('撤销后停止设备领取此任务，已读记录保留。').fontSize(13).fontColor(MUTED)
@@ -466,7 +473,7 @@ export struct FormalDashboard {
           }.width('100%').padding(10).backgroundColor(TINT).borderRadius(10)
           }
         }, (t: Task) => t.id + ':' + t.revision + ':' + t.completed + ':' + t.reading + ':' + t.total +
-          ':' + this.taskFilter + ':' + this.detailId + ':' + this.cancelId + ':' + t.cancelled.toString())
+          ':' + this.taskFilter + ':' + this.detailId + ':' + this.cancelId + ':' + t.cancelled.toString() + ':' + JSON.stringify(t.students))
         if (this.data.classes[this.selected].tasks.length === 0) { Text('暂无已授权的任务统计') }
       }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 })
     }
