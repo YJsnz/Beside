@@ -9,6 +9,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .service import (discussion_candidates, open_discussion, list_discussions,
                       send_message, discussion_messages, mark_read)
+from .history import discussion_history
 from ..questions.answer_routes import _token, _error, HEADERS
 from ..plans.routes import _read_limited_body, _unique_object, _reject_constant
 
@@ -18,6 +19,21 @@ router = APIRouter()
 def _run(operation, *args):
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True, connect_timeout=2) as conn:
         return operation(conn, *args)
+
+
+@router.get("/v1/children/{child_id}/discussion-history")
+async def history(child_id: str, request: Request):
+    try:
+        token = _token(request)
+        query = request.query_params.multi_items()
+        params = dict(query)
+        if len(params) != len(query) or not {"from", "to"} <= set(params) or set(params) - {"from", "to", "before"}:
+            raise ValueError()
+        result = await run_in_threadpool(_run, discussion_history, token, child_id,
+                                         params["from"], params["to"], params.get("before"))
+        return JSONResponse(result, headers=HEADERS)
+    except Exception as exc:
+        return _error(exc)
 
 
 @router.get("/v1/app/parent/discussion-candidates")
