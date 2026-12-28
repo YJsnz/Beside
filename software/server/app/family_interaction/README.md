@@ -16,6 +16,25 @@
 服务重新核对孩子关系、班级授权、任务状态和书包版本，拒绝范围外页段与额外文本。
 撤权或取消任务后不再展示或接受选择。选择按监护人和任务分配分别保存。
 
+## 朗读摘要和短录音
+
+设备凭据可向 `PUT /v1/device/profiles/{profile}/reading-practice/{session}/{segment}/summary`
+提交完成度、文字速率、关键词、低置信范围、重读及停顿次数。服务核对当前孩子、
+任务页段和书版，摘要不包含音频。监护人通过
+`GET /v1/children/{child}/reading-practice/reports` 查看摘要和本人授权状态。
+
+监护人对具体会话页段通过 `POST /v1/children/{child}/reading-practice/{session}/consents`
+提交 `segmentId`，可选 `maxSeconds` 默认为 10，范围为 1–10 秒。
+设备通过 `GET /v1/device/profiles/{profile}/reading-practice/consents` 获取待采集授权，
+再向同一路径下的 `/{id}/audio` 上传 16 kHz 单声道 16 位 PCM WAV。
+服务限制文件大小和实际帧数，存储时去除附加元数据。
+监护人通过 `GET /v1/children/{child}/reading-practice/consents/{id}/audio` 获取音频，
+通过同一路径去掉 `/audio` 并使用 DELETE 撤回。撤回立即清除音频并拒绝后续访问。
+关系或班级授权失效时同样拒绝访问。录音只可在获得单独授权后采集。
+
+当前隔离实现使用 PostgreSQL 私有字段保存短片段。生产部署需配置数据库加密、
+备份保留与清除策略，并通过 HTTPS 访问。设备录音采集及家长播放界面需另行联调。
+
 ## 亲子脚本
 
 监护人通过 `POST /v1/children/{child_id}/family-reading/script` 提交
