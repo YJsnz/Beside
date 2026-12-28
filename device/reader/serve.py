@@ -49,6 +49,7 @@ from .sync.replica import SyncReplica
 from .sync.book_tags import SyncedBookTags
 from .sync.reminders import ReminderInbox
 from .sync.idle_reminders import IdleReminders
+from .sync.history_encouragement import EncouragementClient, IdleEncouragements
 
 
 def device_token():
@@ -266,7 +267,7 @@ def prepare_authorized_packs(settings, token_provider):
 
 def run_session(runtime, nfc, recognizer, monitor_factory, stop, *, child_id=None,
                 dynamic_client=None, follow_microphone=None, commands=None, speak_source=None,
-                idle_reminders=None,
+                idle_reminders=None, idle_encouragements=None,
                 on_status=lambda *_: None):
     """Own the reader loop. Only status codes, never questions or UIDs, leave it."""
     def announce_source(label, *, initial=False):
@@ -349,6 +350,9 @@ def run_session(runtime, nfc, recognizer, monitor_factory, stop, *, child_id=Non
             if idle_reminders is not None and runtime.modes is None and runtime.source_label is None:
                 if idle_reminders.tick(runtime.child_id, idle=True):
                     on_status("reminder", "processed")
+            if idle_encouragements is not None and runtime.modes is None and runtime.source_label is None:
+                if idle_encouragements.tick(runtime.child_id, idle=True):
+                    on_status("encouragement", "processed")
             if not count:
                 stop.wait(.01)
     finally:
@@ -417,6 +421,7 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
             answer_player_factory=answer_player, source_access=access)
         nfc = RetryingNfc(Pn532Reader(device=settings.i2c_device, addr=settings.i2c_address), on_status=on_status)
         reminders = None
+        encouragements = None
         receipt_path = settings.state_dir / "reminder-receipts.sqlite3"
         if settings.sync_interval_seconds is not None and tts is not None:
             inbox = ReminderInbox(receipt_path, replica)
@@ -431,6 +436,10 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
 
             reminders = IdleReminders(inbox, access,
                 lambda: bool(AuthorizedJournalView(journal, access).pending(1)), play_reminder)
+            encouragements = IdleEncouragements(settings.state_dir / "encouragement-receipts.sqlite3",
+                settings.scope, access, EncouragementClient(settings.api_url, device_token),
+                lambda text: play_source_prompt(tts, text, device=settings.audio_output, output_factory=output_factory))
+            stack.callback(encouragements.close)
 
         if settings.sync_interval_seconds is not None:
             sync_stop = threading.Event()
@@ -467,6 +476,7 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
         run_session(runtime, nfc, recognizer, monitor_factory, stop, child_id=settings.child_id,
             dynamic_client=dynamic, follow_microphone=AlsaStreamingInput(settings.audio_input),
             idle_reminders=reminders,
+            idle_encouragements=encouragements,
             speak_source=(lambda text: play_source_prompt(tts, text, device=settings.audio_output,
                            output_factory=output_factory)) if tts is not None else None,
             commands=commands, on_status=on_status)
