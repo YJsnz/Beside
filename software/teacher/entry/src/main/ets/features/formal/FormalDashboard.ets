@@ -21,7 +21,7 @@ class Child {
 }
 class Task {
   id: string = ''; packId: string = ''; revision: number = 0; total: number = 0; completed: number = 0;
-  reading: number = 0; segmentIds: string[] = []; dueDate: string = '';
+  reading: number = 0; segmentIds: string[] = []; dueDate: string = ''; cancelled: boolean = false;
 }
 class Classroom { id: string = ''; name: string = ''; tasks: Task[] = []; enrollments: Enrollment[] = []; }
 class Segment { id: string = ''; page: number = 0; text: string = ''; }
@@ -53,6 +53,7 @@ export struct FormalDashboard {
   @State confirm: boolean = false;
   @State taskFilter: number = 0;
   @State detailId: string = '';
+  @State cancelId: string = '';
   @State className: string = '';
   @State inviteCode: string = '';
   @State inviteClassId: string = '';
@@ -220,6 +221,16 @@ export struct FormalDashboard {
         (now.getMonth() + 1).toString().padStart(2, '0') + '-' + now.getDate().toString().padStart(2, '0');
     }
     this.confirm = true;
+  }
+  async cancelTask(id: string): Promise<void> {
+    if (this.busy || this.cancelId !== id) { return; }
+    this.busy = true; this.message = '';
+    try {
+      await this.request('/v1/teacher/tasks/' + encodeURIComponent(id) + '/cancel', http.RequestMethod.POST);
+      this.cancelId = ''; this.message = '任务已撤销';
+      try { await this.refresh(); } catch (e) { this.message = '任务已撤销，请稍后刷新'; }
+    } catch (e) { this.message = e instanceof Error ? e.message : '撤销失败，请重试'; }
+    finally { this.busy = false; }
   }
   async submit(): Promise<void> {
     if (this.busy || !this.confirm) { return; }
@@ -441,11 +452,21 @@ export struct FormalDashboard {
               Text('完成条件 · ' + t.segmentIds.length + ' 段全部读完' + (t.dueDate ? '　截止 ' + t.dueDate : ''))
                 .fontSize(13).fontColor(MUTED)
               Text('任务编号 ' + t.id).fontSize(12).fontColor(MUTED)
+              if (t.cancelled) { Text('已撤销 · 历史记录保留').fontColor(MUTED) }
+              else if (this.cancelId === t.id) {
+                Text('撤销后停止设备领取此任务，已读记录保留。').fontSize(13).fontColor(MUTED)
+                Button('确认撤销').enabled(!this.busy).onClick(() => { this.cancelTask(t.id); })
+                Button('返回').enabled(!this.busy).onClick(() => { this.cancelId = ''; })
+              } else {
+                Button('撤销任务').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+                  .onClick(() => { this.cancelId = t.id; })
+              }
+
             }
           }.width('100%').padding(10).backgroundColor(TINT).borderRadius(10)
           }
         }, (t: Task) => t.id + ':' + t.revision + ':' + t.completed + ':' + t.reading + ':' + t.total +
-          ':' + this.taskFilter + ':' + this.detailId)
+          ':' + this.taskFilter + ':' + this.detailId + ':' + this.cancelId + ':' + t.cancelled.toString())
         if (this.data.classes[this.selected].tasks.length === 0) { Text('暂无已授权的任务统计') }
       }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 })
     }

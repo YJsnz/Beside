@@ -6,7 +6,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from .service import publish_task, TaskDenied, TaskConflict, DashboardUnauthorized
+from .service import publish_task, cancel_task, TaskDenied, TaskConflict, DashboardUnauthorized
 from ..plans.routes import _read_limited_body, _BodyTooLarge, _unique_object, _reject_constant
 import json
 
@@ -42,6 +42,28 @@ async def post_task(request: Request):
         return JSONResponse({"detail": "forbidden"}, 403, headers=headers)
     except TaskConflict:
         return JSONResponse({"detail": "conflict"}, 409, headers=headers)
+    except Exception:
+        return JSONResponse({"detail": "service unavailable"}, 503, headers=headers)
+    return JSONResponse(result, headers=headers)
+
+
+@router.post("/v1/teacher/tasks/{task_id}/cancel")
+async def post_cancel_task(task_id: str, request: Request):
+    parts = request.headers.get("authorization", "").split()
+    headers = {"Cache-Control": "no-store"}
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return JSONResponse({"detail": "unauthorized"}, 401, headers=headers)
+    def operation():
+        with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True, connect_timeout=2) as conn:
+            return cancel_task(conn, parts[1], task_id)
+    try:
+        result = await run_in_threadpool(operation)
+    except ValueError:
+        return JSONResponse({"detail": "invalid request"}, 400, headers=headers)
+    except DashboardUnauthorized:
+        return JSONResponse({"detail": "unauthorized"}, 401, headers=headers)
+    except TaskDenied:
+        return JSONResponse({"detail": "forbidden"}, 403, headers=headers)
     except Exception:
         return JSONResponse({"detail": "service unavailable"}, 503, headers=headers)
     return JSONResponse(result, headers=headers)

@@ -112,3 +112,25 @@ def publish_task(conn, token, class_id, pack_id, request_key, segment_ids=None, 
         cur.execute("""INSERT INTO class_task_requests(account_id,request_key,fingerprint,task_id)
                        VALUES (%s,%s,%s,%s)""", (principal.account_id, request_key, fingerprint, task))
         return {"taskId": task, "revision": 1}
+
+
+def cancel_task(conn, token, task_id):
+    if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", task_id):
+        raise ValueError("invalid task")
+    with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        principal = authenticate_session(conn, "teacher", token)
+        if principal is None:
+            raise DashboardUnauthorized()
+        cur.execute("SELECT id FROM accounts WHERE id=%s FOR SHARE", (principal.account_id,))
+        cur.execute("SELECT id FROM app_sessions WHERE id=%s FOR SHARE", (principal.session_id,))
+        if authenticate_session(conn, "teacher", token) != principal:
+            raise DashboardUnauthorized()
+        cur.execute("""SELECT t.id,t.cancelled_at FROM tasks t JOIN teaching h ON h.class_id=t.class_id
+                       WHERE t.id=%s AND h.account_id=%s AND h.ended_at IS NULL
+                       FOR UPDATE OF t FOR SHARE OF h""", (task_id, principal.account_id))
+        task = cur.fetchone()
+        if task is None:
+            raise TaskDenied()
+        if task["cancelled_at"] is None:
+            cur.execute("UPDATE tasks SET cancelled_at=now() WHERE id=%s", (task_id,))
+        return {"taskId": task_id, "status": "cancelled"}

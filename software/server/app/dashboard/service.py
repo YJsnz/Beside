@@ -164,6 +164,24 @@ def dashboard(conn, application, token, now=None):
                 tasks = [{"id": i, "revision": rev, "packId": pack, "total": n, "completed": done,
                           "reading": reading, "segmentIds": rules.get("segmentIds", []),
                           "dueDate": rules.get("dueDate")} for i, rev, pack, rules, n, done, reading in cur.fetchall()]
+                cur.execute("""
+                    SELECT a.task_id,a.revision,r.pack_id,r.rules,count(*),
+                           count(*) FILTER (WHERE a.status='completed'),
+                           count(*) FILTER (WHERE a.status='reading')
+                    FROM assignments a JOIN tasks t ON t.id=a.task_id AND t.cancelled_at IS NOT NULL
+                    JOIN task_revisions r ON r.task_id=a.task_id AND r.revision=a.revision
+                    JOIN enrollments e ON e.id=a.enrollment_id AND e.status='active'
+                    JOIN class_grants g ON g.id=a.feedback_grant_id AND g.revoked_at IS NULL
+                    WHERE a.class_id=%s AND (g.expires_at IS NULL OR g.expires_at>now())
+                      AND EXISTS (SELECT 1 FROM teaching h WHERE h.class_id=a.class_id
+                        AND h.account_id=%s AND h.ended_at IS NULL)
+                    GROUP BY a.task_id,a.revision,r.pack_id,r.rules
+                    ORDER BY a.task_id,a.revision DESC LIMIT 100
+                """, (class_id, principal.account_id))
+                tasks.extend({"id": i, "revision": rev, "packId": pack, "total": n, "completed": done,
+                              "reading": reading, "segmentIds": rules.get("segmentIds", []),
+                              "dueDate": rules.get("dueDate"), "cancelled": True}
+                             for i, rev, pack, rules, n, done, reading in cur.fetchall())
                 cur.execute("""SELECT e.id,c.nickname,e.status,c.id FROM enrollments e
                     JOIN children c ON c.id=e.child_id WHERE e.class_id=%s
                       AND e.status IN ('pending','active')

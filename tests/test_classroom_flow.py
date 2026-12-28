@@ -276,6 +276,14 @@ class ClassroomFlowTests(unittest.TestCase):
                 self.assertEqual(grants[0].segment_ids, tuple(selected))
             finally:
                 replica.close()
+            cancel = self.f.client.post("/v1/teacher/tasks/" + result.json()["taskId"] + "/cancel", headers=teacher)
+            self.assertEqual(cancel.status_code, 200, cancel.text)
+            replica = SyncReplica(root / "selected.sqlite", scope=device["binding_id"])
+            try:
+                ChangePullClient("https://example.invalid", lambda: device["device_token"], transport=transport).pull_once(replica)
+                self.assertEqual(ReplicaReaderAccess(replica).grants(), ())
+            finally:
+                replica.close()
 
     def test_selected_students_get_one_assignment_on_retry(self):
         import json
@@ -319,3 +327,20 @@ class ClassroomFlowTests(unittest.TestCase):
         assignments = self.f.conn.execute("SELECT child_id,revision FROM assignments WHERE task_id=%s",
                                           (first.json()["taskId"],)).fetchall()
         self.assertEqual(assignments, [(children[0], 1)])
+
+        task_id = first.json()["taskId"]
+        path = "/v1/teacher/tasks/" + task_id + "/cancel"
+        self.assertEqual(self.f.client.post(path, headers=parent).status_code, 401)
+        other = self.account("other", "teacher")
+        self.assertEqual(self.f.client.post(path, headers=other).status_code, 403)
+        cancelled = self.f.client.post(path, headers=teacher)
+        self.assertEqual(cancelled.status_code, 200, cancelled.text)
+        self.assertEqual(self.f.client.post(path, headers=teacher).json(), cancelled.json())
+        self.assertIsNotNone(self.f.conn.execute("SELECT cancelled_at FROM tasks WHERE id=%s", (task_id,)).fetchone()[0])
+        self.assertEqual(self.f.conn.execute("SELECT count(*) FROM teaching_progress WHERE task_id=%s",
+                                              (task_id,)).fetchone()[0], 0)
+        board = self.f.client.get("/v1/app/teacher/dashboard", headers=teacher)
+        self.assertEqual(board.status_code, 200, board.text)
+        self.assertTrue(board.json()["classes"][0]["tasks"][0]["cancelled"])
+        self.assertEqual(self.f.conn.execute("SELECT count(*) FROM assignments WHERE task_id=%s",
+                                              (task_id,)).fetchone()[0], 1)
