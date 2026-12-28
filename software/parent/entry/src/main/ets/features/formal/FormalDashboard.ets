@@ -5,6 +5,7 @@ import { StoredSession, readSession, saveSession, clearSession } from '../../ser
 import { buildPlanBody, localPlanDate, validPlanRange } from './PlanDates';
 import { selectionIndex, sameTimelineChild } from './Selection';
 import { shiftWeek, categoryName, trendText, percentText } from './WeekComparison';
+import { AssistantPosition, captureAssistantPosition, restoreAssistantPosition } from './AssistantPosition';
 function validEndpoint(url: string): boolean {
   return /^https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?$/.test(url) ||
     /^http:\/\/(127\.0\.0\.1|localhost)(:[0-9]+)?$/.test(url);
@@ -205,6 +206,11 @@ export struct FormalDashboard {
   private weeklyGeneration: number = 0;
   @State assistantSessions: AssistantSession[] = [];
   @State assistantId: string = '';
+  @State assistantDetail: number = 0;
+  private assistantScroller: Scroller = new Scroller();
+  private pageScroller: Scroller = new Scroller();
+  private assistantPosition: AssistantPosition | null = null;
+  private assistantRestorePending: boolean = false;
   @State assistantTurns: AssistantTurn[] = [];
   @State assistantDraft: string = '';
   @State assistantPack: string = '';
@@ -600,6 +606,38 @@ export struct FormalDashboard {
     this.assistantSessions = []; this.assistantId = ''; this.assistantTurns = [];
     this.assistantDraft = ''; this.assistantPack = ''; this.assistantPending = ''; this.assistantChoosePack = false;
     this.assistantPendingBody = ''; this.assistantPendingPack = '';
+    this.assistantDetail = 0; this.assistantPosition = null; this.assistantRestorePending = false;
+  }
+
+  openAssistantDetail(turn: AssistantTurn): void {
+    if (!this.assistantId || this.assistantPending || turn.sequence < 1) { return; }
+    this.assistantPosition = captureAssistantPosition(this.assistantId, turn.sequence,
+      this.assistantScroller.currentOffset().yOffset, this.assistantDraft, this.assistantPack,
+      this.pageScroller.currentOffset().yOffset);
+    this.assistantDetail = turn.sequence;
+  }
+
+  returnAssistantList(): void {
+    const position = restoreAssistantPosition(this.assistantPosition, this.assistantId);
+    if (position) {
+      this.assistantDraft = position.draft; this.assistantPack = position.packId;
+      this.assistantRestorePending = true;
+    }
+    this.assistantDetail = 0;
+  }
+
+  restoreAssistantScroll(): void {
+    if (!this.assistantRestorePending) { return; }
+    const position = restoreAssistantPosition(this.assistantPosition, this.assistantId);
+    this.assistantRestorePending = false;
+    if (position) {
+      setTimeout(() => {
+        if (!this.assistantDetail && this.assistantId === position.sessionId) {
+          this.assistantScroller.scrollTo({ xOffset: 0, yOffset: position.offset, animation: false });
+          this.pageScroller.scrollTo({ xOffset: 0, yOffset: position.pageOffset, animation: false });
+        }
+      }, 100);
+    }
   }
 
   applyAssistantContext(result: AssistantContext): void {
@@ -653,6 +691,7 @@ export struct FormalDashboard {
       if (!result.id || !Array.isArray(result.turns)) { throw new Error('会话格式错误'); }
       if (!this.foreground || generation !== this.assistantGeneration ||
         !sameTimelineChild(this.active, this.data.children[this.selected]?.id || '', child.id)) { return; }
+      this.assistantDetail = 0; this.assistantPosition = null; this.assistantRestorePending = false;
       this.assistantDraft = ''; this.assistantPack = ''; this.applyAssistantContext(result);
       if (!id) {
         const entry = new AssistantSession(); entry.id = result.id; entry.createdAt = '新会话';
@@ -1485,16 +1524,27 @@ export struct FormalDashboard {
           .onClick(() => { this.assistantOpen(s.id); })
       }, (s: AssistantSession) => s.id + ':' + (this.assistantId === s.id).toString())
       if (this.assistantId) {
-        Scroll() {
+        if (this.assistantDetail) {
+          Button('返回对话列表').backgroundColor(TINT).fontColor(ACCENT).onClick(() => { this.returnAssistantList(); })
+          ForEach(this.assistantTurns.filter((t: AssistantTurn) => t.sequence === this.assistantDetail), (t: AssistantTurn) => {
+            Column({ space: 8 }) {
+              Text('第 ' + t.sequence + ' 轮 · ' + (t.speaker === 'user' ? '家长' : '阅读助手')).fontColor(ACCENT)
+              Text(t.body).fontSize(16).fontColor(INK).width('100%')
+            }.width('100%').padding(12).backgroundColor(Color.White).borderRadius(12)
+          }, (t: AssistantTurn) => t.sequence.toString())
+        } else {
+        Scroll(this.assistantScroller) {
           Column({ space: 8 }) {
             ForEach(this.assistantTurns, (t: AssistantTurn) => {
               Column({ space: 4 }) {
                 Text(t.speaker === 'user' ? '家长' : '阅读助手').fontSize(12).fontColor(ACCENT)
                 Text(t.body).fontSize(15).fontColor(INK).width('100%')
+                Button('查看本轮详情').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.assistantPending)
+                  .onClick(() => { this.openAssistantDetail(t); })
               }.width('100%').padding(10).backgroundColor(t.speaker === 'user' ? TINT : Color.White).borderRadius(12)
             }, (t: AssistantTurn) => t.sequence.toString())
           }.width('100%')
-        }.height(280).width('100%').scrollBar(BarState.Auto)
+        }.height(280).width('100%').scrollBar(BarState.Auto).onAppear(() => { this.restoreAssistantScroll(); })
         Button(this.assistantChoosePack ? '收起绘本' : '选择绘本 · ' +
           (this.assistantPack ? this.packTitle(this.assistantPack) : '沿用上文'))
           .backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy && !this.assistantPending)
@@ -1517,6 +1567,7 @@ export struct FormalDashboard {
           Text('问题已保存，回答尚未确认。恢复网络后可重试或取消。').fontSize(13).fontColor(MUTED)
           Button('取消待答问题并编辑草稿').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
             .onClick(() => { this.assistantCancel(); })
+        }
         }
       }
     }.width('100%').padding(12)
@@ -1771,7 +1822,7 @@ export struct FormalDashboard {
           this.onClose();
         })
       }.padding(16).width('100%').backgroundColor(Color.White)
-      Scroll() {
+      Scroll(this.pageScroller) {
         Column({ space: 12 }) {
           this.Banner()
           if (this.message) { Text(this.message).fontSize(14).fontColor('#865017').width('100%') }
