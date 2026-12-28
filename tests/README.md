@@ -1,5 +1,13 @@
 # 跨端验收计划
 
+## P0 正式链路回归
+
+`test_p0_formal_closure` 使用隔离 PostgreSQL schema、正式 HTTP 路由和合成书包。教师登录并发布后，设备领取授权和校验资源，通过正式阅读器处理模拟语音提问、续读并上传事件，再核对家长和教师看板。默认使用进程内 HTTP 传输。另测撤权后设备移除授权。
+
+在项目根目录安装服务端测试依赖，设置 `BESIDE_TEST_DATABASE_URL` 为允许创建隔离 schema 的测试数据库连接串，并将项目根目录、`software/server` 和 `tests` 加入 `PYTHONPATH`。运行 `python -B -m unittest test_p0_formal_closure -v`。测试会创建和清理独立 schema。
+
+如需 K1 真机协议联调，安装 `uvicorn` 和 `cryptography`，确认 SSH 别名可登录并支持回环转发，再设置 `BESIDE_P0_K1_SSH=k1` 执行同一命令。脚本将当前 Git 提交的源码解包至板端临时目录，使用临时受信证书和 SSH 转发访问测试服务，结束后清理。板端使用模拟卡片、语音输入和音频输出，不能替代实体外设或鸿蒙页面操作验收。测试会占用本机及板端的 18767 端口。
+
 在项目根目录用 Python 3.10 或更高版本运行 `python tests/check_todo.py`，核对[任务清单](../TODO.md)的编号、需求覆盖、勾选和验证记录。运行 `python tests/check_layout.py` 检查目录、文档链接及演示包。两项检查只使用标准库，不能代替业务或真机验收。
 
 [开发顺序](../docs/project-layout.md) · [需求验收](../docs/requirements.md) · [设备联调脚本](../lab/scenarios/README.md) · [数据库测试](../lab/database/check_core.sql)

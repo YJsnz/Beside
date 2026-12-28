@@ -1,0 +1,134 @@
+"""正式业务链路回归。使用隔离 PostgreSQL、合成书包和模拟播放。"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+from urllib.parse import urlsplit
+import zipfile
+
+import test_published_manifest_access as fixtures
+from test_question_sync import FakeResponse
+from content.storypack.compiler.build_sample import build_sample
+from device.reader.sync.change_pull import ChangePullClient
+from device.reader.sync.replica import SyncReplica
+from device.reader.sync.reader_access import ReplicaReaderAccess
+from device.reader.library.free_prepare import FreePackPreparer
+from device.reader.library.asset_download import AssetDownloader
+from device.reader.library.pack_client import PackManifestClient
+from device.reader.library.installer import PackInstaller
+from device.reader.sync.reading_journal import ReadingJournal
+from device.reader.sync.authorized_journal import AuthorizedJournalView
+from device.reader.sync.https_client import ReadingHttpsClient
+
+
+@unittest.skipUnless(fixtures.SERVER_AVAILABLE and os.getenv("BESIDE_TEST_DATABASE_URL"), "需要隔离 PostgreSQL")
+class FormalClosureTests(unittest.TestCase):
+    def setUp(self):
+        self.f = fixtures.PublishedManifestIntegrationTests()
+        self.f.setUp()
+        self.addCleanup(self.f.doCleanups)
+        for migration in sorted(fixtures.DB_DIR.glob("*.sql")):
+            if migration.name not in fixtures.MIGRATIONS:
+                self.f.conn.execute(migration.read_text(encoding="utf8"))
+
+    def test_teacher_to_reader_to_dashboards(self):
+        from app.auth.passwords import hash_password
+        f = self.f
+        ctx = f._setup_context()
+        db = f.conn
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        archive = root / "sample.zip"
+        build_sample(output_path=archive)
+        assets = root / "assets"
+        assets.mkdir()
+        with zipfile.ZipFile(archive) as z:
+            manifest = json.loads(z.read("manifest.json"))
+            for asset in manifest["assets"]:
+                (assets / asset["sha256"]).write_bytes(z.read(asset["path"]))
+        pack, _ = f._insert_pack(manifest=manifest)
+        from app.ai.reader_qa.reviewed_knowledge import publish_reviewed_knowledge
+        first = manifest["segments"][0]
+        publish_reviewed_knowledge(db, entry_id="p0-reviewed", pack_id=pack,
+            segment_id=first["segmentId"], segment_text=first["text"], quote="水面上",
+            answer="纸船落在水面上。", questions=["纸船落在哪里"], review_reference="p0-test-review")
+        env = patch.dict(os.environ, {"BESIDE_ASSET_STORE": str(assets)})
+        env.start()
+        self.addCleanup(env.stop)
+        from datetime import datetime, timedelta, timezone
+        password = hash_password("test-password")
+        for account, role in [("parent-test", "parent"), ("teacher-test", "teacher")]:
+            db.execute("INSERT INTO accounts(id,auth_subject) VALUES (%s,%s)", (account, account))
+            db.execute("""INSERT INTO account_password_credentials
+                (id,account_id,algorithm,iterations,salt,password_digest)
+                VALUES (%s,%s,'pbkdf2_sha256',600000,%s,%s)""",
+                (account, account, password.salt, password.password_digest))
+        db.execute("INSERT INTO family_members(id,family_id,account_id) VALUES ('member-test',%s,'parent-test')",
+                   (ctx["family_id"],))
+        db.execute("INSERT INTO child_access VALUES ('member-test',%s,%s,'guardian')",
+                   (ctx["child_id"], ctx["family_id"]))
+        db.execute("INSERT INTO classrooms(id,name) VALUES ('class-test','测试班')")
+        db.execute("INSERT INTO teaching(id,account_id,class_id,role) VALUES ('teach-test','teacher-test','class-test','lead')")
+        db.execute("INSERT INTO enrollments VALUES ('en-test',%s,'class-test','active')", (ctx["child_id"],))
+        db.execute("""INSERT INTO class_grants(id,enrollment_id,child_id,class_id,purpose,given_by)
+            VALUES ('grant-test','en-test',%s,'class-test','task_feedback','parent-test')""", (ctx["child_id"],))
+        def login(role):
+            r = f.client.post("/v1/auth/" + role + "/login",
+                json={"auth_subject": role + "-test", "password": "test-password"})
+            self.assertEqual(r.status_code, 200, r.text)
+            return {"Authorization": "Bearer " + r.json()["token"]}
+        parent, teacher = login("parent"), login("teacher")
+        body = {"classId": "class-test", "packId": pack, "requestKey": "closure-test"}
+        r = f.client.post("/v1/teacher/tasks", headers=teacher, json=body)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(f.client.post("/v1/teacher/tasks", headers=teacher, json=body).json(), r.json())
+        if os.getenv("BESIDE_P0_K1_SSH"):
+            from p0_board_transport import run_board_probe
+            run_board_probe(os.environ["BESIDE_P0_K1_SSH"], root, ctx, manifest)
+            report = f.client.get("/v1/app/parent/dashboard", headers=parent).json()
+            board = f.client.get("/v1/app/teacher/dashboard", headers=teacher).json()
+            self.assertEqual(report["children"][0]["questions"], 1)
+            self.assertEqual(board["classes"][0]["tasks"][0]["completed"], 1)
+            db.execute("UPDATE class_grants SET revoked_at=now() WHERE id='grant-test'")
+            return
+        def transport(method, url, headers, body, timeout):
+            u = urlsplit(url)
+            path = u.path + ("?" + u.query if u.query else "")
+            response = f.client.request(method, path, headers=headers, content=body)
+            return FakeResponse(response.status_code, response.content, response.headers)
+        base = "https://example.invalid"
+        token = lambda: ctx["token"]
+        replica = SyncReplica(root / "replica.sqlite", scope=ctx["binding_id"])
+        self.addCleanup(replica.close)
+        pull = ChangePullClient(base, token, transport=transport)
+        pull.pull_once(replica)
+        access = ReplicaReaderAccess(replica)
+        grants = access.grants()
+        self.assertEqual(len(grants), 1)
+        binding = grants[0].binding
+        self.assertIsNotNone(binding.assignment_id)
+        preparer = FreePackPreparer(PackManifestClient(base, token, transport=transport),
+            AssetDownloader(base, token, transport=transport), PackInstaller(root / "library"),
+            root / "cache", voice_id=manifest["narrationId"], temp_dir=root)
+        installed = preparer.prepare(binding)
+        self.assertEqual(installed.manifest, manifest)
+        journal = ReadingJournal(root / "journal.sqlite")
+        self.addCleanup(journal.close)
+        from hardware.reading_scenario import read_assignment
+        read_assignment(root, binding, grants[0], access, journal)
+        view = AuthorizedJournalView(journal, access)
+        uploader = ReadingHttpsClient(base, token, transport=transport)
+        while view.pending():
+            result = uploader.sync_once(view)
+            self.assertTrue(result.acknowledged, result.outcomes)
+        report = f.client.get("/v1/app/parent/dashboard", headers=parent).json()
+        board = f.client.get("/v1/app/teacher/dashboard", headers=teacher).json()
+        self.assertEqual(report["children"][0]["questions"], 1)
+        self.assertEqual(board["classes"][0]["tasks"][0]["completed"], 1)
+        db.execute("UPDATE class_grants SET revoked_at=now() WHERE id='grant-test'")
+        pull.pull_once(replica)
+        self.assertEqual(access.grants(), ())
