@@ -6,6 +6,15 @@
 
 **验收目标**　未获许可时不返回录音或播放地址。
 
+## 每日阅读提醒上限
+
+监护人通过 `GET /v1/children/{child}/daily-reading-limit` 查看设置和当日有效阅读时长，
+通过同一路径 PUT 提交 `limitMinutes`、`timeZone`、`expectedRevision`。
+上限可为 1–1440 分钟或 null 以关闭提醒。重复保存相同设置可重试，过期修改返回冲突。
+设备通过 `GET /v1/device/profiles/{profile}/daily-reading-limit` 获取对应孩子设置。
+服务按有效进度累计值的增量统计，忽略提问和覆盖事件。跨午夜的增量归入事件发生日，
+因此未同步或跨午夜的进度存在短时偏差。上限只用于提醒，不锁定阅读。
+
 ## 家庭语音分享
 
 监护人通过 `GET /v1/children/{child}/family-voice/grants` 查看当前接收成员及分用途许可，
