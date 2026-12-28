@@ -193,7 +193,7 @@
 ## M1.1 无班级的家庭阅读
 
 - [x] APP-01 家长 · 还原原型首页、绘本库与周报 → 独立 HAP 构建，验证任务、阅读状态、书目操作、统计与离线提示。
-- [ ] APP-02 教师 · 还原发布、看板和动态 → 独立 HAP 构建，验证白名单限制、发布确认和完成统计。
+- [x] APP-02 教师 · 还原发布、看板和动态 → 独立 HAP 构建，验证白名单限制、发布确认和完成统计。
 - [x] APP-03 联调 · 隔离演示任务和设备事件 → 验证角色限制、发布、扫码、问答、阅读结束、重复事件与双端汇总。
 - [ ] APP-04 真机 · 双鸿蒙应用与 K1 Mini 联调 → 双端安装启动并实测发布、实卡开读、语音互动、周报与看板更新。
 
@@ -339,7 +339,7 @@
 
 ### CLASS 教学关系
 
-- [ ] CLASS-01 教师 · 建立独立鸿蒙工程 → 可单独构建安装，应用标识与家长端不同。
+- [x] CLASS-01 教师 · 建立独立鸿蒙工程 → 可单独构建安装，应用标识与家长端不同。
 - [ ] CLASS-02 服务 · 核实教师身份 → 未获资格不能建班，教师资格不自动授予内容审核权。
 - [ ] CLASS-03 教师 · 建班并签发限时班码 → 过期或停用的班码不能发起新申请。
 - [ ] CLASS-04 教师 · 邀请任课教师 → 只获得被邀请班级的权限，离任立即停止访问。
@@ -899,6 +899,8 @@
 | 2026-12-28 | APP-03 | Windows | 开发机与 K1 Mini Ubuntu 隔离目录均执行 test_app_bridge、test_full_reading_check 共 13 项通过，覆盖权限、幂等、版本切换、计时、周汇总和补传。真机刷卡另验。 |
 | 2026-12-28 | SYS-06 | Windows | DevEco hvigor assembleHap 独立构建，无旧工程路径或依赖，hdc install 与 aa start 在 API 26 模拟器通过。 |
 | 2026-12-28 | APP-01 | Windows | node --experimental-strip-types --test software/parent/tests/demo-state.test.mjs 三项通过，模拟器核对书库、模拟扫码提问结束、周报及真机任务离线只读提示。 |
+| 2026-12-28 | CLASS-01 | Windows | DevEco hvigor assembleHap 独立构建，hdc install 与 aa start 验证 com.beside.teacher 和 com.beside.parent 共存。 |
+| 2026-12-28 | APP-02 | Windows | node --test software/teacher/tests/service.test.cjs 三项通过，模拟器验证受限书目、发布确认、班级统计及真机模式发布到一个家庭。 |
 
 ## 首次推送的提交编号对照
 

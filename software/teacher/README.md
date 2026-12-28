@@ -49,3 +49,27 @@
 - 修改生成新修订和影响预览。已开始的记录保留原版本，教师可决定是否补发。未发布草稿可直接删除，已发布任务的删除会撤销后续分发并保留必要历史。
 - 提醒发送前重新检查是否已完成、是否重复和最近同步时间。展示待送达、已送达、过期等状态。离线设备重连先补传阅读，再决定是否播放。
 - 共读素材始终通过引用展示。编排后若来源撤回，预览和班级展示均移除内容，提醒老师替换。公开展示与个人答疑使用不同查询和权限。
+
+## 当前可运行工程
+
+本目录可独立使用 DevEco Studio 打开，应用标识为 `com.beside.teacher`。CLASS-01 提供独立工程，APP-02 实现班级阅读任务发布、白名单检查、发布确认、完成看板与动态。其余上述产品页面为规划，尚未实现。
+
+默认进入本地模拟模式，选择书目后确认发布，使用「模拟下一步」依次演示开读、提问和完成。模拟名册只用于演示，数据在应用运行期间保留。未审核的《大象巴巴》不可发布。
+
+## 构建与联调
+
+使用 DevEco Studio 的 HarmonyOS 26 SDK 和 Hvigor 构建。也可在本目录执行：
+
+```powershell
+$env:JAVA_HOME = 'D:\DevEco Studio\jbr'
+$env:DEVECO_SDK_HOME = 'D:\DevEco Studio\sdk'
+$env:PATH = 'D:\DevEco Studio\tools\node;D:\DevEco Studio\tools\ohpm\bin;D:\DevEco Studio\tools\hvigor\bin;' + $env:PATH
+& 'D:\DevEco Studio\tools\hvigor\bin\hvigorw.bat' --mode module -p product=default -p module=entry@default assembleHap --no-daemon
+node --test tests/service.test.cjs
+```
+
+未配置签名时生成 unsigned HAP。安装前在本机 DevEco Studio 配置适用于目标设备的签名，签名文件与凭据不得提交。测试需要 Node.js 和 TypeScript，默认查找 DevEco 自带的 TypeScript，也可用 `TYPESCRIPT_PATH` 指定其安装目录。
+
+在「设置」输入服务基址与教师令牌并连接。默认地址为 `http://127.0.0.1:8765`，可配合 hdc 端口转发。公网地址必须使用 HTTPS。令牌仅保存在运行内存，不写入仓库或持久存储。应用每三秒读取 `GET /demo/state`，发布调用 `POST /demo/action`，请求头使用 Bearer 令牌，正文包含 action、value、taskId。真机联调只允许发布《池塘纸船》，其余审核通过书目可在本地模拟。服务不可达时保留最近状态并提示重连，发布失败后需刷新状态确认结果。
+
+服务端返回 online、book、phase、seconds、questions、events、days、completed、total、version、taskId、hardware。看板统计来自服务端，真实模式不展示模拟学生名单。具体接口由演示服务提供。
