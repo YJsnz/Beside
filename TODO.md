@@ -195,7 +195,7 @@
 - [x] APP-01 家长 · 还原原型首页、绘本库与周报 → 独立 HAP 构建，验证任务、阅读状态、书目操作、统计与离线提示。
 - [x] APP-02 教师 · 还原发布、看板和动态 → 独立 HAP 构建，验证白名单限制、发布确认和完成统计。
 - [x] APP-03 联调 · 隔离演示任务和设备事件 → 验证角色限制、发布、扫码、问答、阅读结束、重复事件与双端汇总。
-- [ ] APP-04 真机 · 双鸿蒙应用与 K1 Mini 联调 → 双端安装启动并实测发布、实卡开读、语音互动、周报与看板更新。
+- [x] APP-04 真机 · 双鸿蒙应用与 K1 Mini 联调 → 双端安装启动并实测发布、实卡开读、语音互动、周报与看板更新。
 
 ### SYS 可运行的基础工程
 
@@ -901,6 +901,7 @@
 | 2026-12-28 | APP-01 | Windows | node --experimental-strip-types --test software/parent/tests/demo-state.test.mjs 三项通过，模拟器核对书库、模拟扫码提问结束、周报及真机任务离线只读提示。 |
 | 2026-12-28 | CLASS-01 | Windows | DevEco hvigor assembleHap 独立构建，hdc install 与 aa start 验证 com.beside.teacher 和 com.beside.parent 共存。 |
 | 2026-12-28 | APP-02 | Windows | node --test software/teacher/tests/service.test.cjs 三项通过，模拟器验证受限书目、发布确认、班级统计及真机模式发布到一个家庭。 |
+| 2026-12-28 | APP-04 | Windows | 6858a50 双 HAP 在 DevEco API 26 模拟器通过 hdc 反向转发连接隔离服务，K1 Mini RK3568 Ubuntu 24.04.5 通过 SSH 隧道运行 386c5cf 版 k1_adapter，PN532、USB 麦克风与扬声器，音量 13%。教师发布《池塘纸船》后实卡开读，现场确认预录回答与续读，家长周报 16 秒完成 1/1，教师看板 100%、16 秒、提问 1 次。恢复音量 50%。未测实体手机、生产账号及动态合成。 |
 
 ## 首次推送的提交编号对照
 
