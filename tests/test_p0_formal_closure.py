@@ -83,6 +83,36 @@ class FormalClosureTests(unittest.TestCase):
         self.assertEqual(f.conn.execute(
             "SELECT end_date::text FROM family_plan_revisions WHERE family_plan_id=%s AND revision=%s",
             (plans[0]["id"], plans[0]["revision"])).fetchone()[0], body["end_date"])
+        def transport(method, url, headers, body, timeout):
+            u = urlsplit(url)
+            path = u.path + ("?" + u.query if u.query else "")
+            r = f.client.request(method, path, headers=headers, content=body)
+            return FakeResponse(r.status_code, r.content, r.headers)
+        replica = SyncReplica(":memory:", scope=ctx["binding_id"])
+        self.addCleanup(replica.close)
+        pull = ChangePullClient("https://example.invalid", lambda: ctx["token"], transport=transport)
+        pull.pull_once(replica)
+        access = ReplicaReaderAccess(replica)
+        grant = access.grants()[0]
+        self.assertIsNotNone(grant.binding.family_delivery_id)
+        journal = ReadingJournal(":memory:")
+        self.addCleanup(journal.close)
+        journal.started(ctx["profile_id"], "offline-session", pack,
+                        family_delivery_id=grant.binding.family_delivery_id, local_grant_id=grant.grant_id)
+        cancelled = f.client.request("DELETE", path, headers=headers,
+                                     json={"expected_revision": current["revision"]})
+        self.assertEqual(cancelled.status_code, 200, cancelled.text)
+        view = AuthorizedJournalView(journal, access)
+        result = ReadingHttpsClient("https://example.invalid", lambda: ctx["token"],
+                                   transport=transport).sync_once(view)
+        self.assertFalse(result.acknowledged)
+        self.assertTrue(result.preserved)
+        pull.pull_once(replica)
+        self.assertEqual(access.grants(), ())
+        self.assertEqual(view.pending(), [])
+        self.assertTrue(journal.pending())
+        self.assertEqual(f.client.get("/v1/app/parent/dashboard", headers=headers).json()
+                         ["children"][0]["plans"], [])
 
     def test_teacher_to_reader_to_dashboards(self):
         from app.auth.passwords import hash_password
