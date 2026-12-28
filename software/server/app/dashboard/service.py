@@ -1,0 +1,78 @@
+"""Read only dashboard projections, scoped to the current application account."""
+from datetime import datetime, timedelta, timezone
+
+from ..auth.sessions import authenticate_session
+
+
+class DashboardUnauthorized(Exception):
+    """The application session is no longer valid."""
+
+
+def dashboard(conn, application, token, now=None):
+    """Return only currently authorized data. Weeks start Monday in UTC."""
+    if application not in ("parent", "teacher"):
+        raise DashboardUnauthorized()
+    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    monday = now.date() - timedelta(days=now.weekday())
+    start = datetime.combine(monday, datetime.min.time(), timezone.utc)
+    with conn.transaction(), conn.cursor() as cur:
+        principal = authenticate_session(conn, application, token)
+        if principal is None:
+            raise DashboardUnauthorized()
+        # Serialize with account disable and session revocation.
+        cur.execute("SELECT id FROM accounts WHERE id=%s FOR SHARE", (principal.account_id,))
+        cur.execute("SELECT id FROM app_sessions WHERE id=%s FOR SHARE", (principal.session_id,))
+        if authenticate_session(conn, application, token) != principal:
+            raise DashboardUnauthorized()
+        result = {"application": application, "weekStart": monday.isoformat(),
+                  "children": [], "classes": []}
+        if application == "parent":
+            cur.execute("""
+                SELECT DISTINCT c.id, c.nickname FROM children c
+                JOIN child_access a ON a.child_id=c.id AND a.family_id=c.family_id
+                JOIN family_members m ON m.id=a.member_id AND m.family_id=a.family_id
+                WHERE m.account_id=%s AND m.ended_at IS NULL
+                ORDER BY c.id LIMIT 100
+            """, (principal.account_id,))
+            children = cur.fetchall()
+            for child_id, nickname in children:
+                cur.execute("""
+                    SELECT (s.started_at AT TIME ZONE 'UTC')::date,
+                           COALESCE(sum(r.effective_ms),0), COALESCE(sum(r.question_count),0)
+                    FROM reading_sessions s JOIN reading_session_summaries r ON r.session_id=s.id
+                    WHERE s.child_id=%s AND s.started_at >= %s AND s.started_at < %s
+                    GROUP BY 1
+                """, (child_id, start, start + timedelta(days=7)))
+                days = [0] * 7
+                questions = 0
+                for day, ms, count in cur.fetchall():
+                    days[(day - monday).days] = int(ms)
+                    questions += int(count)
+                cur.execute("""
+                    SELECT s.id, p.book_id, s.started_at, r.ended, r.effective_ms
+                    FROM reading_sessions s JOIN story_packs p ON p.id=s.pack_id
+                    LEFT JOIN reading_session_summaries r ON r.session_id=s.id
+                    WHERE s.child_id=%s ORDER BY s.started_at DESC, s.id LIMIT 10
+                """, (child_id,))
+                recent = [{"id": i, "bookId": b, "startedAt": t.isoformat(),
+                           "finished": bool(end), "effectiveMs": int(ms or 0)}
+                          for i, b, t, end, ms in cur.fetchall()]
+                result["children"].append({"id": child_id, "nickname": nickname,
+                    "daysMs": days, "questions": questions, "recent": recent})
+        else:
+            cur.execute("""
+                SELECT c.id,c.name FROM classrooms c JOIN teaching t ON t.class_id=c.id
+                WHERE t.account_id=%s AND t.ended_at IS NULL ORDER BY c.id LIMIT 100
+            """, (principal.account_id,))
+            classes = cur.fetchall()
+            for class_id, name in classes:
+                cur.execute("""
+                    SELECT task_id,revision,count(*),count(*) FILTER (WHERE status='completed'),
+                           count(*) FILTER (WHERE status='reading')
+                    FROM teaching_progress WHERE teacher_account_id=%s AND class_id=%s
+                    GROUP BY task_id,revision ORDER BY task_id,revision DESC LIMIT 100
+                """, (principal.account_id, class_id))
+                tasks = [{"id": i, "revision": rev, "total": n, "completed": done,
+                          "reading": reading} for i, rev, n, done, reading in cur.fetchall()]
+                result["classes"].append({"id": class_id, "name": name, "tasks": tasks})
+        return result

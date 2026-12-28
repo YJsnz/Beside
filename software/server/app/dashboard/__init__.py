@@ -1,0 +1,1 @@
+"""Authenticated application dashboard queries."""
