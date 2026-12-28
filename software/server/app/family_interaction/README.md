@@ -6,6 +6,19 @@
 
 **验收目标**　未获许可时不返回录音或播放地址。
 
+## 家庭语音分享
+
+监护人通过 `GET /v1/children/{child}/family-voice/grants` 查看当前接收成员及分用途许可，
+通过 `PUT .../grants/{member}/{purpose}` 提交 `{"enabled":true|false}`。
+用途为 `family_voice` 或 `question_audio`，仅授权对应孩子当前家庭成员。
+设备读取 `GET /v1/device/profiles/{profile}/family-voice/grants` 后，在孩子明确同意后向
+`PUT .../grants/{grant}/sessions/{session}/shares/{action}` 发送最长 10 秒的 WAV。
+同一授权、会话和动作编号重试须使用相同音频。只接受已结束的对应设备阅读会话。
+
+接收成员通过 `GET /v1/children/{child}/family-voice/shares` 查看自己的消息，
+通过 `/{id}/audio` 获取音频。每次读取重新核对成员、监护人及用途许可。
+撤回清除对应音频，重新授权产生新编号，旧地址不能恢复。
+
 ## 教师任务页段练习
 
 监护人通过 `GET /v1/children/{child_id}/task-practice` 查看当前孩子仍获授权的

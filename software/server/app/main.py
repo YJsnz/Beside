@@ -30,6 +30,7 @@ from .family_interaction.encouragement_routes import router as encouragement_rou
 from .family_interaction.task_practice_routes import router as task_practice_router
 from .family_interaction.practice_media_routes import router as practice_media_router
 from .family_interaction.practice_reply_routes import router as practice_reply_router
+from .family_interaction.voice_share_routes import router as voice_share_router
 from .families.invitation_routes import router as companion_router
 from .pairing.routes import router as pairing_router
 from .plans.delivery_routes import router as delivery_router
@@ -68,6 +69,7 @@ app.include_router(encouragement_router)
 app.include_router(task_practice_router)
 app.include_router(practice_media_router)
 app.include_router(practice_reply_router)
+app.include_router(voice_share_router)
 app.include_router(companion_router)
 app.include_router(pairing_router)
 app.include_router(plans_router)
