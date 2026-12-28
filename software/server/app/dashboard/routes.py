@@ -9,8 +9,36 @@ from starlette.concurrency import run_in_threadpool
 from .service import DashboardUnauthorized, dashboard, parent_timeline
 from .categories import category_comparison
 from .weekly import weekly_report
+from .history import reading_history
 
 router = APIRouter()
+
+
+@router.get("/v1/children/{child_id}/reading-history")
+async def get_reading_history(child_id: str, request: Request):
+    headers = {"Cache-Control": "no-store"}
+    parts = request.headers.get("authorization", "").split()
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return JSONResponse({"detail": "unauthorized"}, 401, headers=headers)
+    query = request.query_params.multi_items()
+    params = dict(query)
+    if len(params) != len(query) or not {"from", "to"} <= set(params) or set(params) - {"from", "to", "source", "before"}:
+        return JSONResponse({"detail": "invalid request"}, 400, headers=headers)
+    def load():
+        with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True, connect_timeout=2) as conn:
+            return reading_history(conn, parts[1], child_id, params["from"], params["to"],
+                                   params.get("source", "all"), params.get("before"))
+    try:
+        result = await run_in_threadpool(load)
+    except DashboardUnauthorized:
+        return JSONResponse({"detail": "unauthorized"}, 401, headers=headers)
+    except PermissionError:
+        return JSONResponse({"detail": "forbidden"}, 403, headers=headers)
+    except ValueError:
+        return JSONResponse({"detail": "invalid request"}, 400, headers=headers)
+    except Exception:
+        return JSONResponse({"detail": "service unavailable"}, 503, headers=headers)
+    return JSONResponse(result, headers=headers)
 
 
 @router.get("/v1/children/{child_id}/weekly-report")

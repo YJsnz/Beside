@@ -48,19 +48,25 @@ def parent_timeline(conn, token, child_id, before=None, now=None):
         raise ValueError("invalid child")
     now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     with conn.transaction(), conn.cursor() as cur:
-        principal = authenticate_session(conn, "parent", token)
-        if principal is None:
-            raise DashboardUnauthorized()
-        cur.execute("SELECT id FROM accounts WHERE id=%s FOR SHARE", (principal.account_id,))
-        cur.execute("SELECT id FROM app_sessions WHERE id=%s FOR SHARE", (principal.session_id,))
-        if authenticate_session(conn, "parent", token) != principal:
-            raise DashboardUnauthorized()
-        cur.execute("""SELECT 1 FROM child_access a JOIN family_members m
-            ON m.id=a.member_id AND m.family_id=a.family_id WHERE a.child_id=%s
-            AND m.account_id=%s AND m.ended_at IS NULL FOR SHARE OF a,m""", (child_id, principal.account_id))
-        if not cur.fetchone():
-            raise PermissionError()
+        authorize_parent_child(conn, cur, token, child_id)
         return timeline_page(cur, child_id, now, before)
+
+
+def authorize_parent_child(conn, cur, token, child_id):
+    if not isinstance(child_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", child_id):
+        raise ValueError("invalid child")
+    principal = authenticate_session(conn, "parent", token)
+    if principal is None:
+        raise DashboardUnauthorized()
+    cur.execute("SELECT id FROM accounts WHERE id=%s FOR SHARE", (principal.account_id,))
+    cur.execute("SELECT id FROM app_sessions WHERE id=%s FOR SHARE", (principal.session_id,))
+    if authenticate_session(conn, "parent", token) != principal:
+        raise DashboardUnauthorized()
+    cur.execute("""SELECT 1 FROM child_access a JOIN family_members m
+        ON m.id=a.member_id AND m.family_id=a.family_id WHERE a.child_id=%s
+        AND m.account_id=%s AND m.ended_at IS NULL FOR SHARE OF a,m""", (child_id, principal.account_id))
+    if not cur.fetchone():
+        raise PermissionError()
 
 
 def dashboard(conn, application, token, now=None):

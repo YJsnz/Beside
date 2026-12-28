@@ -6,6 +6,12 @@
 
 家长看板的每个孩子包含最近七天的首批 `timeline` 和续页游标 `timelineNext`。通过 `GET /v1/children/{child_id}/timeline?before={session_id}` 获取更早记录。按开始时间和会话编号倒序，服务端重新核对当前监护关系，游标必须属于同一孩子。记录包含书版、来源、本次结束状态、有效时长和班级任务状态。
 
+历史朗读查询使用 `GET /v1/children/{child_id}/reading-history`，必填
+`from`、`to`，格式为 UTC 日历日期 `YYYY-MM-DD`，包含起止两日。
+`source` 可选 `all`、`free`、`family`、`class`，分别对应全部、自由阅读、
+家庭计划和班级任务。使用返回的 `nextBefore` 作为下页的 `before`，
+并保持日期和来源不变。每次请求重新核对家庭关系，游标须属于当前筛选结果。
+
 ## 分类对比
 
 `GET /v1/children/{child_id}/category-comparison?week=YYYY-MM-DD` 接受家长会话。
