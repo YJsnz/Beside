@@ -488,7 +488,7 @@
 
 ### R09 兴趣环比
 
-- [ ] R09-01 服务 · 对比本周与上周同期分类占比 → 相同口径算百分点，无基准时不算涨幅。
+- [x] R09-01 服务 · 对比本周与上周同期分类占比 → 相同口径算百分点，无基准时不算涨幅。
 - [ ] R09-02 家长 · 展示双周并排条形图 → 支持切换历史周，能辨认升、降、持平并查看简短解读。
 
 ### R10 多维周报
@@ -980,6 +980,7 @@
 | 2026-12-28 | R26-01 | Windows、隔离 PostgreSQL | 通过正式接口验证七天范围、50 条分页、来源与任务结果、跨家庭拒绝和过期游标拒绝。 |
 | 2026-12-28 | R26-02 | Windows、DevEco SDK、Node | 家长 HAP 构建通过，9 项 Node 测试通过。切换孩子、撤权和迟到时间线响应不会显示旧孩子记录。鸿蒙点击未测。 |
 | 2026-12-29 | R03-03 | Windows、隔离 PostgreSQL、DevEco | test_question_answers 通过，验证家长授权、书页原文、版本冲突、草稿不发布和撤权。家长 HAP 构建成功，未进行鸿蒙真机点击。 |
+| 2026-12-29 | R09-01 | Windows、隔离 PostgreSQL | test_category_comparison 验证同期口径、历史周、未分类、无基准和越权拒绝通过，HTTP 参数与鉴权检查通过 |
 | 2026-12-29 | FAM-06 | Windows、隔离 PostgreSQL、DevEco | test_pairing_dashboard 与 test_device_pairing 共 5 项通过，验证本机确认前仅待确认、确认后才绑定及无按键不发送确认，家长 HAP 构建通过，未做实体按键验收 |
 | 2026-12-29 | FAM-04 | Windows、隔离 PostgreSQL、DevEco | test_companion_invitations 验证指定账号、单次授权、过期与撤销隔离通过，家长 HAP 构建通过，未做鸿蒙真机验证 |
 | 2026-12-29 | SYS-08 | Windows、DevEco SDK、模拟 Asset Store、隔离 PostgreSQL | 双端 HAP 构建通过，session-store.test.mjs 与服务端会话隔离及注销测试通过。系统安全存储实机读写待验证。 |

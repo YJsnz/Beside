@@ -7,8 +7,34 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from .service import DashboardUnauthorized, dashboard, parent_timeline
+from .categories import category_comparison
 
 router = APIRouter()
+
+
+@router.get("/v1/children/{child_id}/category-comparison")
+async def get_category_comparison(child_id: str, request: Request):
+    headers = {"Cache-Control": "no-store"}
+    parts = request.headers.get("authorization", "").split()
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return JSONResponse({"detail": "unauthorized"}, 401, headers=headers)
+    query = request.query_params.multi_items()
+    if len(query) != 1 or query[0][0] != "week":
+        return JSONResponse({"detail": "invalid request"}, 400, headers=headers)
+    def load():
+        with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True, connect_timeout=2) as conn:
+            return category_comparison(conn, parts[1], child_id, query[0][1])
+    try:
+        result = await run_in_threadpool(load)
+    except DashboardUnauthorized:
+        return JSONResponse({"detail": "unauthorized"}, 401, headers=headers)
+    except PermissionError:
+        return JSONResponse({"detail": "forbidden"}, 403, headers=headers)
+    except ValueError:
+        return JSONResponse({"detail": "invalid request"}, 400, headers=headers)
+    except Exception:
+        return JSONResponse({"detail": "service unavailable"}, 503, headers=headers)
+    return JSONResponse(result, headers=headers)
 
 
 def load_dashboard(application, token):
