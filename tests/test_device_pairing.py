@@ -6,10 +6,17 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from device.reader.pairing import load_credential, save_credential, wait_for_key
+from device.reader.pairing import PairingClient, load_credential, save_credential, wait_for_key
 
 
 class DevicePairingTests(unittest.TestCase):
+    def test_claim_without_local_confirmation_never_sends_confirm(self):
+        client = PairingClient.__new__(PairingClient)
+        with patch.object(client, "_post") as post:
+            self.assertFalse(client.confirm({"challenge_id": "challenge", "confirmation_token": "private"},
+                                            lambda: False, "unused"))
+            post.assert_not_called()
+
     def test_private_credential_round_trip(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "private" / "credential.json"

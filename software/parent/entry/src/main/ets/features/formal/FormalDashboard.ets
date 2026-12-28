@@ -879,7 +879,7 @@ export struct FormalDashboard {
           .onClick(() => { this.createChildProfile(); })
         ForEach(this.data.families[this.familyIndex].devices, (d: PairedDevice) => {
           Column({ space: 6 }) {
-            Text(d.deviceId + (d.status === 'bound' ? ' · 已绑定' : ' · 等待设备确认'))
+            Text(d.deviceId + (d.status === 'bound' ? ' · 已绑定' : ' · 等待设备本机按键确认'))
             if (d.status === 'bound') {
               ForEach(this.data.families[this.familyIndex].children, (c: Child) => {
                 Button((d.enabledChildIds.indexOf(c.id) >= 0 ? '停用 ' : '启用 ') + c.nickname)
