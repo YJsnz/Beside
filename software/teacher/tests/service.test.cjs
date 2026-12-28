@@ -23,7 +23,10 @@ const network = {
   }
 };
 const mod = { exports: {} };
-vm.runInNewContext(js, { module: mod, exports: mod.exports, require: () => network, Date, Error, JSON });
+class FixedDate extends Date {
+  static now() { return 123456; }
+}
+vm.runInNewContext(js, { module: mod, exports: mod.exports, require: () => network, Date: FixedDate, Error, JSON });
 const { TeacherService, DemoState, DemoAction } = mod.exports;
 
 test('only approved books and secure addresses are accepted', () => {

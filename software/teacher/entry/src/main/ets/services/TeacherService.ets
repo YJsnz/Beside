@@ -22,6 +22,7 @@ export class DemoAction {
 }
 
 export class TeacherService {
+  private static localSequence: number = 0;
   static allowedBook(book: string): boolean {
     return book === '池塘纸船' || book === '月亮晚安' || book === '好饿的毛毛虫';
   }
@@ -86,7 +87,8 @@ export class TeacherService {
     const state = new DemoState();
     state.book = book;
     state.phase = 'assigned';
-    state.taskId = 'local-' + Date.now().toString();
+    TeacherService.localSequence += 1;
+    state.taskId = 'local-' + Date.now().toString() + '-' + TeacherService.localSequence.toString();
     state.version = '1';
     state.online = true;
     state.events = ['任务发布《' + book + '》', ...old.events];
