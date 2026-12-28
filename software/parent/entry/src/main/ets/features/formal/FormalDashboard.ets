@@ -57,7 +57,11 @@ class WeeklyReport {
 class AssistantTurn { sequence: number = 0; speaker: string = ''; body: string = ''; }
 class AssistantSession { id: string = ''; createdAt: string = ''; }
 class AssistantList { items: AssistantSession[] = []; }
-class AssistantContext { id: string = ''; turns: AssistantTurn[] = []; }
+class PendingAssistant { requestId: string = ''; body: string = ''; packId: string | null = null; }
+class AssistantContext {
+  id: string = ''; turns: AssistantTurn[] = []; pending: PendingAssistant | null = null; lastRequestId: string | null = null;
+}
+class RequestIdBody { requestId: string = ''; }
 class AssistantRequest { requestId: string = ''; body: string = ''; packId: string | null = null; }
 class AssistantAnswer { answer: AssistantTurn = new AssistantTurn(); }
 class EvidenceMetric { id: string = ''; value: number = 0; unit: string = ''; }
@@ -248,6 +252,7 @@ export struct FormalDashboard {
       if (result.responseCode !== 200 && result.responseCode !== 201) {
         if (result.responseCode === 401) {
           this.token = ''; this.signedIn = false; this.data = new Dashboard(); this.clearDiscussionCache();
+          this.clearAssistant(); this.clearCategory(); this.clearWeekly(); this.clearInvitation();
           try { await clearSession(this.role); } catch (e) { this.message = '安全存储清理失败'; }
         }
         if (result.responseCode === 403) { throw new Error('当前账号没有操作权限'); }
@@ -340,6 +345,7 @@ export struct FormalDashboard {
     }
     catch (e) { this.clearDiscussionCache(); this.message = e instanceof Error ? e.message : '刷新失败'; }
     finally { this.busy = false; }
+    if (this.tab === 7 && this.role === 'parent' && this.foreground && this.signedIn) { await this.assistantList(); }
   }
 
   clearCategory(): void {
@@ -452,6 +458,19 @@ export struct FormalDashboard {
     this.assistantPendingBody = ''; this.assistantPendingPack = '';
   }
 
+  applyAssistantContext(result: AssistantContext): void {
+    if (!result.id || !Array.isArray(result.turns)) { throw new Error('会话格式错误'); }
+    this.assistantId = result.id; this.assistantTurns = result.turns;
+    if (result.pending) {
+      this.assistantPending = result.pending.requestId;
+      this.assistantPendingBody = result.pending.body; this.assistantPendingPack = result.pending.packId || '';
+      this.assistantDraft = result.pending.body; this.assistantPack = result.pending.packId || '';
+    } else if (!this.assistantPending || result.lastRequestId === this.assistantPending) {
+      if (this.assistantPending) { this.assistantDraft = ''; }
+      this.assistantPending = ''; this.assistantPendingBody = ''; this.assistantPendingPack = '';
+    }
+  }
+
   async assistantList(): Promise<void> {
     const child = this.data.children[this.selected];
     if (this.busy || !child) { return; }
@@ -465,11 +484,12 @@ export struct FormalDashboard {
       if (!this.foreground || generation !== this.assistantGeneration ||
         !sameTimelineChild(this.active, this.data.children[this.selected]?.id || '', child.id)) { return; }
       this.assistantSessions = list.items;
-      if (!this.assistantId && list.items.length > 0) {
-        const context = await this.request(path + '/' + encodeURIComponent(list.items[0].id), http.RequestMethod.GET);
+      const selectedId = this.assistantId || (list.items.length > 0 ? list.items[0].id : '');
+      if (selectedId) {
+        const context = await this.request(path + '/' + encodeURIComponent(selectedId), http.RequestMethod.GET);
         const result = JSON.parse(context) as AssistantContext;
         if (this.foreground && generation === this.assistantGeneration) {
-          this.assistantId = result.id; this.assistantTurns = result.turns;
+          this.applyAssistantContext(result);
         }
       }
     } catch (e) { this.message = e instanceof Error ? e.message : '加载会话失败'; }
@@ -489,7 +509,7 @@ export struct FormalDashboard {
       if (!result.id || !Array.isArray(result.turns)) { throw new Error('会话格式错误'); }
       if (!this.foreground || generation !== this.assistantGeneration ||
         !sameTimelineChild(this.active, this.data.children[this.selected]?.id || '', child.id)) { return; }
-      this.assistantId = result.id; this.assistantTurns = result.turns; this.assistantDraft = ''; this.assistantPack = '';
+      this.assistantDraft = ''; this.assistantPack = ''; this.applyAssistantContext(result);
       if (!id) {
         const entry = new AssistantSession(); entry.id = result.id; entry.createdAt = '新会话';
         this.assistantSessions = [entry, ...this.assistantSessions];
@@ -519,6 +539,28 @@ export struct FormalDashboard {
       this.assistantTurns = result.turns; this.assistantDraft = ''; this.assistantPending = '';
       this.assistantPendingBody = ''; this.assistantPendingPack = '';
     } catch (e) { this.message = '回答暂未确认，可重试同一问题'; }
+    finally { this.busy = false; }
+  }
+
+  async assistantCancel(): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (this.busy || !child || !this.assistantId || !this.assistantPending) { return; }
+    this.busy = true; this.message = '';
+    const generation = this.assistantGeneration;
+    const draft = this.assistantPendingBody;
+    const pack = this.assistantPendingPack;
+    const body = new RequestIdBody(); body.requestId = this.assistantPending;
+    try {
+      const path = '/v1/children/' + encodeURIComponent(child.id) + '/assistant/sessions/' + encodeURIComponent(this.assistantId);
+      await this.request(path + '/cancel', http.RequestMethod.POST, JSON.stringify(body));
+      const raw = await this.request(path, http.RequestMethod.GET);
+      if (!this.foreground || generation !== this.assistantGeneration) { return; }
+      const result = JSON.parse(raw) as AssistantContext;
+      this.applyAssistantContext(result);
+      this.assistantPending = ''; this.assistantPendingBody = ''; this.assistantPendingPack = '';
+      this.assistantDraft = draft; this.assistantPack = pack;
+      this.message = '已取消待答问题，草稿可继续编辑';
+    } catch (e) { this.message = '取消未确认，网络恢复后可重试或重新打开会话'; }
     finally { this.busy = false; }
   }
 
@@ -1261,6 +1303,11 @@ export struct FormalDashboard {
           .onChange((v: string) => { this.assistantDraft = v.slice(0, 4000); })
         Button(this.assistantPending ? '重试同一问题' : '发送咨询').backgroundColor(ACCENT).fontColor(Color.White)
           .enabled(!this.busy && !!this.assistantDraft.trim()).onClick(() => { this.assistantSend(); })
+        if (this.assistantPending) {
+          Text('问题已保存，回答尚未确认。恢复网络后可重试或取消。').fontSize(13).fontColor(MUTED)
+          Button('取消待答问题并编辑草稿').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+            .onClick(() => { this.assistantCancel(); })
+        }
       }
     }.width('100%').padding(12)
   }

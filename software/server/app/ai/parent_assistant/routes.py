@@ -10,7 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ...questions.answer_routes import _token, _error, HEADERS
 from .sessions import create_session, list_sessions, session_context
-from .dialogue import prepare_turn, finish_turn, generate_answer
+from .dialogue import prepare_turn, finish_turn, cancel_turn, generate_answer
 from .report import report_evidence, sufficient, interpret
 from ..provider.deepseek import DeepSeekTextProvider, DeepSeekError
 from ...plans.routes import _read_limited_body, _unique_object, _reject_constant
@@ -69,6 +69,20 @@ async def send_turn(child_id: str, session_id: str, request: Request):
             return JSONResponse({"detail": "assistant unavailable"}, 503, headers=HEADERS)
         result = await run_in_threadpool(_run, finish_turn, token, child_id, session_id, body["requestId"], answer)
         return JSONResponse({"answer": result}, headers=HEADERS)
+    except Exception as exc:
+        return _error(exc)
+
+
+@router.post("/v1/children/{child_id}/assistant/sessions/{session_id}/cancel")
+async def cancel(child_id: str, session_id: str, request: Request):
+    try:
+        token = _token(request)
+        body = json.loads((await _read_limited_body(request)).decode("utf-8"),
+                          object_pairs_hook=_unique_object, parse_constant=_reject_constant)
+        if type(body) is not dict or set(body) != {"requestId"}:
+            raise ValueError()
+        result = await run_in_threadpool(_run, cancel_turn, token, child_id, session_id, body["requestId"])
+        return JSONResponse(result, headers=HEADERS)
     except Exception as exc:
         return _error(exc)
 

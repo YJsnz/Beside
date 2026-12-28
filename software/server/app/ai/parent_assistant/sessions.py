@@ -48,12 +48,18 @@ def list_sessions(conn, token, child_id):
 def session_context(conn, token, child_id, session_id):
     with conn.transaction(), conn.cursor() as cur:
         _session(conn, cur, token, child_id, session_id)
-        cur.execute("""SELECT sequence,speaker,body FROM (
-            SELECT sequence,speaker,body FROM parent_assistant_turns
-            WHERE session_id=%s ORDER BY sequence DESC LIMIT 20
+        cur.execute("""SELECT sequence,speaker,body,request_id,pack_id FROM (
+            SELECT sequence,speaker,body,request_id,pack_id FROM parent_assistant_turns
+            WHERE session_id=%s AND cancelled_at IS NULL ORDER BY sequence DESC LIMIT 20
         ) t ORDER BY sequence""", (session_id,))
-        return {"id": session_id, "turns": [{"sequence": n, "speaker": s, "body": b}
-                                             for n, s, b in cur.fetchall()]}
+        rows = cur.fetchall()
+        pending = None
+        if rows and rows[-1][1] == "user" and rows[-1][3]:
+            _, _, body, request_id, pack = rows[-1]
+            pending = {"requestId": request_id, "body": body, "packId": pack}
+        return {"id": session_id, "lastRequestId": rows[-1][3] if rows else None,
+                "turns": [{"sequence": n, "speaker": s, "body": b}
+                                             for n, s, b, _, _ in rows], "pending": pending}
 
 
 def append_turn(conn, token, child_id, session_id, speaker, body):

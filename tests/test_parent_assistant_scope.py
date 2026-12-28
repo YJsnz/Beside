@@ -101,6 +101,38 @@ class AssistantScopeTests(unittest.TestCase):
                     self.assertEqual(response.json()["evidence"]["metrics"][0]["value"], 0)
                     self.assertEqual(client.post(report_path, headers={"Authorization": "Bearer " + "C" * 43},
                         json={"week": week}).status_code, 403)
+                    from app.ai.provider.deepseek import DeepSeekTransportError
+                    class OfflineProvider(FakeProvider):
+                        async def generate(self, messages, **kwargs):
+                            raise DeepSeekTransportError("offline")
+                    pending = {"requestId": "r3", "body": "继续追问", "packId": None}
+                    with patch("app.ai.parent_assistant.routes.DeepSeekTextProvider", OfflineProvider):
+                        self.assertEqual(client.post(turn_path, headers=headers, json=pending).status_code, 503)
+                    context_path = "/v1/children/one/assistant/sessions/" + created
+                    restored = client.get(context_path, headers=headers).json()
+                    self.assertEqual(restored["pending"]["requestId"], "r3")
+                    self.assertEqual(len(restored["turns"]), 5)
+                    cancel_path = context_path + "/cancel"
+                    self.assertEqual(client.post(cancel_path, headers=headers, json={"requestId": "r3"}).status_code, 200)
+                    self.assertEqual(client.post(cancel_path, headers=headers, json={"requestId": "r3"}).status_code, 200)
+                    self.assertEqual(client.post(turn_path, headers=headers, json=pending).status_code, 409)
+                    restored = client.get(context_path, headers=headers).json()
+                    self.assertIsNone(restored["pending"])
+                    self.assertEqual(len(restored["turns"]), 4)
+                    self.assertEqual(client.post(cancel_path, headers=headers, json={"requestId": "r1"}).status_code, 409)
+                    self.assertEqual(client.post(cancel_path, headers=headers, json={"requestId": "not-sent"}).status_code, 200)
+                    self.assertEqual(client.post(turn_path, headers=headers,
+                        json={"requestId": "not-sent", "body": "迟到的问题", "packId": None}).status_code, 409)
+                    self.assertEqual(client.post(turn_path, headers=headers,
+                        json={"requestId": "r4", "body": "新的问题", "packId": None}).status_code, 200)
+                    retry = {"requestId": "r5", "body": "继续讨论", "packId": None}
+                    with patch("app.ai.parent_assistant.routes.DeepSeekTextProvider", OfflineProvider):
+                        self.assertEqual(client.post(turn_path, headers=headers, json=retry).status_code, 503)
+                    self.assertEqual(client.post(turn_path, headers=headers, json=retry).status_code, 200)
+                    restored = client.get(context_path, headers=headers).json()
+                    self.assertIsNone(restored["pending"])
+                    self.assertEqual(len(restored["turns"]), 8)
+                    self.assertEqual(client.get("/v1/app/parent/dashboard", headers=headers).status_code, 200)
                 c.execute("DELETE FROM child_access WHERE member_id='m' AND child_id='one'")
                 with self.assertRaises(PermissionError):
                     session_context(c, "A" * 43, "one", sid)
