@@ -35,6 +35,13 @@
 当前隔离实现使用 PostgreSQL 私有字段保存短片段。生产部署需配置数据库加密、
 备份保留与清除策略，并通过 HTTPS 访问。设备录音采集及家长播放界面需另行联调。
 
+监护人可向 `PUT /v1/children/{child}/reading-practice/reports/{session}/{segment}/replies/{key}`
+发送本人主动录制的 WAV 回复，重复请求须使用相同内容。服务仅向该孩子当前绑定的
+设备投递。设备从 `/v1/device/profiles/{profile}/reading-practice/replies` 获取待办，
+读取 `/{id}/audio` 后通过 `/{id}/receipt` 分别报告 delivered、played 或 interrupted。
+监护人通过 `/v1/children/{child}/reading-practice/replies/{id}` 查询状态或撤回。
+撤回后清除音频，拒绝后续下载。已送达数量包含已播放和中断的设备。
+
 ## 亲子脚本
 
 监护人通过 `POST /v1/children/{child_id}/family-reading/script` 提交

@@ -131,6 +131,28 @@ class PracticeMediaTests(unittest.TestCase):
                     short_endpoint = dev + "/consents/" + short + "/audio"
                     self.assertEqual(client.put(short_endpoint, headers=audio_headers, content=wav(2)).status_code, 400)
                     self.assertEqual(client.put(short_endpoint, headers=audio_headers, content=wav(1)).status_code, 200)
+                    reply_path = root + "/reports/session/s1/replies/request1"
+                    parent_audio = {**parent, "Content-Type": "audio/wav"}
+                    reply = client.put(reply_path, headers=parent_audio, content=wav(2))
+                    self.assertEqual(reply.status_code, 200, reply.text)
+                    rid = reply.json()["id"]
+                    self.assertEqual(reply.json()["pending"], 1)
+                    self.assertEqual(client.put(reply_path, headers=parent_audio, content=wav(2)).json()["id"], rid)
+                    self.assertEqual(client.put(reply_path, headers=parent_audio, content=wav(1)).status_code, 409)
+                    replies = dev + "/replies"
+                    self.assertEqual(client.get(replies, headers=device).json()["items"][0]["id"], rid)
+                    self.assertEqual(client.get(replies + "/" + rid + "/audio", headers=device).content, wav(2))
+                    receipt = replies + "/" + rid + "/receipt"
+                    self.assertEqual(client.post(receipt, headers=device, json={"outcome": "played"}).status_code, 409)
+                    self.assertEqual(client.post(receipt, headers=device, json={"outcome": "delivered"}).status_code, 200)
+                    status = root + "/replies/" + rid
+                    self.assertEqual(client.get(status, headers=parent).json()["played"], 0)
+                    self.assertEqual(client.post(receipt, headers=device, json={"outcome": "played"}).status_code, 200)
+                    self.assertEqual(client.post(receipt, headers=device, json={"outcome": "played"}).status_code, 200)
+                    self.assertEqual(client.get(status, headers=parent).json()["played"], 1)
+                    self.assertEqual(client.get(replies, headers=device).json()["items"], [])
+                    self.assertEqual(client.delete(status, headers=parent).status_code, 200)
+                    self.assertEqual(client.get(replies + "/" + rid + "/audio", headers=device).status_code, 403)
                     c.execute("UPDATE class_grants SET revoked_at=now() WHERE id='g'")
                     self.assertEqual(client.get(root + "/consents/" + short + "/audio", headers=parent).status_code, 403)
                     self.assertEqual(client.get(root + "/reports", headers=parent).json()["items"], [])
