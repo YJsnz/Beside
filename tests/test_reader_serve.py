@@ -126,6 +126,7 @@ class ServeTests(unittest.TestCase):
                  patch("device.reader.serve.Pn532Reader", return_value=nfc), \
                  patch("device.reader.serve.AlsaStreamingInput", return_value=source), \
                  patch("device.reader.serve.make_alsa_reader_factory", return_value=self.fixture.runtime.reader_factory), \
+                 patch("device.reader.serve.with_answer_cue", side_effect=lambda player, **kwargs: player), \
                  patch("device.reader.serve.make_hybrid_answer_player", return_value=play):
                 run(settings, self.replica, stop, on_status=observe)
         finally:

@@ -21,6 +21,8 @@ from device.reader.adapters.alsa_stream import AlsaStreamingInput
 from device.reader.adapters.pn532 import Reader as NfcReader
 from device.reader.dialogue.pending_questions import PendingQuestionStore
 from device.reader.dialogue.prepared_voice import make_prepared_answer_player
+from device.reader.dialogue.answer_cue import with_answer_cue
+from device.reader.dialogue.tts_answer_player import current_answer_guard
 from device.reader.dialogue.question_flow import UploadBinding
 from device.reader.library.installer import PackInstaller
 from device.reader.session.card_registry import CardRegistry
@@ -64,7 +66,8 @@ def full_knowledge(segment_id="seg-001"):
     return [{**entry, "segmentId": segment_id} for entry in entries]
 
 
-def run(model, device, story="pond", prepared_pack=None):
+def run(model, device, story="pond", prepared_pack=None, monitor_options=None):
+    monitor_options = dict(monitor_options or {})
     if story == "pond":
         book_id, edition_id, voice_id = pond_story.BOOK_ID, pond_story.EDITION_ID, pond_story.VOICE_ID
         rate, channels = 22050, 1
@@ -102,7 +105,7 @@ def run(model, device, story="pond", prepared_pack=None):
                         pack_revision=1, child_id="test-child", session_id="test-session",
                         sqlite_path=temp / "progress.sqlite3", sink=body) as reader:
                     turns = []
-                    monitor = BargeInMonitor(AlsaStreamingInput(device)).start()
+                    monitor = BargeInMonitor(AlsaStreamingInput(device), **monitor_options).start()
                     try:
                         while True:
                             if not reader.is_playing:
@@ -125,6 +128,7 @@ def run(model, device, story="pond", prepared_pack=None):
                                 continue
                             before = (reader.current_segment_id, reader.position_frames)
                             player = make_prepared_answer_player(reader, voice_id=voice_id, device=device)
+                            player = with_answer_cue(player, is_current=current_answer_guard(reader), device=device)
                             if story == "pond":
                                 knowledge = pond_story.pond_knowledge(before[0])
                             elif story == "child":
@@ -138,11 +142,11 @@ def run(model, device, story="pond", prepared_pack=None):
                             turns.append({"before": before, "resumed": (reader.current_segment_id, reader.position_frames),
                                 "endpoint": result.capture.endpoint.value, "transcript": result.capture.question.text,
                                 "flow": result.flow.status.value if result.flow else None,
-                                "answer_played": bool(result.flow and result.flow.is_answered),
+                                "answer_played": result.playback_status == "played",
                                 "threshold": round(monitor.threshold or 0)})
                             monitor.stop()
                             if reader.is_playing:
-                                monitor = BargeInMonitor(AlsaStreamingInput(device)).start()
+                                monitor = BargeInMonitor(AlsaStreamingInput(device), **monitor_options).start()
                     finally:
                         monitor.stop()
                     return {"nfc": "book-opened", "story": story, "turns": turns,
@@ -157,12 +161,15 @@ def main():
     parser.add_argument("--story", choices=("pond", "reference", "child"), default="pond",
                         help="pond plays the complete existing three-page story")
     parser.add_argument("--prepared-pack", type=Path, help="reviewed child-voice StoryPack ZIP")
+    parser.add_argument("--monitor-floor", type=float, default=650, help="minimum microphone RMS threshold")
+    parser.add_argument("--monitor-multiplier", type=float, default=2.5, help="playback leakage baseline multiplier")
     args = parser.parse_args()
     if not args.run:
         parser.error("--run is required for hardware access")
     if (args.story == "child") != (args.prepared_pack is not None):
         parser.error("--prepared-pack is required only for --story child")
-    print(json.dumps(run(args.model, args.device, args.story, args.prepared_pack), ensure_ascii=True), flush=True)
+    options = {"floor": args.monitor_floor, "multiplier": args.monitor_multiplier}
+    print(json.dumps(run(args.model, args.device, args.story, args.prepared_pack, options), ensure_ascii=True), flush=True)
 
 
 if __name__ == "__main__":
