@@ -251,6 +251,7 @@ def run_session(runtime, nfc, recognizer, monitor_factory, stop, *, child_id=Non
         elif kind == "question":
             flow = value.flow
             status = ("answer_audio_unavailable" if value.playback_status == "unavailable" else
+                      "answer_audio_interrupted" if value.playback_status == "interrupted" else
                       flow.status.value if flow is not None else "no_speech")
             on_status("question", status)
         elif kind == "follow":

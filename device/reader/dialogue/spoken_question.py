@@ -9,6 +9,7 @@ from ..session.question_interrupt import QuestionStatus
 from ..session.voice_capture import VoiceCaptureResult, listen_for_question
 from ..session.voice_question import VoiceQuestionSession
 from ..speech.endpoint import EndpointState, SpeechEndpoint
+from ..speech.sherpa_tts import TtsError
 from .question_flow import (
     QuestionFlowResult,
     QuestionFlowStateError,
@@ -123,6 +124,9 @@ def handle_spoken_question(reader, recognizer, microphone, *, event_id, pending_
             except MissingPreparedAnswer:
                 _assert_state_unchanged(reader, snapshot)
                 return SpokenQuestionResult(capture, flow, "unavailable")
+            except TtsError as error:
+                _assert_state_unchanged(reader, snapshot)
+                return SpokenQuestionResult(capture, flow, "interrupted" if error.started else "unavailable")
             if inspect.isawaitable(playback):
                 if inspect.iscoroutine(playback):
                     playback.close()
