@@ -14,7 +14,7 @@ from psycopg.conninfo import make_conninfo
 
 sys.path.insert(0, str(Path("software/server").resolve()))
 from app.auth.passwords import hash_password
-from app.questions.answers import question_inbox, submit_answer
+from app.questions.answers import question_inbox, submit_answer, review_inbox, review_answer
 
 
 @unittest.skipUnless(os.environ.get("BESIDE_TEST_DATABASE_URL"), "需要隔离 PostgreSQL")
@@ -42,8 +42,8 @@ class QuestionAnswerTests(unittest.TestCase):
     def test_parent_evidence_and_http(self):
         c = self.conn
         password = hash_password("test-password")
-        c.execute("INSERT INTO accounts(id,auth_subject) VALUES ('p','p'),('other','other'),('t','t')")
-        for account, token in [("p", "A"*43), ("other", "B"*43), ("t", "C"*43)]:
+        c.execute("INSERT INTO accounts(id,auth_subject) VALUES ('p','p'),('other','other'),('t','t'),('reviewer','reviewer')")
+        for account, token in [("p", "A"*43), ("other", "B"*43), ("t", "C"*43), ("reviewer", "R"*43)]:
             c.execute("""INSERT INTO account_password_credentials
                 (id,account_id,algorithm,iterations,salt,password_digest)
                 VALUES (%s,%s,'pbkdf2_sha256',600000,%s,%s)""",
@@ -94,6 +94,25 @@ class QuestionAnswerTests(unittest.TestCase):
             submit_answer(c, "teacher", "C"*43, "q", 0, "荷叶旁", "荷叶旁边")
         self.assertEqual(submit_answer(c, "teacher", "C"*43, "qt", 0, "荷叶旁", "荷叶旁边")["revision"], 1)
         self.assertEqual(submit_answer(c, "parent", "A"*43, "qt", 1, "荷叶旁边", "荷叶旁边")["revision"], 2)
+        self.assertEqual(review_inbox(c, "parent", "R"*43)["items"], [])
+        c.execute("INSERT INTO question_reviewers(account_id,family_id) VALUES ('reviewer','f'),('p','f')")
+        pending = review_inbox(c, "parent", "R"*43)["items"]
+        draft_id = next(x["draftId"] for x in pending if x["questionId"] == "qt")
+        with self.assertRaises(PermissionError):
+            review_answer(c, "parent", "A"*43, draft_id, "approved", "")
+        with self.assertRaises(ValueError):
+            review_answer(c, "parent", "R"*43, draft_id, "rejected", "")
+        review_answer(c, "parent", "R"*43, draft_id, "rejected", "请补充完整答案")
+        self.assertEqual(next(x for x in question_inbox(c, "parent", "A"*43)["items"]
+                              if x["id"] == "qt")["status"], "rejected")
+        with self.assertRaises(RuntimeError):
+            review_answer(c, "parent", "R"*43, draft_id, "approved", "")
+        revised = submit_answer(c, "parent", "A"*43, "qt", 2, "纸船漂向荷叶旁边。", "荷叶旁边")
+        review_answer(c, "parent", "R"*43, revised["draftId"], "approved", "")
+        self.assertEqual(c.execute("SELECT count(*) FROM question_answer_reviews").fetchone()[0], 2)
+        self.assertEqual(c.execute("SELECT count(*) FROM reviewed_reader_knowledge").fetchone()[0], 0)
+        c.execute("UPDATE question_reviewers SET revoked_at=now() WHERE account_id='reviewer'")
+        self.assertEqual(review_inbox(c, "parent", "R"*43)["items"], [])
         c.execute("UPDATE class_grants SET revoked_at=now() WHERE id='qg'")
         self.assertEqual(question_inbox(c, "teacher", "C"*43)["items"], [])
         with self.assertRaises(PermissionError):

@@ -10,7 +10,7 @@ class LoginBody { auth_subject: string = ''; password: string = ''; }
 class QuestionItem {
   id: string = ''; childId: string = ''; nickname: string = ''; title: string = '';
   segmentId: string = ''; page: number = 0; sourceText: string = ''; question: string = '';
-  revision: number = 0;
+  revision: number = 0; status: string = ''; reviewReason: string = '';
 }
 class QuestionPage { items: QuestionItem[] = []; }
 class AnswerDraft { expectedRevision: number = 0; answer: string = ''; quote: string = ''; }
@@ -295,6 +295,9 @@ export struct FormalDashboard {
           Text(item.question).fontSize(17).fontColor(ACCENT)
           Text('书页原文：' + item.sourceText).fontSize(14).fontColor(MUTED)
           Text('草稿版本 ' + item.revision + ' · 提交后需审核')
+          Text(item.status === 'approved' ? '已通过审核' : item.status === 'rejected' ? '已退回' :
+            item.status === 'pending' ? '等待审核' : '尚未补答').fontColor(ACCENT)
+          if (item.reviewReason) { Text('审核意见：' + item.reviewReason).fontColor(MUTED) }
           if (this.draftId === item.id) {
             TextInput({ text: this.draftQuote, placeholder: '输入原文中的依据' })
               .onChange((v: string) => { this.draftQuote = v; })
@@ -308,7 +311,7 @@ export struct FormalDashboard {
               .onClick(() => { this.draftId = item.id; this.draftAnswer = ''; this.draftQuote = ''; })
           }
         }.width('100%').padding(12).backgroundColor(Color.White).borderRadius(16)
-      }, (item: QuestionItem) => item.id + ':' + item.revision.toString() + ':' + (this.draftId === item.id).toString())
+      }, (item: QuestionItem) => item.id + ':' + item.revision.toString() + ':' + item.status + ':' + (this.draftId === item.id).toString())
     }.width('100%')
   }
   async logout(): Promise<void> {

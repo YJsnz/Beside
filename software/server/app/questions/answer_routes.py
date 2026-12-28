@@ -7,7 +7,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from .answers import question_inbox, submit_answer
+from .answers import question_inbox, submit_answer, review_inbox, review_answer
 from ..dashboard.service import DashboardUnauthorized
 from ..plans.routes import _read_limited_body, _BodyTooLarge, _unique_object, _reject_constant
 
@@ -62,5 +62,33 @@ async def draft(role: str, question_id: str, request: Request):
             raise ValueError()
         result = await run_in_threadpool(_run, role, token, question_id, body)
         return JSONResponse(result, headers=HEADERS)
+    except Exception as exc:
+        return _error(exc)
+
+
+@router.get("/v1/app/{role}/question-reviews")
+async def reviews(role: str, request: Request):
+    try:
+        token = _token(request)
+        def operation():
+            with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True, connect_timeout=2) as conn:
+                return review_inbox(conn, role, token)
+        return JSONResponse(await run_in_threadpool(operation), headers=HEADERS)
+    except Exception as exc:
+        return _error(exc)
+
+
+@router.post("/v1/app/{role}/question-reviews/{draft_id}")
+async def decide_review(role: str, draft_id: str, request: Request):
+    try:
+        token = _token(request)
+        body = json.loads((await _read_limited_body(request)).decode("utf-8"),
+                          object_pairs_hook=_unique_object, parse_constant=_reject_constant)
+        if type(body) is not dict or set(body) != {"decision", "reason"}:
+            raise ValueError()
+        def operation():
+            with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True, connect_timeout=2) as conn:
+                return review_answer(conn, role, token, draft_id, body["decision"], body["reason"])
+        return JSONResponse(await run_in_threadpool(operation), headers=HEADERS)
     except Exception as exc:
         return _error(exc)

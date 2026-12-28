@@ -63,13 +63,16 @@ def _questions(cur, role, account, question_id=None):
         source = next((s for s in manifest["segments"] if s["segmentId"] == segment), None)
         if source is None or not isinstance(source.get("text"), str):
             raise ValueError("invalid source segment")
-        cur.execute("""SELECT id,revision FROM question_answer_drafts WHERE question_id=%s
-            ORDER BY revision DESC LIMIT 1""", (qid,))
+        cur.execute("""SELECT d.id,d.revision,r.decision,r.reason FROM question_answer_drafts d
+            LEFT JOIN question_answer_reviews r ON r.draft_id=d.id WHERE d.question_id=%s
+            ORDER BY d.revision DESC LIMIT 1""", (qid,))
         draft = cur.fetchone()
         result.append({"id": qid, "childId": child, "nickname": name, "packId": pack,
                        "title": manifest["title"], "segmentId": segment, "page": source["page"],
                        "sourceText": source["text"], "question": question,
-                       "createdAt": created.isoformat(), "revision": draft[1] if draft else 0})
+                       "createdAt": created.isoformat(), "revision": draft[1] if draft else 0,
+                       "status": (draft[2] or "pending") if draft else "unanswered",
+                       "reviewReason": (draft[3] or "") if draft else ""})
     return result
 
 
@@ -105,3 +108,51 @@ def submit_answer(conn, role, token, question_id, expected_revision, answer, quo
             VALUES (%s,%s,%s,%s,%s,%s,%s)""",
             (draft_id, question_id, account, role, expected_revision + 1, answer, quote))
         return {"draftId": draft_id, "revision": expected_revision + 1, "status": "pending"}
+
+
+def review_inbox(conn, role, token):
+    """Only explicitly provisioned family reviewers may see pending proposals."""
+    with conn.transaction(), conn.cursor() as cur:
+        account = _principal(conn, cur, role, token)
+        cur.execute("""SELECT d.id,q.id,q.family_id,q.pack_id,q.segment_id,q.question_text,
+                d.revision,d.answer,d.quote
+            FROM question_answer_drafts d JOIN question_requests q ON q.id=d.question_id
+            JOIN question_reviewers v ON v.family_id=q.family_id AND v.account_id=%s
+            LEFT JOIN question_answer_reviews r ON r.draft_id=d.id
+            WHERE v.revoked_at IS NULL AND d.author_id<>%s AND r.id IS NULL
+              AND NOT EXISTS (SELECT 1 FROM question_answer_drafts n
+                WHERE n.question_id=q.id AND n.revision>d.revision)
+            ORDER BY d.created_at,d.id LIMIT 100 FOR SHARE OF v""", (account, account))
+        return {"items": [{"draftId": d, "questionId": q, "packId": p, "segmentId": s,
+                           "question": text, "revision": rev, "answer": a, "quote": quote}
+                          for d, q, family, p, s, text, rev, a, quote in cur.fetchall()]}
+
+
+def review_answer(conn, role, token, draft_id, decision, reason):
+    _id(draft_id)
+    if decision not in ("approved", "rejected") or not isinstance(reason, str) or len(reason) > 1000:
+        raise ValueError("invalid review")
+    if "\x00" in reason or (decision == "rejected" and not reason.strip()):
+        raise ValueError("review reason required")
+    reason.encode("utf-8")
+    with conn.transaction(), conn.cursor() as cur:
+        account = _principal(conn, cur, role, token)
+        cur.execute("""SELECT q.id,q.family_id,d.author_id,d.revision
+            FROM question_answer_drafts d JOIN question_requests q ON q.id=d.question_id
+            WHERE d.id=%s FOR UPDATE OF q""", (draft_id,))
+        row = cur.fetchone()
+        if not row or row[2] == account:
+            raise PermissionError()
+        question_id, family, _, revision = row
+        cur.execute("""SELECT 1 FROM question_reviewers WHERE account_id=%s AND family_id=%s
+            AND revoked_at IS NULL FOR SHARE""", (account, family))
+        if not cur.fetchone():
+            raise PermissionError()
+        cur.execute("""SELECT 1 FROM question_answer_drafts WHERE question_id=%s AND revision>%s
+            UNION ALL SELECT 1 FROM question_answer_reviews WHERE draft_id=%s LIMIT 1""",
+            (question_id, revision, draft_id))
+        if cur.fetchone():
+            raise RuntimeError("revision conflict")
+        cur.execute("""INSERT INTO question_answer_reviews(id,draft_id,reviewer_id,decision,reason)
+            VALUES (%s,%s,%s,%s,%s)""", (str(uuid.uuid4()), draft_id, account, decision, reason))
+        return {"draftId": draft_id, "status": decision}
