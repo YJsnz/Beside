@@ -9,12 +9,13 @@ from starlette.concurrency import run_in_threadpool
 from .service import publish_task, cancel_task, revise_task, TaskDenied, TaskConflict, DashboardUnauthorized
 from ..plans.routes import _read_limited_body, _BodyTooLarge, _unique_object, _reject_constant
 import json
-from pydantic import BaseModel, ConfigDict, StrictInt, Field
+from pydantic import BaseModel, ConfigDict, StrictInt, StrictBool, Field
 from .tiers import list_tiers, save_tier, task_evidence, tier_advice
 from .groups import regroup, group_history
 from .capacity import task_capacity
 from .cycles import cycle
 from .reminders import reminder_candidates, send_reminders
+from .narration_rules import list_rules, save_rule
 
 router = APIRouter()
 
@@ -42,6 +43,16 @@ class TierBody(BaseModel):
     difficulty: StrictInt
     targetMinutes: StrictInt
     questionCount: StrictInt
+
+
+class NarrationBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    detailPackId: str
+    thinkingPackId: str
+    detailRequires: str | None
+    thinkingRequires: str | None
+    enabled: StrictBool
+    expectedRevision: StrictInt
 
 
 class GroupBody(BaseModel):
@@ -89,6 +100,19 @@ def _tier_operation(authorization, operation, *args):
     except Exception:
         return JSONResponse({"detail": "service unavailable"}, 503, headers=headers)
     return JSONResponse(result, headers=headers)
+
+
+@router.get("/v1/teacher/classes/{class_id}/narration-rules")
+async def get_narration_rules(class_id: str, authorization: str | None = Header(default=None)):
+    return await run_in_threadpool(_tier_operation, authorization, list_rules, class_id)
+
+
+@router.put("/v1/teacher/classes/{class_id}/narration-rules/{basic}")
+async def put_narration_rule(class_id: str, basic: str, body: NarrationBody,
+                             authorization: str | None = Header(default=None)):
+    return await run_in_threadpool(_tier_operation, authorization, save_rule, class_id, basic,
+        body.detailPackId, body.thinkingPackId, body.detailRequires, body.thinkingRequires,
+        body.enabled, body.expectedRevision)
 
 
 @router.get("/v1/teacher/classes/{class_id}/tiers")

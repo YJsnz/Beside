@@ -75,6 +75,15 @@ class TierSetting {
 }
 class TierPage { items: TierSetting[] = []; }
 class TierBody { expectedRevision: number = 0; difficulty: number = 1; targetMinutes: number = 10; questionCount: number = 1; }
+class NarrationRule {
+  basicPackId: string = ''; detailPackId: string = ''; thinkingPackId: string = '';
+  detailRequires: string | null = null; thinkingRequires: string | null = null; enabled: boolean = true; revision: number = 0;
+}
+class NarrationPage { items: NarrationRule[] = []; }
+class NarrationBody {
+  detailPackId: string = ''; thinkingPackId: string = ''; detailRequires: string | null = null;
+  thinkingRequires: string | null = null; enabled: boolean = true; expectedRevision: number = 0;
+}
 class EvidenceAssignment {
   assignmentId: string = ''; childId: string = ''; status: string = ''; effectiveMs: number = 0;
   questions: number = 0; sessions: number = 0;
@@ -245,6 +254,16 @@ export struct FormalDashboard {
   @State data: Dashboard = new Dashboard();
   @State selected: number = 0;
   @State packIndex: number = 0;
+  @State narrationRules: NarrationRule[] = [];
+  @State narrationClass: string = '';
+  @State narrationBasic: number = -1;
+  @State narrationDetail: number = -1;
+  @State narrationThinking: number = -1;
+  @State narrationDetailRequires: string | null = 'basic';
+  @State narrationThinkingRequires: string | null = 'detail';
+  @State narrationEnabled: boolean = true;
+  @State narrationRevision: number = 0;
+  private narrationGeneration: number = 0;
   @State tab: number = 0;
   @State confirm: boolean = false;
   @State taskFilter: number = 0;
@@ -270,7 +289,7 @@ export struct FormalDashboard {
   private timer: number = -1;
 
   onVisibilityChanged(): void {
-    if (!this.foreground) { this.clearDiscussionCache(); this.clearTiers(); this.clearEvidence(); this.clearGrouping(); }
+    if (!this.foreground) { this.clearDiscussionCache(); this.clearTiers(); this.clearNarration(); this.clearEvidence(); this.clearGrouping(); }
     else if (this.signedIn && !this.busy) { this.reload(); }
   }
 
@@ -296,7 +315,7 @@ export struct FormalDashboard {
   }
   aboutToDisappear(): void {
     this.active = false; clearInterval(this.timer); this.token = ''; this.password = '';
-    this.clearDiscussionCache(); this.clearTiers(); this.clearEvidence(); this.clearGrouping(); this.questionItems = [];
+    this.clearDiscussionCache(); this.clearTiers(); this.clearNarration(); this.clearEvidence(); this.clearGrouping(); this.questionItems = [];
   }
 
   async request(path: string, method: http.RequestMethod, body: string = '', key: string = ''): Promise<string> {
@@ -310,7 +329,7 @@ export struct FormalDashboard {
       const result = await client.request(this.endpoint + path, options);
       if (result.responseCode !== 200 && result.responseCode !== 201) {
         if (result.responseCode === 401) {
-          this.token = ''; this.signedIn = false; this.data = new Dashboard(); this.clearDiscussionCache(); this.clearTiers(); this.clearEvidence(); this.clearGrouping();
+          this.token = ''; this.signedIn = false; this.data = new Dashboard(); this.clearDiscussionCache(); this.clearTiers(); this.clearNarration(); this.clearEvidence(); this.clearGrouping();
           try { await clearSession(this.role); } catch (e) { this.message = '安全存储清理失败'; }
         }
         if (result.responseCode === 403) { throw new Error('当前账号没有操作权限'); }
@@ -547,6 +566,63 @@ export struct FormalDashboard {
   clearTiers(): void {
     this.tierGeneration++; this.tiers = []; this.tierLoadedClass = ''; this.tierIndex = 0;
     this.tierDifficulty = '1'; this.tierMinutes = '10'; this.tierQuestions = '1';
+  }
+
+  clearNarration(): void {
+    this.narrationGeneration++; this.narrationRules = []; this.narrationClass = '';
+    this.narrationBasic = -1; this.narrationDetail = -1; this.narrationThinking = -1;
+    this.narrationDetailRequires = 'basic'; this.narrationThinkingRequires = 'detail';
+    this.narrationEnabled = true; this.narrationRevision = 0;
+  }
+
+  async loadNarration(): Promise<void> {
+    const classroom = this.data.classes[this.selected];
+    if (!classroom || this.busy) { return; }
+    this.clearNarration(); const generation = this.narrationGeneration;
+    this.busy = true;
+    try {
+      const raw = await this.request('/v1/teacher/classes/' + encodeURIComponent(classroom.id) + '/narration-rules', http.RequestMethod.GET);
+      if (!this.active || !this.foreground || generation !== this.narrationGeneration ||
+        this.data.classes[this.selected]?.id !== classroom.id) { return; }
+      const page = JSON.parse(raw) as NarrationPage;
+      if (!Array.isArray(page.items)) { throw new Error('听法规则格式错误'); }
+      this.narrationRules = page.items; this.narrationClass = classroom.id;
+    } catch (e) { this.message = '加载听法规则失败或权限已变更'; }
+    finally { this.busy = false; }
+  }
+
+  selectNarrationBasic(index: number): void {
+    const pack = this.data.packs[index];
+    if (!pack) { return; }
+    const rule = this.narrationRules.find((r: NarrationRule) => r.basicPackId === pack.id);
+    this.narrationBasic = index;
+    this.narrationDetail = rule ? this.data.packs.findIndex((p: Pack) => p.id === rule.detailPackId) : -1;
+    this.narrationThinking = rule ? this.data.packs.findIndex((p: Pack) => p.id === rule.thinkingPackId) : -1;
+    this.narrationDetailRequires = rule ? rule.detailRequires : 'basic';
+    this.narrationThinkingRequires = rule ? rule.thinkingRequires : 'detail';
+    this.narrationEnabled = rule ? rule.enabled : true; this.narrationRevision = rule ? rule.revision : 0;
+  }
+
+  async saveNarration(): Promise<void> {
+    const classroom = this.data.classes[this.selected];
+    const basic = this.data.packs[this.narrationBasic], detail = this.data.packs[this.narrationDetail];
+    const thinking = this.data.packs[this.narrationThinking];
+    if (this.busy || !classroom || classroom.id !== this.narrationClass || !basic || !detail || !thinking ||
+      basic.id === detail.id || basic.id === thinking.id || detail.id === thinking.id) { return; }
+    const body = new NarrationBody(); body.detailPackId = detail.id; body.thinkingPackId = thinking.id;
+    body.detailRequires = this.narrationDetailRequires; body.thinkingRequires = this.narrationThinkingRequires;
+    body.enabled = this.narrationEnabled; body.expectedRevision = this.narrationRevision;
+    const generation = this.narrationGeneration; this.busy = true;
+    try {
+      const raw = await this.request('/v1/teacher/classes/' + encodeURIComponent(classroom.id) + '/narration-rules/' +
+        encodeURIComponent(basic.id), http.RequestMethod.PUT, JSON.stringify(body));
+      if (!this.active || !this.foreground || generation !== this.narrationGeneration ||
+        this.data.classes[this.selected]?.id !== classroom.id) { return; }
+      const result = JSON.parse(raw) as NarrationRule;
+      this.narrationRules = this.narrationRules.filter((r: NarrationRule) => r.basicPackId !== basic.id).concat([result]);
+      this.selectNarrationBasic(this.narrationBasic); this.message = '听法规则已保存';
+    } catch (e) { this.message = '保存失败，请核对同书页段和规则版本'; }
+    finally { this.busy = false; }
   }
   selectTier(index: number): void {
     this.tierIndex = index;
@@ -847,7 +923,7 @@ export struct FormalDashboard {
     catch (e) { this.message = '本机已退出，服务端注销未确认'; }
     finally {
       try { await clearSession(this.role); } catch (e) { this.message = '本机安全存储清理失败，请检查系统存储'; }
-      this.clearDiscussionCache(); this.clearTiers(); this.clearEvidence(); this.clearGrouping(); this.questionItems = []; this.draftId = '';
+      this.clearDiscussionCache(); this.clearTiers(); this.clearNarration(); this.clearEvidence(); this.clearGrouping(); this.questionItems = []; this.draftId = '';
       this.token = ''; this.password = ''; this.signedIn = false; this.data = new Dashboard();
       this.selected = 0; this.tab = 0; this.confirm = false; this.requestKey = ''; this.busy = false;
       this.className = ''; this.classRequestKey = ''; this.inviteCode = ''; this.inviteClassId = ''; this.editTaskId = ''; this.editRevision = 0;
@@ -1060,7 +1136,9 @@ export struct FormalDashboard {
             .enabled(!this.busy).onClick(() => {
               this.selected = i; this.confirm = false; this.editTaskId = ''; this.editRevision = 0;
               this.detailId = ''; this.inviteCode = ''; this.clearTiers(); this.clearEvidence(); this.clearGrouping();
+              this.clearNarration();
               if (this.tab === 5) { this.loadTiers(); }
+              if (this.tab === 7) { this.loadNarration(); }
             })
         }, (c: Classroom, i: number) => c.id + ':' + (i === this.selected).toString())
         if (this.data.classes.length === 0) { Text('暂无任教班级') }
@@ -1168,6 +1246,52 @@ export struct FormalDashboard {
         }, (r: Recent) => r.id + ':' + r.finished.toString() + ':' + r.effectiveMs.toString())
       }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 })
     }
+  }
+  @Builder
+  NarrationSettings() {
+    Column({ space: 10 }) {
+      this.Title('绘本听法与解锁')
+      Text('听法规则独立于学生档位。选择同一本书的三种已发布资源。').fontColor(MUTED)
+      Button('加载听法规则').enabled(!this.busy && !!this.data.classes[this.selected])
+        .onClick(() => { this.loadNarration(); })
+      if (this.narrationClass === this.data.classes[this.selected]?.id) {
+        ForEach(this.data.packs, (p: Pack, i: number) => {
+          Column({ space: 4 }) {
+            Text(p.title + ' · ' + p.id).fontColor(INK).fontSize(13)
+            Row({ space: 4 }) {
+              Button('基础').backgroundColor(this.narrationBasic === i ? ACCENT : TINT).fontColor(this.narrationBasic === i ? Color.White : ACCENT)
+                .enabled(!this.busy).onClick(() => { this.selectNarrationBasic(i); })
+              Button('细节').backgroundColor(this.narrationDetail === i ? ACCENT : TINT).fontColor(this.narrationDetail === i ? Color.White : ACCENT)
+                .enabled(!this.busy).onClick(() => { this.narrationDetail = i; })
+              Button('思考').backgroundColor(this.narrationThinking === i ? ACCENT : TINT).fontColor(this.narrationThinking === i ? Color.White : ACCENT)
+                .enabled(!this.busy).onClick(() => { this.narrationThinking = i; })
+            }
+          }.width('100%').alignItems(HorizontalAlign.Start)
+        }, (p: Pack, i: number) => p.id + ':' + (this.narrationBasic === i) + ':' + (this.narrationDetail === i) + ':' + (this.narrationThinking === i))
+        Text('细节拓展开放条件').fontColor(INK)
+        Row({ space: 6 }) {
+          Button('直接开放').backgroundColor(this.narrationDetailRequires === null ? ACCENT : TINT)
+            .onClick(() => { this.narrationDetailRequires = null; })
+          Button('完成基础').backgroundColor(this.narrationDetailRequires === 'basic' ? ACCENT : TINT)
+            .onClick(() => { this.narrationDetailRequires = 'basic'; })
+        }
+        Text('思考提问开放条件').fontColor(INK)
+        Row({ space: 6 }) {
+          Button('直接开放').backgroundColor(this.narrationThinkingRequires === null ? ACCENT : TINT)
+            .onClick(() => { this.narrationThinkingRequires = null; })
+          Button('完成基础').backgroundColor(this.narrationThinkingRequires === 'basic' ? ACCENT : TINT)
+            .onClick(() => { this.narrationThinkingRequires = 'basic'; })
+          Button('完成细节').backgroundColor(this.narrationThinkingRequires === 'detail' ? ACCENT : TINT)
+            .onClick(() => { this.narrationThinkingRequires = 'detail'; })
+        }
+        Button(this.narrationEnabled ? '规则已启用，点击停用' : '规则已停用，点击启用').enabled(!this.busy)
+          .onClick(() => { this.narrationEnabled = !this.narrationEnabled; })
+        Button('保存听法规则').backgroundColor(ACCENT).enabled(!this.busy && this.narrationBasic >= 0 &&
+          this.narrationDetail >= 0 && this.narrationThinking >= 0 && this.narrationBasic !== this.narrationDetail &&
+          this.narrationBasic !== this.narrationThinking && this.narrationDetail !== this.narrationThinking)
+          .onClick(() => { this.saveNarration(); })
+      }
+    }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22)
   }
   @Builder
   TierSettings() {
@@ -1424,12 +1548,17 @@ export struct FormalDashboard {
                   .enabled(!this.busy).onClick(() => { this.clearGrouping(); this.tab = 5; this.loadTiers(); })
               }
             }
+            if (this.role === 'teacher') {
+              Button('听法配置').backgroundColor(this.tab === 7 ? TINT : '#F3F6FA').fontColor(ACCENT)
+                .enabled(!this.busy).onClick(() => { this.tab = 7; this.loadNarration(); })
+            }
             if (this.tab === 1) { this.Catalog() }
             else if (this.tab === 2 && this.role === 'teacher') { this.ClassManagement() }
             else if (this.tab === 3 && this.role === 'teacher') { this.QuestionInbox() }
             else if (this.tab === 4 && this.role === 'teacher') { this.DiscussionNotifications() }
             else if (this.tab === 5 && this.role === 'teacher') { this.TierSettings() }
             else if (this.tab === 6) { this.NotificationInbox() }
+            else if (this.tab === 7 && this.role === 'teacher') { this.NarrationSettings() }
             else if (this.role === 'parent') { this.ParentReport() }
             else { this.TeacherBoard() }
           }
