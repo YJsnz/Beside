@@ -112,7 +112,7 @@ def handle_spoken_question(reader, recognizer, microphone, *, event_id, pending_
                 dynamic = None
             _assert_state_unchanged(reader, snapshot)
             if dynamic is not None and dynamic.retrieval is not None:
-                flow = replace(flow, status=RetrievalStatus.ANSWERED, retrieval=dynamic.retrieval)
+                flow = replace(flow, status=RetrievalStatus.ANSWERED, retrieval=dynamic.retrieval, dynamic_voice=dynamic.voice)
             else:
                 flow = handle_reading_question(reader, event_id=event_id, question=capture.question.text,
                     pending_store=pending_store, upload_binding=binding, knowledge_entries=knowledge_entries, spoken=True)

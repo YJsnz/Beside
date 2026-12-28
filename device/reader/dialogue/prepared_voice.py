@@ -28,7 +28,7 @@ def make_prepared_answer_player(reader, *, voice_id=DEFAULT_PREPARED_VOICE_ID,
                                 device=device, output_factory=output_factory, before_output=before_output)
 
 
-def make_hybrid_answer_player(reader, *, tts=None, tts_voice_id=None,
+def make_hybrid_answer_player(reader, *, tts=None, tts_voice_id=None, remote_voice=None,
                               voice_id=DEFAULT_PREPARED_VOICE_ID,
                               device="plughw:CARD=Device,DEV=0", output_factory=AlsaPcmOutput):
     """Prefer recordings; synthesize missing answers only with an explicitly matched voice.
@@ -66,6 +66,11 @@ def make_hybrid_answer_player(reader, *, tts=None, tts_voice_id=None,
                     return narration(flow)
                 except MissingPreparedAnswer:
                     pass
+            if remote_voice is not None and getattr(flow, "dynamic_voice", None) is not None:
+                from .remote_voice import BoundRemoteTts
+                remote = TtsAnswerPlayer(BoundRemoteTts(remote_voice, flow), is_current=guard, device=device,
+                                         output_factory=output_factory, before_output=cue)
+                return remote(flow)
             if synthesized is None:
                 raise
             return synthesized(flow)

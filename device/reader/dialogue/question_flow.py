@@ -492,6 +492,7 @@ class QuestionFlowResult:
     pending_question: Optional[PendingQuestion] = None
     upload_context: Optional[dict[str, Any]] = None
     enqueued: bool = False
+    dynamic_voice: object = None
 
     @property
     def answer(self) -> Optional[str]:

@@ -64,6 +64,7 @@ class Settings:
     tts: dict | None
     sync_interval_seconds: int | None = None
     speech_monitor: dict | None = None
+    remote_voice: bool = False
 
     @classmethod
     def load(cls, path):
@@ -102,6 +103,9 @@ class Settings:
         if type(address) is not int or not 0x03 <= address <= 0x77:
             raise ValueError("invalid I2C address")
         voice_id = string("voice_id", DEFAULT_PREPARED_VOICE_ID)
+        remote_voice = data.get("remote_voice", False)
+        if type(remote_voice) is not bool or (remote_voice and not url):
+            raise ValueError("remote voice requires an API URL")
         tts = data.get("tts")
         interval = data.get("sync_interval_seconds")
         if interval is not None and (type(interval) is not int or not 30 <= interval <= 300 or not url):
@@ -117,7 +121,7 @@ class Settings:
         return cls(location("library_root"), location("state_dir"), location("replica_path"), location("model_root"),
                    string("scope"), registry, child, string("audio_input", "plughw:CARD=Device,DEV=0"),
                    string("audio_output", "plughw:CARD=Device,DEV=0"), string("i2c_device", "/dev/i2c-3"),
-                   address, voice_id, url, echo, tts, interval, validate_monitor_options(data.get("speech_monitor")))
+                   address, voice_id, url, echo, tts, interval, validate_monitor_options(data.get("speech_monitor")), remote_voice)
 
 
 class RetryingNfc:
@@ -355,6 +359,7 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
     def answer_player(reader):
         player = make_hybrid_answer_player(reader, voice_id=settings.voice_id,
             tts=tts, tts_voice_id=settings.voice_id if tts is not None else None,
+            remote_voice=dynamic.voice_synthesizer if dynamic is not None else None,
             device=settings.audio_output, output_factory=output_factory)
         return player
 
@@ -363,7 +368,7 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
         def token():
             return os.environ.get("BESIDE_DEVICE_TOKEN", "")
         if token():
-            dynamic = DynamicAnswerClient(settings.api_url, token)
+            dynamic = DynamicAnswerClient(settings.api_url, token, voice_id=settings.voice_id if settings.remote_voice else None)
 
     with ExitStack() as stack:
         journal = ReadingJournal(settings.state_dir / "reading-journal.sqlite3")
