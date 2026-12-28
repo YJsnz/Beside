@@ -114,6 +114,9 @@ class QuestionAnswerTests(unittest.TestCase):
         self.assertEqual(send_message(c, "parent", "A"*43, task_thread, "m1", "谢谢老师")["sequence"], 1)
         self.assertEqual(c.execute("""SELECT count(*) FROM changes
             WHERE kind='discussion' AND resource_id=%s AND scope_id='account:t'""", (task_thread,)).fetchone()[0], 1)
+        from app.worker.notifications import deliver_one
+        self.assertEqual(deliver_one(c), "delivered")
+        self.assertEqual(c.execute("""SELECT count(*) FROM account_notifications WHERE account_id='t'""").fetchone()[0], 1)
         with self.assertRaises(RuntimeError):
             send_message(c, "parent", "A"*43, task_thread, "m1", "改写")
         unread = {x["id"]: x["unread"] for x in list_discussions(c, "teacher", "C"*43)["items"]}
