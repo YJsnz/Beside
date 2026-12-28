@@ -411,6 +411,30 @@ class ClassroomFlowTests(unittest.TestCase):
                 replica.close()
             teacher_board = self.f.client.get("/v1/app/teacher/dashboard", headers=teacher).json()
             self.assertEqual(teacher_board["classes"][0]["tasks"], [])
+            self.f.conn.execute("""INSERT INTO reading_sessions(id,profile_id,child_id,pack_id,started_at)
+                SELECT 'timeline-'||n,%s,%s,%s,now()-n*interval '1 minute' FROM generate_series(1,52) n""",
+                (family_grant.binding.profile_id, family["child_id"], pack))
+            self.f.conn.execute("""INSERT INTO reading_sessions(id,profile_id,child_id,pack_id,started_at)
+                VALUES ('old-timeline',%s,%s,%s,now()-interval '8 days')""",
+                (family_grant.binding.profile_id, family["child_id"], pack))
+            board = self.f.client.get("/v1/app/parent/dashboard", headers=parent).json()
+            child = board["children"][0]
+            self.assertEqual(len(child["timeline"]), 50)
+            self.assertTrue(child["timelineNext"])
+            timeline_path = "/v1/children/" + family["child_id"] + "/timeline"
+            tail = self.f.client.get(timeline_path, headers=parent, params={"before": child["timelineNext"]})
+            self.assertEqual(tail.status_code, 200, tail.text)
+            entries = child["timeline"] + tail.json()["items"]
+            self.assertEqual(len({e["id"] for e in entries if e["id"].startswith("timeline-")}), 52)
+            self.assertNotIn("old-timeline", {e["id"] for e in entries})
+            self.assertTrue(any(e["source"] == "family" for e in entries))
+            self.assertTrue(any(e["source"] == "class" for e in entries))
+            self.assertTrue(any(e["source"] == "class" and e["taskResult"] == "completed" for e in entries))
+            stranger_parent = self.account("stranger-parent", "parent")
+            self.assertEqual(self.f.client.get(timeline_path, headers=stranger_parent).status_code, 403)
+            self.assertEqual(self.f.client.get(timeline_path, headers=teacher).status_code, 401)
+            self.assertEqual(self.f.client.get(timeline_path, headers=parent,
+                params={"before": "old-timeline"}).status_code, 400)
 
     def test_selected_students_get_one_assignment_on_retry(self):
         import json

@@ -1,6 +1,7 @@
 """Read only dashboard projections, scoped to the current application account."""
 from datetime import datetime, timedelta, timezone
 import json
+import re
 
 from ..auth.sessions import authenticate_session
 from ..plans.service import _verify_publication_manifest
@@ -9,6 +10,57 @@ from ..reading.events import _selected_coverage_complete
 
 class DashboardUnauthorized(Exception):
     """The application session is no longer valid."""
+
+
+def timeline_page(cur, child_id, now, before=None, limit=50):
+    """Read a stable, bounded page of one child's recent reading sessions."""
+    if before is not None and (not isinstance(before, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", before)):
+        raise ValueError("invalid timeline cursor")
+    cutoff = now - timedelta(days=7)
+    boundary = None
+    if before:
+        cur.execute("""SELECT started_at,id FROM reading_sessions
+            WHERE child_id=%s AND id=%s AND started_at>=%s AND started_at<=%s""", (child_id, before, cutoff, now))
+        boundary = cur.fetchone()
+        if not boundary:
+            raise ValueError("invalid timeline cursor")
+    cur.execute("""
+        SELECT s.id,p.book_id,s.pack_id,s.started_at,COALESCE(r.ended,false),COALESCE(r.effective_ms,0),
+          CASE WHEN s.assignment_id IS NOT NULL THEN 'class' WHEN s.family_plan_id IS NOT NULL THEN 'family'
+               ELSE 'free' END, a.status
+        FROM reading_sessions s JOIN story_packs p ON p.id=s.pack_id
+        LEFT JOIN reading_session_summaries r ON r.session_id=s.id
+        LEFT JOIN assignments a ON a.id=s.assignment_id
+        WHERE s.child_id=%s AND s.started_at>=%s AND s.started_at<=%s
+          AND (%s::timestamptz IS NULL OR (s.started_at,s.id)<(%s::timestamptz,%s::text))
+        ORDER BY s.started_at DESC,s.id DESC LIMIT %s
+    """, (child_id, cutoff, now, boundary[0] if boundary else None,
+          boundary[0] if boundary else None, boundary[1] if boundary else None, limit + 1))
+    rows = cur.fetchall()
+    items = [{"id": i, "bookId": book, "packId": pack, "startedAt": started.isoformat(),
+              "finished": ended, "effectiveMs": int(ms), "source": source, "taskResult": status}
+             for i, book, pack, started, ended, ms, source, status in rows[:limit]]
+    return {"items": items, "nextBefore": items[-1]["id"] if len(rows) > limit else None}
+
+
+def parent_timeline(conn, token, child_id, before=None, now=None):
+    if not isinstance(child_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", child_id):
+        raise ValueError("invalid child")
+    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    with conn.transaction(), conn.cursor() as cur:
+        principal = authenticate_session(conn, "parent", token)
+        if principal is None:
+            raise DashboardUnauthorized()
+        cur.execute("SELECT id FROM accounts WHERE id=%s FOR SHARE", (principal.account_id,))
+        cur.execute("SELECT id FROM app_sessions WHERE id=%s FOR SHARE", (principal.session_id,))
+        if authenticate_session(conn, "parent", token) != principal:
+            raise DashboardUnauthorized()
+        cur.execute("""SELECT 1 FROM child_access a JOIN family_members m
+            ON m.id=a.member_id AND m.family_id=a.family_id WHERE a.child_id=%s
+            AND m.account_id=%s AND m.ended_at IS NULL FOR SHARE OF a,m""", (child_id, principal.account_id))
+        if not cur.fetchone():
+            raise PermissionError()
+        return timeline_page(cur, child_id, now, before)
 
 
 def dashboard(conn, application, token, now=None):
@@ -114,6 +166,7 @@ def dashboard(conn, application, token, now=None):
                 recent = [{"id": i, "bookId": b, "startedAt": t.isoformat(),
                            "finished": bool(end), "effectiveMs": int(ms or 0)}
                           for i, b, t, end, ms in cur.fetchall()]
+                timeline = timeline_page(cur, child_id, now)
                 cur.execute("""
                     SELECT p.id,r.pack_id,r.start_date,r.end_date,r.revision,r.rules
                     FROM family_plans p JOIN family_plan_revisions r ON r.family_plan_id=p.id
@@ -146,6 +199,7 @@ def dashboard(conn, application, token, now=None):
                 enrollments = [{"id": i, "className": n, "status": s} for i, n, s in cur.fetchall()]
                 result["children"].append({"id": child_id, "nickname": nickname,
                     "daysMs": days, "questions": questions, "recent": recent, "plans": plans,
+                    "timeline": timeline["items"], "timelineNext": timeline["nextBefore"],
                     "enrollments": enrollments})
         else:
             cur.execute("""
