@@ -8,6 +8,7 @@ import time
 import unittest
 from unittest.mock import patch
 import uuid
+import hashlib
 
 import psycopg
 from psycopg import sql
@@ -102,6 +103,35 @@ class NotificationWorkerTests(unittest.TestCase):
         finally:
             worker.terminate()
             worker.wait(timeout=10)
+
+    def test_app_inbox_rechecks_role_and_revocation_on_open(self):
+        from fastapi.testclient import TestClient
+        sys.path.insert(0, str(Path("software/server").resolve()))
+        from app.main import app
+        self.conn.execute("""INSERT INTO account_password_credentials
+            (id,account_id,algorithm,iterations,salt,password_digest)
+            VALUES ('cred','parent','pbkdf2_sha256',600000,%s,%s)""", (bytes(16), bytes(32)))
+        self.conn.execute("""INSERT INTO app_sessions(id,account_id,password_credential_id,application,token_digest,expires_at)
+            VALUES ('session','parent','cred','parent',%s,now()+interval '1 hour')""",
+            (hashlib.sha256(("A"*43).encode()).hexdigest(),))
+        self.enqueue()
+        self.assertEqual(notifications.deliver_one(self.conn), "delivered")
+        headers = {"Authorization": "Bearer " + "A"*43}
+        with patch.dict(os.environ, {"DATABASE_URL": self.url}), TestClient(app) as client:
+            path = "/v1/app/parent/notifications"
+            result = client.get(path, headers=headers)
+            self.assertEqual(result.status_code, 200, result.text)
+            item = result.json()["items"][0]
+            self.assertEqual(set(item), {"id", "kind", "createdAt", "readAt"})
+            self.assertIsNone(item["readAt"])
+            self.assertEqual(client.get("/v1/app/teacher/notifications", headers=headers).status_code, 401)
+            opened = client.post(path + "/" + item["id"] + "/open", headers=headers)
+            self.assertEqual(opened.status_code, 200, opened.text)
+            self.assertEqual(opened.json()["resourceId"], "task")
+            self.assertIsNotNone(client.get(path, headers=headers).json()["items"][0]["readAt"])
+            self.conn.execute("UPDATE class_grants SET revoked_at=now() WHERE id='grant'")
+            self.assertEqual(client.get(path, headers=headers).json()["items"], [])
+            self.assertEqual(client.post(path + "/" + item["id"] + "/open", headers=headers).status_code, 403)
 
     def test_transient_failure_retries_and_parallel_workers_do_not_duplicate(self):
         self.enqueue(count=12)

@@ -34,6 +34,7 @@ from .questions.answer_routes import router as answer_drafts_router
 from .discussions.routes import router as discussions_router
 from .reading.routes import router as reading_router
 from .sync.routes import router as sync_router
+from .sync.inbox_routes import router as inbox_router
 
 @asynccontextmanager
 async def lifespan(app):
@@ -65,6 +66,7 @@ app.include_router(answer_drafts_router)
 app.include_router(discussions_router)
 app.include_router(reading_router)
 app.include_router(sync_router)
+app.include_router(inbox_router)
 
 DB_CONNECT_TIMEOUT_SECONDS = 2
 

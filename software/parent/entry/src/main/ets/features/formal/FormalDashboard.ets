@@ -2,6 +2,7 @@ import { ReadingCharacter } from '../design/ReadingCharacter';
 import { ACCENT, INK, MUTED, PAPER, TINT, LINE, WARM } from '../design/Design';
 import { http } from '@kit.NetworkKit';
 import { StoredSession, readSession, saveSession, clearSession } from '../../services/SessionStore';
+import { InboxItem, InboxPage, InboxOpened, validInboxPage, notificationLabel } from '../../services/NotificationTypes';
 import { buildPlanBody, localPlanDate, validPlanRange } from './PlanDates';
 import { selectionIndex, sameTimelineChild } from './Selection';
 import { shiftWeek, categoryName, trendText, percentText } from './WeekComparison';
@@ -157,6 +158,84 @@ class PublishBody { classId: string = ''; packId: string = ''; requestKey: strin
 
 @Component
 export struct FormalDashboard {
+  @State inboxItems: InboxItem[] = [];
+  @State inboxError: string = '';
+  @State inboxBefore: string = '';
+  @State inboxOpenedId: string = '';
+  @State inboxDetail: InboxOpened | null = null;
+  private inboxGeneration: number = 0;
+  clearInbox(): void {
+    this.inboxGeneration++; this.inboxError = ''; this.inboxItems = []; this.inboxBefore = ''; this.inboxOpenedId = '';
+    this.inboxDetail = null;
+  }
+  async refreshInbox(append: boolean = false): Promise<void> {
+    if (!this.active || !this.foreground || !this.token || (append && !this.inboxBefore)) { return; }
+    const generation = ++this.inboxGeneration;
+    const path = '/v1/app/' + this.role + '/notifications';
+    const before = append ? '?before=' + encodeURIComponent(this.inboxBefore) : '';
+    try {
+      const page = JSON.parse(await this.request(path + before, http.RequestMethod.GET)) as InboxPage;
+      if (!validInboxPage(page)) { throw new Error('通知格式错误'); }
+      let detail: InboxOpened | null = null;
+      if (this.inboxOpenedId) {
+        detail = JSON.parse(await this.request(path + '/' + encodeURIComponent(this.inboxOpenedId) + '/open',
+          http.RequestMethod.POST, '{}')) as InboxOpened;
+        if (detail.kind !== 'class_task' || !detail.resourceId) { detail = null; }
+      }
+      if (!this.active || !this.foreground || generation !== this.inboxGeneration) { return; }
+      this.inboxItems = append ? this.inboxItems.concat(page.items) : page.items;
+      this.inboxBefore = page.nextBefore || ''; this.inboxDetail = detail;
+      if (!detail) { this.inboxOpenedId = ''; }
+    } catch (e) {
+      if (generation === this.inboxGeneration) { this.clearInbox(); }
+    }
+  }
+  async openInbox(item: InboxItem): Promise<void> {
+    if (this.busy || !this.foreground) { return; }
+    this.busy = true; this.message = ''; const generation = this.inboxGeneration;
+    let thread = ''; this.inboxError = '';
+    try {
+      const path = '/v1/app/' + this.role + '/notifications/' + encodeURIComponent(item.id) + '/open';
+      const detail = JSON.parse(await this.request(path, http.RequestMethod.POST, '{}')) as InboxOpened;
+      if (!this.active || !this.foreground || generation !== this.inboxGeneration || !detail.resourceId) { return; }
+      if (detail.kind === 'discussion') { thread = detail.resourceId; }
+      else if (detail.kind === 'class_task') { this.inboxOpenedId = item.id; this.inboxDetail = detail; }
+      else { throw new Error('通知类型不可用'); }
+      await this.refreshInbox();
+    } catch (e) {
+      this.clearInbox(); this.inboxError = '通知已不可用，请刷新后重试';
+    } finally { this.busy = false; }
+    if (thread && this.active && this.foreground) { this.tab = 4; await this.selectDiscussion(thread); }
+  }
+  @Builder
+  NotificationInbox() {
+    Column({ space: 10 }) {
+      this.Title('消息收件箱')
+      if (this.inboxError) { Text(this.inboxError).fontColor(INK) }
+      Button('刷新收件箱').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+        .onClick(() => { this.inboxError = ''; this.inboxOpenedId = ''; this.inboxDetail = null; this.refreshInbox(); })
+      if (this.inboxDetail) {
+        Text(this.inboxDetail.title || '班级阅读任务').fontSize(18).fontWeight(FontWeight.Bold).fontColor(INK)
+        Text(this.inboxDetail.dueDate ? '截止日期 ' + this.inboxDetail.dueDate : '未设置截止日期').fontColor(MUTED)
+        Button('返回收件箱').backgroundColor(TINT).fontColor(ACCENT)
+          .onClick(() => { this.inboxOpenedId = ''; this.inboxDetail = null; })
+      } else {
+        if (!this.inboxItems.length) { Text('暂无可查看的通知').fontColor(MUTED) }
+        ForEach(this.inboxItems, (item: InboxItem) => {
+          Column({ space: 4 }) {
+            Button(notificationLabel(item.kind) + (item.readAt ? ' · 已读' : ' · 未读'))
+              .backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+              .onClick(() => { this.openInbox(item); })
+            Text(item.createdAt).fontSize(12).fontColor(MUTED)
+          }.width('100%')
+        }, (item: InboxItem) => item.id + ':' + (item.readAt || ''))
+        if (this.inboxBefore) {
+          Button('加载更早通知').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+            .onClick(() => { this.refreshInbox(true); })
+        }
+      }
+    }.width('100%').padding(16).backgroundColor(Color.White).borderRadius(22)
+  }
   @StorageLink('besideForeground') @Watch('onVisibilityChanged') foreground: boolean = true;
   @Prop role: string = 'parent';
   onClose: () => void = () => {};
@@ -366,6 +445,7 @@ export struct FormalDashboard {
       const index = next.packs.findIndex((p: Pack) => p.id === oldPack);
       if (index >= 0) { this.packIndex = index; }
     }
+    await this.refreshInbox();
   }
   timelineItems(): TimelineEntry[] {
     const child = this.data.children[this.selected];
@@ -900,6 +980,7 @@ export struct FormalDashboard {
   }
 
   clearDiscussionCache(): void {
+    this.clearInbox();
     this.candidates = []; this.threads = []; this.messages = []; this.threadId = '';
     this.candidateKey = ''; this.discussionText = ''; this.messageKey = ''; this.messageBody = '';
     this.moreMessages = false; this.sourceFilter = '';
@@ -2092,6 +2173,8 @@ export struct FormalDashboard {
             Row({ space: 8 }) {
               Button('刷新').backgroundColor(TINT).fontColor(ACCENT).borderRadius(22).enabled(!this.busy).onClick(() => { this.reload(); })
               Button('退出登录').backgroundColor(TINT).fontColor(ACCENT).borderRadius(22).enabled(!this.busy).onClick(() => { this.logout(); })
+              Button('消息收件箱').backgroundColor(TINT).fontColor(ACCENT).borderRadius(22).enabled(!this.busy)
+                .onClick(() => { this.tab = 10; this.inboxOpenedId = ''; this.inboxDetail = null; this.refreshInbox(); })
             }
             this.Selector()
             Row({ space: 8 }) {
@@ -2130,6 +2213,7 @@ export struct FormalDashboard {
             else if (this.tab === 7 && this.role === 'parent') { this.ParentAssistant() }
             else if (this.tab === 8 && this.role === 'parent') { this.Recommendations() }
             else if (this.tab === 9 && this.role === 'parent') { this.FamilyReadingView() }
+            else if (this.tab === 10) { this.NotificationInbox() }
             else if (this.role === 'parent') { this.ParentReport() }
             else { this.TeacherBoard() }
           }

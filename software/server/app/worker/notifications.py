@@ -2,11 +2,13 @@
 from psycopg.rows import dict_row
 
 
-def recipient_authorized(cur, account, kind, resource):
+def recipient_authorized(cur, account, kind, resource, role=None):
     cur.execute("SELECT id FROM accounts WHERE id=%s AND disabled_at IS NULL FOR SHARE", (account,))
     if not cur.fetchone():
         return False
     if kind == "class_task":
+        if role not in (None, "parent"):
+            return False
         cur.execute("""SELECT a.id FROM assignments a
             JOIN enrollments e ON e.id=a.enrollment_id AND e.status='active'
             JOIN class_grants g ON g.id=a.feedback_grant_id AND g.revoked_at IS NULL
@@ -23,7 +25,9 @@ def recipient_authorized(cur, account, kind, resource):
         thread = cur.fetchone()
         if not thread or account not in (thread["guardian_id"], thread["teacher_id"]):
             return False
-        role = "parent" if account == thread["guardian_id"] else "teacher"
+        if role == "parent" and account != thread["guardian_id"] or role == "teacher" and account != thread["teacher_id"]:
+            return False
+        role = role or ("parent" if account == thread["guardian_id"] else "teacher")
         source_kind = "task" if thread["assignment_id"] else "question"
         source = thread["assignment_id"] or thread["question_id"]
         return any(r["guardian_id"] == thread["guardian_id"] and r["teacher_id"] == thread["teacher_id"]
