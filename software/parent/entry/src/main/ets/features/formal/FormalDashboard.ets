@@ -10,8 +10,12 @@ function validEndpoint(url: string): boolean {
 class LoginBody { auth_subject: string = ''; password: string = ''; }
 class LoginResult { token: string = ''; }
 class Recent { id: string = ''; bookId: string = ''; startedAt: string = ''; finished: boolean = false; effectiveMs: number = 0; }
-class Plan { id: string = ''; packId: string = ''; startDate: string = ''; endDate: string = ''; revision: number = 0; }
+class Plan { id: string = ''; packId: string = ''; startDate: string = ''; endDate: string = ''; revision: number = 0; segmentIds: string[] = []; }
 class CancelBody { expected_revision: number = 0; }
+class RevisionBody {
+  expected_revision: number = 0; pack_id: string = ''; segment_ids: string[] = [];
+  start_date: string = ''; end_date: string = '';
+}
 class Child {
   id: string = ''; nickname: string = ''; daysMs: number[] = []; questions: number = 0;
   recent: Recent[] = []; plans: Plan[] = [];
@@ -43,6 +47,12 @@ export struct FormalDashboard {
   @State cancelPlanId: string = '';
   @State planStart: string = '';
   @State planEnd: string = '';
+  @State editPlanId: string = '';
+  @State editRevision: number = 0;
+  @State editPackId: string = '';
+  @State editSegments: string[] = [];
+  @State editStart: string = '';
+  @State editEnd: string = '';
   private token: string = '';
   private endpoint: string = '';
   private requestKey: string = '';
@@ -51,7 +61,7 @@ export struct FormalDashboard {
 
   aboutToAppear(): void {
     this.active = true;
-    this.timer = setInterval(() => { if (this.signedIn && !this.busy && !this.confirm && !this.cancelPlanId) { this.reload(); } }, 15000);
+    this.timer = setInterval(() => { if (this.signedIn && !this.busy && !this.confirm && !this.cancelPlanId && !this.editPlanId) { this.reload(); } }, 15000);
   }
   aboutToDisappear(): void {
     this.active = false; clearInterval(this.timer); this.token = ''; this.password = '';
@@ -134,6 +144,7 @@ export struct FormalDashboard {
     finally {
       this.token = ''; this.password = ''; this.signedIn = false; this.data = new Dashboard();
       this.selected = 0; this.tab = 0; this.confirm = false; this.requestKey = ''; this.busy = false;
+      this.editPlanId = ''; this.cancelPlanId = '';
     }
   }
   prepare(): void {
@@ -178,6 +189,30 @@ export struct FormalDashboard {
   packTitle(id: string): string {
     const pack = this.data.packs.find((p: Pack) => p.id === id);
     return pack ? pack.title : id;
+  }
+
+  editPlan(plan: Plan): void {
+    this.cancelPlanId = ''; this.editPlanId = plan.id; this.editRevision = plan.revision;
+    this.editPackId = plan.packId; this.editSegments = plan.segmentIds.slice();
+    this.editStart = plan.startDate; this.editEnd = plan.endDate;
+  }
+
+  async savePlan(): Promise<void> {
+    if (this.busy || !this.editPlanId) { return; }
+    if (!validPlanRange(this.editStart, this.editEnd)) {
+      this.message = '请输入有效日期，结束日期不能早于开始日期'; return;
+    }
+    this.busy = true; this.message = '';
+    const body = new RevisionBody();
+    body.expected_revision = this.editRevision; body.pack_id = this.editPackId;
+    body.segment_ids = this.editSegments.slice(); body.start_date = this.editStart; body.end_date = this.editEnd;
+    try {
+      await this.request('/v1/family-plans/' + this.editPlanId, http.RequestMethod.PATCH, JSON.stringify(body));
+      this.editPlanId = '';
+      try { await this.refresh(); this.message = '家庭计划已更新'; }
+      catch (e) { this.message = '计划已更新，请刷新看板'; }
+    } catch (e) { this.message = e instanceof Error ? e.message : '更新失败，请刷新后重试'; }
+    finally { this.busy = false; }
   }
   async cancelPlan(plan: Plan): Promise<void> {
     if (this.busy || this.cancelPlanId !== plan.id) { return; }
@@ -242,7 +277,7 @@ export struct FormalDashboard {
       if (this.role === 'parent') {
         ForEach(this.data.children, (c: Child, i: number) => {
           Button(c.nickname).width('100%').backgroundColor(i === this.selected ? TINT : '#F3F6FA').fontColor(i === this.selected ? ACCENT : MUTED).border({ width: 1, color: i === this.selected ? '#76DA84' : '#F3F6FA' })
-            .enabled(!this.busy).onClick(() => { this.selected = i; this.confirm = false; this.cancelPlanId = ''; })
+            .enabled(!this.busy).onClick(() => { this.selected = i; this.confirm = false; this.cancelPlanId = ''; this.editPlanId = ''; })
         }, (c: Child, i: number) => c.id + ':' + (i === this.selected).toString())
         if (this.data.children.length === 0) { Text('暂无授权孩子') }
       } else {
@@ -309,11 +344,29 @@ export struct FormalDashboard {
           Column({ space: 6 }) {
             Text(this.packTitle(p.packId)).fontSize(16).fontWeight(FontWeight.Bold)
             Text(p.startDate + ' 至 ' + p.endDate + ' · 第 ' + p.revision + ' 版').fontSize(13)
-            if (this.cancelPlanId === p.id) {
+            if (this.editPlanId === p.id) {
+              Text('编辑第 ' + this.editRevision + ' 版计划').fontSize(14)
+              ForEach(this.data.packs, (pack: Pack) => {
+                Button((pack.id === this.editPackId ? '✓ ' : '') + pack.title).width('100%')
+                  .backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy).onClick(() => {
+                    if (pack.id !== this.editPackId) {
+                      this.editPackId = pack.id; this.editSegments = pack.segmentIds.slice();
+                    }
+                  })
+              }, (pack: Pack) => pack.id + ':' + (pack.id === this.editPackId).toString())
+              Text('开始日期（年-月-日）').fontSize(13)
+              TextInput({ text: this.editStart }).enabled(!this.busy).onChange((v: string) => { this.editStart = v.trim(); })
+              Text('结束日期（年-月-日）').fontSize(13)
+              TextInput({ text: this.editEnd }).enabled(!this.busy).onChange((v: string) => { this.editEnd = v.trim(); })
+              Button('保存修改').backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy).onClick(() => { this.savePlan(); })
+              Button('放弃修改').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy).onClick(() => { this.editPlanId = ''; })
+            } else if (this.cancelPlanId === p.id) {
               Text('确认取消这项家庭计划？').fontSize(14)
               Button('确认取消计划').borderRadius(22).backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy).onClick(() => { this.cancelPlan(p); })
               Button('保留计划').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy).onClick(() => { this.cancelPlanId = ''; })
             } else {
+              Button('修改计划').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+                .onClick(() => { this.editPlan(p); })
               Button('取消计划').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy).onClick(() => { this.cancelPlanId = p.id; })
             }
           }.width('100%').padding(10).backgroundColor(TINT).borderRadius(10)

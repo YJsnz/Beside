@@ -70,6 +70,19 @@ class FormalClosureTests(unittest.TestCase):
         self.assertEqual((plans[0]["packId"], plans[0]["startDate"], plans[0]["endDate"]),
                          (pack, body["start_date"], body["end_date"]))
         self.assertEqual(f.conn.execute("SELECT count(*) FROM enrollments").fetchone()[0], 0)
+        self.assertEqual(plans[0]["segmentIds"], body["segment_ids"])
+        revision = dict(body, expected_revision=plans[0]["revision"], end_date="2028-03-04")
+        path = "/v1/family-plans/" + plans[0]["id"]
+        updated = f.client.patch(path, headers=headers, json=revision)
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertEqual(f.client.patch(path, headers=headers, json=revision).status_code, 409)
+        current = f.client.get("/v1/app/parent/dashboard", headers=headers).json()["children"][0]["plans"][0]
+        self.assertEqual(current["revision"], plans[0]["revision"] + 1)
+        self.assertEqual(current["endDate"], "2028-03-04")
+        self.assertEqual(current["segmentIds"], body["segment_ids"])
+        self.assertEqual(f.conn.execute(
+            "SELECT end_date::text FROM family_plan_revisions WHERE family_plan_id=%s AND revision=%s",
+            (plans[0]["id"], plans[0]["revision"])).fetchone()[0], body["end_date"])
 
     def test_teacher_to_reader_to_dashboards(self):
         from app.auth.passwords import hash_password

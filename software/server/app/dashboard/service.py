@@ -72,15 +72,16 @@ def dashboard(conn, application, token, now=None):
                            "finished": bool(end), "effectiveMs": int(ms or 0)}
                           for i, b, t, end, ms in cur.fetchall()]
                 cur.execute("""
-                    SELECT p.id,r.pack_id,r.start_date,r.end_date,r.revision
+                    SELECT p.id,r.pack_id,r.start_date,r.end_date,r.revision,r.rules
                     FROM family_plans p JOIN family_plan_revisions r ON r.family_plan_id=p.id
                     WHERE p.child_id=%s AND p.status='active'
                       AND r.revision=(SELECT max(v.revision) FROM family_plan_revisions v
                                       WHERE v.family_plan_id=p.id)
                     ORDER BY r.created_at DESC LIMIT 20
                 """, (child_id,))
-                plans = [{"id": i, "packId": p, "startDate": a.isoformat(), "endDate": b.isoformat(), "revision": rev}
-                         for i, p, a, b, rev in cur.fetchall()]
+                plans = [{"id": i, "packId": p, "startDate": a.isoformat(), "endDate": b.isoformat(),
+                          "revision": rev, "segmentIds": rules["segmentIds"]}
+                         for i, p, a, b, rev, rules in cur.fetchall()]
                 result["children"].append({"id": child_id, "nickname": nickname,
                     "daysMs": days, "questions": questions, "recent": recent, "plans": plans})
         else:
