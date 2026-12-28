@@ -253,7 +253,7 @@ async def post_reader_answer(request: Request):
             payload["answer_kind"] = "grounded_rewrite"
         voice_id = data.get("voice_id")
         if (answer.status == "answered" and voice_id and voice_id == narration_id
-                and voice_provider.configured(voice_id)):
+                and await run_in_threadpool(voice_provider.configured, voice_id)):
             payload["voice_ticket"] = _issue_ticket(token, data, context, answer.text)
             payload["voice_id"] = voice_id
         return _response(200, payload)
@@ -309,7 +309,7 @@ async def post_reader_voice(request: Request):
         current = await run_in_threadpool(load_authorized_context, token, entry.scope)
         if current != (entry.context, entry.voice_id):
             raise NotFound()
-        if not voice_provider.configured(entry.voice_id):
+        if not await run_in_threadpool(voice_provider.configured, entry.voice_id):
             raise Unavailable()
     except Unauthorized:
         return _response(401, {"detail": "unauthorized"})

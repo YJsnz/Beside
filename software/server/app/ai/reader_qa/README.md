@@ -27,3 +27,20 @@
 
 设备 `KnowledgeCache` 按孩子、书版、包和来源隔离缓存。刷新后删除已撤销条目，权限拒绝时清空对应缓存。离线期间设备无法即时获知服务端撤销，缓存默认一小时到期，使用前仍须核对本地同步的书包权限。正文朗读可独立离线运行。
 通过核验的改写响应额外携带 `answer_kind=grounded_rewrite`，并保留引用。模型核验可能误判，仍需真实问题集评估。
+## 动态回答语音部署
+
+设备端开启 `remote_voice`，服务端将 `BESIDE_TTS_VOICE_ID` 绑定至当前书包的音色标识。仅在授权范围内使用对应音色。语音流协议见 [跨端约定](../../../../../contracts/README.md)。采用单进程或按设备固定路由，避免 90 秒单次票据跨进程失效。
+
+本地合成使用 `BESIDE_TTS_BACKEND=zipvoice`。在服务 Python 环境另外安装 `sherpa-onnx==2.0.4` 和 `numpy`。从 [ZipVoice 官方说明](https://k2-fsa.github.io/sherpa/onnx/tts/zipvoice.html) 获取 distill int8 中英模型及 Vocos。配置以下变量。
+
+| 变量 | 用途 |
+| --- | --- |
+| BESIDE_ZIPVOICE_MODEL_DIR | 解压后的模型目录，含 encoder.int8.onnx 和 decoder.int8.onnx |
+| BESIDE_ZIPVOICE_VOCODER | vocos_24khz.onnx 文件路径 |
+| BESIDE_ZIPVOICE_REFERENCE | 私有参考 JSON 路径，含 id、audio、text、sha256、sampleRate、channels、sampleWidth、frames。audio 指向同目录内 PCM16 WAV，text 与录音一致 |
+| BESIDE_ZIPVOICE_THREADS | 1 至 16，开发机实测使用 6 |
+| BESIDE_ZIPVOICE_STEPS | 2 或 4，先比较延迟与听感再选用 |
+
+从仓库根目录执行 `python -m software.server.app.ai.reader_qa.zipvoice_preview --text "纸船漂向荷叶旁边。" --output private/preview.wav`。使用新路径。按句生成后分帧发送，首句长度会影响首声。原生推理超时后可能继续占用模型锁，直至本句计算完成。
+
+若已有兼容语音服务，选择 `BESIDE_TTS_BACKEND=http`，配置完整 HTTPS 语音接口地址 `BESIDE_TTS_URL`、密钥 `BESIDE_TTS_KEY`、模型名 `BESIDE_TTS_MODEL` 和获授权的声音编号 `BESIDE_TTS_VOICE`。此模式会向配置的服务发送回答文本。供应商须输出 24 kHz 单声道 PCM16LE。密钥及私有音频均不入库。

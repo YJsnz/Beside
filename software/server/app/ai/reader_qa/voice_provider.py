@@ -38,11 +38,33 @@ def _settings(voice_id):
     return url, key, model, voice
 
 
+def _backend():
+    return os.environ.get("BESIDE_TTS_BACKEND", "http").strip()
+
+
 def configured(voice_id) -> bool:
-    return _settings(voice_id) is not None
+    if _backend() == "zipvoice":
+        from . import zipvoice_engine
+        return zipvoice_engine.configured(voice_id)
+    return _backend() == "http" and _settings(voice_id) is not None
 
 
 async def stream_pcm(voice_id, text):
+    if _backend() == "zipvoice":
+        from . import zipvoice_engine
+        try:
+            async for block in zipvoice_engine.stream_pcm(voice_id, text):
+                yield block
+        except Exception:
+            raise VoiceProviderError() from None
+    elif _backend() == "http":
+        async for block in _stream_http(voice_id, text):
+            yield block
+    else:
+        raise VoiceProviderError()
+
+
+async def _stream_http(voice_id, text):
     """Yield aligned PCM16LE frames as soon as the upstream supplies them."""
     settings = _settings(voice_id)
     if not settings or not isinstance(text, str) or not 1 <= len(text) <= 120 or not text.strip():
