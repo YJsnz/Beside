@@ -60,3 +60,9 @@ python3 -B lab/voice/full_reading_check.py --run \
   --model .models/zipformer-rk3568-v1 --story child \
   --prepared-pack /实际路径/pond-child-reviewed.zip
 ```
+
+## 纸船回答童声调整试验
+
+本次仅替换 `answer-002.wav`，保留其余正文和答案。现场对比确认新回答自然且接近原选定童声，随后在 K1 Mini 确认提示音、回答和续读正常。资源保存在本机被忽略的 `private/pond-child-v2/` 和 `private/pond-child-v2-test.zip`，仅供内部试听。重新制作时，将有权使用的替换 WAV 放入独立资源目录，再按上面的打包命令填写实际审核编号。公开发布前需单独核验授权与全部音频。
+
+现场联测可在上面的命令追加 `--monitor-floor 800 --monitor-multiplier 1.8`。该参数来自本次声卡摆位，其他环境需重新测量。测试过程不保存现场录音。
