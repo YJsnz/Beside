@@ -7,6 +7,7 @@ import { buildPlanBody, localPlanDate, validPlanRange } from './PlanDates';
 import { selectionIndex, sameTimelineChild } from './Selection';
 import { shiftWeek, categoryName, trendText, percentText } from './WeekComparison';
 import { AssistantPosition, captureAssistantPosition, restoreAssistantPosition } from './AssistantPosition';
+import { historyDate, validHistoryRange } from './ReadingHistoryDates';
 function validEndpoint(url: string): boolean {
   return /^https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?$/.test(url) ||
     /^http:\/\/(127\.0\.0\.1|localhost)(:[0-9]+)?$/.test(url);
@@ -353,6 +354,14 @@ export struct FormalDashboard {
   @State timelineExtra: TimelineEntry[] = [];
   @State timelineCursor: string = '';
   @State timelineLoaded: boolean = false;
+  @State historyFrom: string = historyDate(new Date(), -6);
+  @State historyTo: string = historyDate(new Date());
+  @State historySource: string = 'all';
+  @State historyItems: TimelineEntry[] = [];
+  @State historyCursor: string = '';
+  @State historySearched: boolean = false;
+  @State historyDetail: string = '';
+  private historyGeneration: number = 0;
   @State questionItems: QuestionItem[] = [];
   @State draftId: string = '';
   @State draftAnswer: string = '';
@@ -433,6 +442,7 @@ export struct FormalDashboard {
   onVisibilityChanged(): void {
     if (!this.foreground) {
       this.clearTag();
+      this.clearHistory();
       this.clearDiscussionCache(); this.clearInvitation(); this.clearCategory(); this.clearWeekly(); this.clearAssistant();
       this.clearRecommendations();
     }
@@ -460,6 +470,7 @@ export struct FormalDashboard {
   }
   aboutToDisappear(): void {
     this.active = false; clearInterval(this.timer); this.token = ''; this.password = '';
+    this.clearHistory();
     this.clearInvitation(); this.clearAssistant(); this.clearCategory(); this.clearWeekly(); this.clearRecommendations();
     this.clearDiscussionCache(); this.questionItems = [];
   }
@@ -478,6 +489,7 @@ export struct FormalDashboard {
       if (result.responseCode !== 200 && result.responseCode !== 201) {
         if (result.responseCode === 401) {
           this.token = ''; this.signedIn = false; this.data = new Dashboard(); this.clearDiscussionCache();
+          this.clearHistory();
           this.clearAssistant(); this.clearCategory(); this.clearWeekly(); this.clearInvitation();
           this.clearRecommendations();
           try { await clearSession(this.role); } catch (e) { this.message = '安全存储清理失败'; }
@@ -507,6 +519,7 @@ export struct FormalDashboard {
     if (this.role === 'parent') {
       const child = next.children[this.selected];
       if ((child ? child.id : '') !== (oldId || '')) {
+        this.clearHistory();
         this.clearAssistant(); this.clearCategory(); this.clearWeekly(); this.clearRecommendations();
       }
       if (!sameTimelineChild(this.active, child ? child.id : '', oldId || '')) {
@@ -544,6 +557,36 @@ export struct FormalDashboard {
       this.timelineCursor = page.nextBefore || ''; this.timelineLoaded = true;
     } catch (e) { this.message = e instanceof Error ? e.message : '加载失败'; }
     finally { this.busy = false; }
+  }
+
+  clearHistory(): void {
+    this.historyGeneration++;
+    this.historyItems = []; this.historyCursor = ''; this.historySearched = false; this.historyDetail = '';
+  }
+
+  async loadHistory(append: boolean = false): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (this.busy || !child || (append && !this.historyCursor)) { return; }
+    if (!validHistoryRange(this.historyFrom, this.historyTo)) {
+      this.message = '请输入有效的 UTC 起止日期（年-月-日）'; return;
+    }
+    if (!append) { this.clearHistory(); }
+    const generation = this.historyGeneration;
+    const cursor = append ? this.historyCursor : '';
+    const path = '/v1/children/' + encodeURIComponent(child.id) + '/reading-history?from=' +
+      encodeURIComponent(this.historyFrom) + '&to=' + encodeURIComponent(this.historyTo) +
+      '&source=' + encodeURIComponent(this.historySource) + (cursor ? '&before=' + encodeURIComponent(cursor) : '');
+    this.busy = true; this.message = '';
+    try {
+      const page = JSON.parse(await this.request(path, http.RequestMethod.GET)) as TimelinePage;
+      if (!Array.isArray(page.items)) { throw new Error('历史记录格式错误'); }
+      if (generation !== this.historyGeneration ||
+        !sameTimelineChild(this.active, this.data.children[this.selected]?.id || '', child.id)) { return; }
+      this.historyItems = append ? this.historyItems.concat(page.items) : page.items;
+      this.historyCursor = page.nextBefore || ''; this.historySearched = true;
+    } catch (e) {
+      if (generation === this.historyGeneration) { this.message = e instanceof Error ? e.message : '历史记录加载失败'; }
+    } finally { this.busy = false; }
   }
   async login(): Promise<void> {
     if (this.busy) { return; }
@@ -1455,6 +1498,7 @@ export struct FormalDashboard {
       try { await clearSession(this.role); } catch (e) { this.message = '本机安全存储清理失败，请检查系统存储'; }
       this.clearDiscussionCache(); this.questionItems = []; this.draftId = ''; this.revokeQuestionId = '';
       this.clearCategory(); this.categoryWeek = ''; this.clearWeekly(); this.weeklyWeek = ''; this.weeklyFilter = 'all';
+      this.clearHistory();
       this.clearAssistant();
       this.clearRecommendations();
       this.token = ''; this.password = ''; this.signedIn = false; this.data = new Dashboard();
@@ -1689,6 +1733,7 @@ export struct FormalDashboard {
           Button(c.nickname).width('100%').backgroundColor(i === this.selected ? TINT : '#F3F6FA').fontColor(i === this.selected ? ACCENT : MUTED).border({ width: 1, color: i === this.selected ? '#76DA84' : '#F3F6FA' })
             .enabled(!this.busy).onClick(() => {
               this.selected = i; this.confirm = false; this.cancelPlanId = ''; this.editPlanId = '';
+              this.clearHistory();
               this.timelineExtra = []; this.timelineLoaded = false; this.timelineCursor = c.timelineNext || '';
               this.joinCode = ''; this.joinQuestion = false; this.joinBoard = false; this.joinMemory = false; this.leaveId = '';
               this.clearCategory();
@@ -2211,8 +2256,51 @@ export struct FormalDashboard {
           Button('加载更早记录').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
             .onClick(() => { this.loadTimeline(); })
         }
+        this.ReadingHistory()
       }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 })
     }
+  }
+  historySourceLabel(source: string): string {
+    return source === 'free' ? '自由阅读' : source === 'family' ? '家庭计划' :
+      source === 'class' ? '班级任务' : '全部来源';
+  }
+  @Builder
+  ReadingHistory() {
+    Column({ space: 8 }) {
+      this.Title('历史朗读查询')
+      Text('按 UTC 日期和阅读来源查询').fontSize(12).fontColor(MUTED)
+      TextInput({ text: this.historyFrom, placeholder: '开始日期 YYYY-MM-DD' }).enabled(!this.busy)
+        .onChange((v: string) => { this.historyFrom = v.trim(); this.clearHistory(); })
+      TextInput({ text: this.historyTo, placeholder: '结束日期 YYYY-MM-DD' }).enabled(!this.busy)
+        .onChange((v: string) => { this.historyTo = v.trim(); this.clearHistory(); })
+      ForEach(['all', 'free', 'family', 'class'], (source: string) => {
+        Button(this.historySourceLabel(source)).width('100%')
+          .backgroundColor(this.historySource === source ? ACCENT : TINT)
+          .fontColor(this.historySource === source ? Color.White : ACCENT).enabled(!this.busy)
+          .onClick(() => { this.historySource = source; this.clearHistory(); })
+      }, (source: string) => source)
+      Button('查询朗读记录').backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy)
+        .onClick(() => { this.loadHistory(); })
+      if (this.historySearched && this.historyItems.length === 0) { Text('该日期范围暂无朗读记录').fontColor(MUTED) }
+      ForEach(this.historyItems, (r: TimelineEntry) => {
+        Column({ space: 4 }) {
+          Text((this.data.packs.find((p: Pack) => p.id === r.packId)?.title || r.bookId) +
+            ' · ' + this.historySourceLabel(r.source)).fontWeight(FontWeight.Bold)
+          Button(this.historyDetail === r.id ? '收起详情' : '查看详情').backgroundColor(TINT).fontColor(ACCENT)
+            .onClick(() => { this.historyDetail = this.historyDetail === r.id ? '' : r.id; })
+          if (this.historyDetail === r.id) {
+            Text('开始时间 · ' + r.startedAt)
+            Text('有效阅读 · ' + Math.floor(r.effectiveMs / 1000) + ' 秒')
+            Text(r.finished ? '本次已结束' : '本次未结束')
+            if (r.taskResult) { Text('任务状态 · ' + r.taskResult) }
+          }
+        }.width('100%').padding(10).alignItems(HorizontalAlign.Start).backgroundColor(TINT).borderRadius(10)
+      }, (r: TimelineEntry) => r.id + ':' + (this.historyDetail === r.id).toString())
+      if (this.historyCursor) {
+        Button('加载下一页').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+          .onClick(() => { this.loadHistory(true); })
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start)
   }
   @Builder
   TeacherBoard() {
