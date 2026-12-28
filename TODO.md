@@ -97,6 +97,7 @@
 - [x] READ-72 语音 · 统一动态回答和本地回答的播放入口 → 录音、正文复用和同音色流式合成均在首段有效音频就绪后提示一次，缺音频不空响，换会话停止，验证回答及续读。
 - [x] READ-73 语音 · 合成异常后保持伴读 → 合成超时或中途失败时区分未播与中断，恢复原位置，不吞掉权限和音频设备错误。
 - [x] READ-74 语音 · 恢复失败的常驻合成进程 → 失败当次不重播，下次请求按原配置重启，丢弃旧缓冲，主动关闭后不重启。
+- [x] READ-75 服务 · 为已核验回答提供流式童声 → 设备鉴权、书包音色及授权复核，短时票据绑定答案，服务端流式输出并拒绝任意文本。
 - [ ] READ-10 真机 · 验收选定童声与主动问答 → 获授权的同音色全文和动态语音可用后，现场确认完整性、音色及延迟。
 
 ## 工程准备
@@ -881,6 +882,7 @@
 | 2026-12-28 | READ-72 | Windows、K1 Mini Ubuntu 24.04.5 | test_hybrid_answer_player 等九模块板端运行 56 项，跳过 1 项。录音与正文复用、无音频静默、换会话及流式提示顺序通过。AISHELL-3 模拟输出首次写入 1485 ms，未验收童声听感。 |
 | 2026-12-28 | READ-73 | Windows、K1 Mini Ubuntu 24.04.5 | test_answer_recovery 和 test_reader_serve 板端 15 项通过，模拟首段前和中途超时、续读、换人及权限与设备异常。 |
 | 2026-12-28 | READ-74 | Windows、K1 Mini Ubuntu 24.04.5 | test_tts_restart、test_streaming_answer、test_sherpa_tts 板端 13 项通过，模拟进程故障和缓冲清理，验证跨请求重启、关闭保护与真实 AISHELL-3 合成。 |
+| 2026-12-28 | READ-75 | Windows | test_voice_provider、test_voice_routes、test_reader_answer_routes、test_reader_dynamic_e2e 共 19 项通过，模拟供应商验证授权、单次票据和流结束标志。 |
 
 ## 首次推送的提交编号对照
 
