@@ -17,6 +17,7 @@ from app.auth.passwords import hash_password
 from app.questions.answers import question_inbox, submit_answer, review_inbox, review_answer, publish_answer
 from app.ai.reader_qa.knowledge_export import export_knowledge
 from app.ai.reader_qa.reviewed_knowledge import retrieve_reviewed_knowledge
+from app.discussions.service import discussion_candidates, open_discussion, list_discussions
 from device.reader.dialogue.evidence import retrieve_evidence
 
 
@@ -94,6 +95,17 @@ class QuestionAnswerTests(unittest.TestCase):
             (id,question_id,child_id,family_id,pack_id,grant_id,enrollment_id,class_id)
             VALUES ('delivery','qt','c','f','pack','qg','en','class')""")
         self.assertEqual([q["id"] for q in question_inbox(c, "teacher", "C"*43)["items"]], ["qt"])
+        candidates = discussion_candidates(c, "A"*43)["items"]
+        self.assertEqual({(x["kind"], x["source_id"]) for x in candidates}, {("task", "assign"), ("question", "qt")})
+        task_thread = open_discussion(c, "A"*43, "task", "assign", "t")["id"]
+        question_thread = open_discussion(c, "A"*43, "question", "qt", "t")["id"]
+        self.assertNotEqual(task_thread, question_thread)
+        self.assertEqual(open_discussion(c, "A"*43, "task", "assign", "t")["id"], task_thread)
+        self.assertEqual({x["id"] for x in list_discussions(c, "teacher", "C"*43)["items"]},
+                         {task_thread, question_thread})
+        self.assertEqual(list_discussions(c, "parent", "B"*43)["items"], [])
+        with self.assertRaises(PermissionError):
+            open_discussion(c, "A"*43, "question", "q", "t")
         with self.assertRaises(PermissionError):
             submit_answer(c, "teacher", "C"*43, "q", 0, "荷叶旁", "荷叶旁边")
         self.assertEqual(submit_answer(c, "teacher", "C"*43, "qt", 0, "荷叶旁", "荷叶旁边")["revision"], 1)
@@ -137,6 +149,7 @@ class QuestionAnswerTests(unittest.TestCase):
         self.assertEqual(review_inbox(c, "parent", "R"*43)["items"], [])
         c.execute("UPDATE class_grants SET revoked_at=now() WHERE id='qg'")
         self.assertEqual(question_inbox(c, "teacher", "C"*43)["items"], [])
+        self.assertEqual([x["id"] for x in list_discussions(c, "teacher", "C"*43)["items"]], [task_thread])
         with self.assertRaises(PermissionError):
             submit_answer(c, "teacher", "C"*43, "qt", 2, "荷叶旁", "荷叶旁边")
         with self.assertRaises(PermissionError):
