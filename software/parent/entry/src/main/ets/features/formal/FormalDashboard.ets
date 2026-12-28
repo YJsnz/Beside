@@ -4,6 +4,7 @@ import { http } from '@kit.NetworkKit';
 import { StoredSession, readSession, saveSession, clearSession } from '../../services/SessionStore';
 import { buildPlanBody, localPlanDate, validPlanRange } from './PlanDates';
 import { selectionIndex, sameTimelineChild } from './Selection';
+import { shiftWeek, categoryName, trendText, percentText } from './WeekComparison';
 function validEndpoint(url: string): boolean {
   return /^https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?$/.test(url) ||
     /^http:\/\/(127\.0\.0\.1|localhost)(:[0-9]+)?$/.test(url);
@@ -33,6 +34,15 @@ class TimelineEntry {
   finished: boolean = false; effectiveMs: number = 0; source: string = ''; taskResult: string = '';
 }
 class TimelinePage { items: TimelineEntry[] = []; nextBefore: string = ''; }
+class CategoryItem {
+  category: string = ''; currentMs: number = 0; previousMs: number = 0;
+  currentPercent: number | null = null; previousPercent: number | null = null;
+  deltaPoints: number | null = null; trend: string = 'unknown';
+}
+class CategoryReport {
+  weekStart: string = ''; previousWeekStart: string = ''; asOf: string = '';
+  currentMs: number = 0; previousMs: number = 0; items: CategoryItem[] = [];
+}
 class QuestionItem {
   id: string = ''; childId: string = ''; nickname: string = ''; title: string = '';
   segmentId: string = ''; page: number = 0; sourceText: string = ''; question: string = '';
@@ -138,6 +148,11 @@ export struct FormalDashboard {
   private messageKey: string = '';
   private messageBody: string = '';
   @State sourceFilter: string = '';
+  @State categoryWeek: string = '';
+  @State categoryReport: CategoryReport = new CategoryReport();
+  @State categoryLoaded: boolean = false;
+  @State categoryDetail: string = '';
+  private categoryGeneration: number = 0;
   private token: string = '';
   private endpoint: string = '';
   private requestKey: string = '';
@@ -147,7 +162,7 @@ export struct FormalDashboard {
   private timer: number = -1;
 
   onVisibilityChanged(): void {
-    if (!this.foreground) { this.clearDiscussionCache(); this.clearInvitation(); }
+    if (!this.foreground) { this.clearDiscussionCache(); this.clearInvitation(); this.clearCategory(); }
     else if (this.signedIn && !this.busy) { this.reload(); }
   }
 
@@ -272,8 +287,40 @@ export struct FormalDashboard {
   async reload(): Promise<void> {
     if (this.busy) { return; }
     this.busy = true; this.message = '';
-    try { await this.refresh(); if (this.tab === 4) { await this.refreshDiscussionAccess(); } }
+    try {
+      await this.refresh();
+      if (this.tab === 4) { await this.refreshDiscussionAccess(); }
+      if (this.tab === 5 && this.role === 'parent') { await this.fetchCategory(this.categoryWeek || this.data.weekStart); }
+    }
     catch (e) { this.clearDiscussionCache(); this.message = e instanceof Error ? e.message : '刷新失败'; }
+    finally { this.busy = false; }
+  }
+
+  clearCategory(): void {
+    this.categoryGeneration++;
+    this.categoryReport = new CategoryReport(); this.categoryLoaded = false; this.categoryDetail = '';
+  }
+
+  async fetchCategory(week: string): Promise<void> {
+    const child = this.data.children[this.selected];
+    this.clearCategory();
+    if (!child || !shiftWeek(week, 0)) { return; }
+    this.categoryWeek = week;
+    const generation = this.categoryGeneration;
+    const raw = await this.request('/v1/children/' + encodeURIComponent(child.id) +
+      '/category-comparison?week=' + encodeURIComponent(week), http.RequestMethod.GET);
+    const report = JSON.parse(raw) as CategoryReport;
+    if (!Array.isArray(report.items) || report.weekStart !== week) { throw new Error('分类报告格式错误'); }
+    if (!this.foreground || generation !== this.categoryGeneration ||
+      !sameTimelineChild(this.active, this.data.children[this.selected]?.id || '', child.id)) { return; }
+    this.categoryReport = report; this.categoryLoaded = true;
+  }
+
+  async loadCategory(week: string): Promise<void> {
+    if (this.busy || !week) { return; }
+    this.busy = true; this.message = '';
+    try { await this.fetchCategory(week); }
+    catch (e) { this.message = e instanceof Error ? e.message : '分类报告加载失败'; }
     finally { this.busy = false; }
   }
 
@@ -676,6 +723,7 @@ export struct FormalDashboard {
     finally {
       try { await clearSession(this.role); } catch (e) { this.message = '本机安全存储清理失败，请检查系统存储'; }
       this.clearDiscussionCache(); this.questionItems = []; this.draftId = ''; this.revokeQuestionId = '';
+      this.clearCategory(); this.categoryWeek = '';
       this.token = ''; this.password = ''; this.signedIn = false; this.data = new Dashboard();
       this.selected = 0; this.tab = 0; this.confirm = false; this.requestKey = ''; this.busy = false;
       this.editPlanId = ''; this.cancelPlanId = '';
@@ -909,6 +957,8 @@ export struct FormalDashboard {
               this.selected = i; this.confirm = false; this.cancelPlanId = ''; this.editPlanId = '';
               this.timelineExtra = []; this.timelineLoaded = false; this.timelineCursor = c.timelineNext || '';
               this.joinCode = ''; this.joinQuestion = false; this.joinBoard = false; this.joinMemory = false; this.leaveId = '';
+              this.clearCategory();
+              if (this.tab === 5) { this.loadCategory(this.categoryWeek || this.data.weekStart); }
             })
         }, (c: Child, i: number) => c.id + ':' + (i === this.selected).toString())
         if (this.data.children.length === 0) {
@@ -963,6 +1013,51 @@ export struct FormalDashboard {
         }
       }
     }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 })
+  }
+  @Builder
+  CategoryComparison() {
+    Column({ space: 10 }) {
+      this.Title('兴趣分类对比')
+      Text('按有效阅读时长占比，当前周与上周同期比较。').fontSize(13).fontColor(MUTED)
+      Row({ space: 8 }) {
+        Button('上一周').enabled(!this.busy && !!this.data.children[this.selected] &&
+          (this.categoryWeek || this.data.weekStart) > shiftWeek(this.data.weekStart, -104))
+          .onClick(() => { this.loadCategory(shiftWeek(this.categoryWeek || this.data.weekStart, -1)); })
+        Button('下一周').enabled(!this.busy && (this.categoryWeek || this.data.weekStart) < this.data.weekStart)
+          .onClick(() => { this.loadCategory(shiftWeek(this.categoryWeek || this.data.weekStart, 1)); })
+      }
+      Text('周起始 ' + (this.categoryWeek || this.data.weekStart)).fontSize(14).fontColor(INK)
+      if (!this.data.children[this.selected]) { Text('请先选择孩子') }
+      else if (!this.categoryLoaded) {
+        Button('加载分类报告').enabled(!this.busy)
+          .onClick(() => { this.loadCategory(this.categoryWeek || this.data.weekStart); })
+      } else {
+        Text('对比周 ' + this.categoryReport.previousWeekStart + ' · 统计截至 ' + this.categoryReport.asOf)
+          .fontSize(12).fontColor(MUTED)
+        if (this.categoryReport.items.length === 0) { Text('两周均暂无阅读记录').fontColor(MUTED) }
+        ForEach(this.categoryReport.items, (item: CategoryItem) => {
+          Column({ space: 6 }) {
+            Text(categoryName(item.category) + ' · ' + trendText(item.trend, item.deltaPoints))
+              .fontSize(15).fontWeight(FontWeight.Bold).fontColor(INK)
+            Text('所选周 ' + percentText(item.currentPercent)).fontSize(12)
+            Progress({ value: item.currentPercent || 0, total: 100, type: ProgressType.Linear })
+              .color(ACCENT).width('100%')
+            Text('对比周 ' + percentText(item.previousPercent)).fontSize(12)
+            Progress({ value: item.previousPercent || 0, total: 100, type: ProgressType.Linear })
+              .color('#91B3DC').width('100%')
+            Button(this.categoryDetail === item.category ? '收起解读' : '查看解读')
+              .backgroundColor(TINT).fontColor(ACCENT).onClick(() => {
+                this.categoryDetail = this.categoryDetail === item.category ? '' : item.category;
+              })
+            if (this.categoryDetail === item.category) {
+              Text('所选周 ' + Math.round(item.currentMs / 1000) + ' 秒，对比周 ' +
+                Math.round(item.previousMs / 1000) + ' 秒。' + trendText(item.trend, item.deltaPoints))
+                .fontSize(13).fontColor(MUTED)
+            }
+          }.width('100%').padding(12).backgroundColor(Color.White).borderRadius(14)
+        }, (item: CategoryItem) => item.category)
+      }
+    }.width('100%').padding(12)
   }
   @Builder
   ParentReport() {
@@ -1124,10 +1219,15 @@ export struct FormalDashboard {
             }
             Button('家校留言').backgroundColor(this.tab === 4 ? TINT : '#F3F6FA').fontColor(ACCENT)
               .onClick(() => { this.tab = 4; this.loadDiscussions(); })
+            if (this.role === 'parent') {
+              Button('兴趣对比').backgroundColor(this.tab === 5 ? TINT : '#F3F6FA').fontColor(ACCENT)
+                .enabled(!this.busy).onClick(() => { this.tab = 5; this.loadCategory(this.categoryWeek || this.data.weekStart); })
+            }
             if (this.tab === 1) { this.Catalog() }
             else if (this.tab === 2 && this.role === 'parent') { this.DevicePairing() }
             else if (this.tab === 3 && this.role === 'parent') { this.QuestionInbox() }
             else if (this.tab === 4 && this.role === 'parent') { this.Discussions() }
+            else if (this.tab === 5 && this.role === 'parent') { this.CategoryComparison() }
             else if (this.role === 'parent') { this.ParentReport() }
             else { this.TeacherBoard() }
           }
