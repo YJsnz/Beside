@@ -38,8 +38,9 @@ class NarrationRulesTests(unittest.TestCase):
                 c.execute("INSERT INTO teaching(id,account_id,class_id,role) VALUES ('teach','teacher','class','teacher')")
                 for pack in ("basic", "detail", "thinking", "wrong"):
                     manifest = {"bookId": "other" if pack == "wrong" else "book", "editionId": pack,
-                                "segments": [{"segmentId": "s1", "page": 1}]}
-                    raw = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+                                "packRevision": 1, "segments": [{"segmentId": "s1", "page": 1,
+                                "text": "测试正文", "audio": {"asset": "a.wav", "startMs": 0, "endMs": 1000}}]}
+                    raw = json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
                     digest = hashlib.sha256(raw).hexdigest()
                     c.execute("INSERT INTO story_packs VALUES (%s,%s,%s,1,%s)",
                               (pack, manifest["bookId"], pack, digest))
@@ -75,10 +76,84 @@ class NarrationRulesTests(unittest.TestCase):
                         c.execute("UPDATE assignments SET status='completed' WHERE id='a'")
                         self.assertEqual(allowed_modes(cur, "class", "child", "basic"), {"basic": "basic", "detail": "detail"})
                         self.assertEqual(allowed_modes(cur, "class", "other", "basic"), {"basic": "basic"})
+                    self._verify_device_flow(c, client)
                     disabled = client.put(path+"/basic", headers=auth, json=dict(body, enabled=False, expectedRevision=1))
                     self.assertEqual(disabled.status_code, 200, disabled.text)
                     with c.cursor(row_factory=dict_row) as cur:
                         self.assertEqual(allowed_modes(cur, "class", "child", "basic"), {})
+                    from app.assignments.narration_rules import permits_pack
+                    self.assertFalse(permits_pack(c, "profile", "detail"))
             finally:
                 c.execute("SET search_path TO public")
                 c.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
+
+    def _verify_device_flow(self, c, client):
+        from contextlib import closing
+        from datetime import datetime, timedelta, timezone
+        from app.assignments.narration_rules import permits_pack
+        from app.devices.credentials import issue_device_credential
+        from app.sync.reader_snapshot import reader_snapshot
+        from app.reading.events import receive_batch
+        from app.reading.routes import allow_free_pack
+        from device.reader.sync.replica import SyncReplica
+        from device.reader.sync.reader_access import ReplicaReaderAccess
+        from device.reader.planner.edition_access import EditionAccess, EditionScope
+        from device.reader.runtime import ReaderRuntime
+        from device.reader.sync.book_tags import BookTagBinding
+        from unittest.mock import Mock
+        c.execute("INSERT INTO devices(id,bootstrap_ref) VALUES ('device','factory')")
+        c.execute("INSERT INTO device_bindings(id,device_id,family_id) VALUES ('binding','device','f')")
+        c.execute("INSERT INTO device_profiles(id,binding_id,child_id,family_id) VALUES ('profile','binding','child','f')")
+        token = issue_device_credential(c, "device", "binding", expires_at=datetime.now(timezone.utc)+timedelta(hours=2))
+        headers = {"Authorization": "Bearer "+token}
+        c.execute("UPDATE assignments SET status='reading' WHERE id='a'")
+        self.assertFalse(permits_pack(c, "profile", "detail"))
+        self.assertEqual(client.get("/v1/packs/detail/manifest?profile_id=profile", headers=headers).status_code, 404)
+        c.execute("UPDATE assignments SET status='completed' WHERE id='a'")
+        self.assertTrue(permits_pack(c, "profile", "detail"))
+        self.assertFalse(permits_pack(c, "profile", "thinking"))
+        self.assertEqual(client.get("/v1/packs/detail/manifest?profile_id=profile", headers=headers).status_code, 200)
+        self.assertEqual(client.get("/v1/packs/thinking/manifest?profile_id=profile", headers=headers).status_code, 404)
+        with closing(SyncReplica(":memory:", scope="binding")) as replica:
+            replica.apply(reader_snapshot(c, token))
+            access = ReplicaReaderAccess(replica)
+            self.assertEqual({g.narration_mode for g in access.grants()}, {"basic", "detail"})
+            gate = EditionAccess(replica)
+            detail = EditionScope("child", "book", "detail", 1, "detail")
+            thinking = EditionScope("child", "book", "thinking", 1, "thinking")
+            self.assertTrue(gate.allowed(detail))
+            self.assertFalse(gate.allowed(thinking))
+            registry = Mock()
+            registry.resolve.return_value = BookTagBinding("book", "basic", "basic")
+            runtime = ReaderRuntime(registry, authorize_child=access.authorize_child,
+                resolve_access=access.resolve_access, reader_factory=Mock(), pending_store=None, source_access=access)
+            runtime.select_child("child")
+            self.assertEqual(runtime.scan(b"1234"), "source_choice_required")
+            self.assertEqual(len(runtime._source_menu), 2)
+            self.assertTrue(any("细节" in runtime.source_move(1) for _ in range(2)))
+            runtime.source_cancel()
+            now = datetime.now(timezone.utc).isoformat()
+            def event(seq, kind, payload, session="partial"):
+                return dict(event_id=session+str(seq), session_id=session, profile_id="profile",
+                            seq=seq, kind=kind, occurred_at=now, payload=payload)
+            events = [event(1, "started", {"pack_id": "detail"}),
+                      event(2, "coverage", {"segment_id": "s1", "start_ms": 0, "end_ms": 500}),
+                      event(3, "ended", {"segment_id": "s1", "offset_ms": 500, "effective_ms": 500})]
+            result = receive_batch(c, "device", events, allow_free_pack=allow_free_pack)
+            self.assertEqual([r["status"] for r in result], ["accepted"]*3, result)
+            self.assertFalse(permits_pack(c, "profile", "thinking"))
+            events = [event(1, "started", {"pack_id": "detail"}, "rest"),
+                      event(2, "coverage", {"segment_id": "s1", "start_ms": 500, "end_ms": 1000}, "rest"),
+                      event(3, "ended", {"segment_id": "s1", "offset_ms": 1000, "effective_ms": 500}, "rest")]
+            result = receive_batch(c, "device", events, allow_free_pack=allow_free_pack)
+            self.assertEqual([r["status"] for r in result], ["accepted"]*3, result)
+            self.assertTrue(permits_pack(c, "profile", "thinking"))
+            replica.apply(reader_snapshot(c, token, replica.cursor))
+            self.assertTrue(gate.allowed(thinking))
+            self.assertEqual({g.narration_mode for g in access.grants()}, {"basic", "detail", "thinking"})
+            c.execute("UPDATE class_grants SET revoked_at=now() WHERE id='g'")
+            self.assertFalse(permits_pack(c, "profile", "detail"))
+            replica.apply(reader_snapshot(c, token, replica.cursor))
+            self.assertFalse(gate.allowed(detail))
+            self.assertFalse(gate.allowed(thinking))
+            self.assertEqual(access.grants(), ())

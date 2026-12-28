@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 import json
+import hashlib
 import uuid
 
 from ..ai.reader_qa.knowledge_export import export_knowledge
@@ -77,6 +78,7 @@ def reader_snapshot(connection, token, cursor=None, *, include_book_tags=False):
             raise ValueError("snapshot unavailable")
         credential_expiry, now = credential
         changes, identities, authorized_assignments = [], set(), set()
+        free_sources = set()
         for (grant_id, profile_id, child_id, pack_id, publication_expiry,
              assignment_id, delivery_id, grant_expiry) in candidates:
             try:
@@ -120,8 +122,55 @@ def reader_snapshot(connection, token, cursor=None, *, include_book_tags=False):
             if len(json.dumps(value, ensure_ascii=False).encode("utf-8")) > 65536:
                 raise ValueError("grant exceeds device limit")
             changes.append({"kind": "grant", "id": grant_id, "value": value})
+            if assignment_id is None and delivery_id is None:
+                free_sources.add((profile_id, pack_id))
             if assignment_id is not None:
                 authorized_assignments.add((assignment_id, profile_id))
+        # Derived narration resources remain live-authorized by the class rules.
+        # Their short offline leases are replaced on every snapshot.
+        from ..assignments.narration_rules import entitlements
+        with connection.cursor() as cur:
+            cur.execute("""SELECT p.id,p.child_id FROM device_profiles p JOIN device_bindings b ON b.id=p.binding_id
+                WHERE b.id=%s AND b.ended_at IS NULL AND p.ended_at IS NULL ORDER BY p.id""", (principal.binding_id,))
+            profiles = cur.fetchall()
+        for profile, child in profiles:
+            options = {}
+            for item in entitlements(connection, profile):
+                options.setdefault(item["pack"], []).append(item)
+            for pack, choices in options.items():
+                if (profile, pack) in free_sources or len({x["mode"] for x in choices}) != 1:
+                    continue
+                with connection.cursor() as cur:
+                    cur.execute("""SELECT expires_at FROM story_pack_publications WHERE pack_id=%s
+                        AND visibility='public' AND published_at<=now() AND expires_at>now()""", (pack,))
+                    publication = cur.fetchone()
+                if not publication:
+                    continue
+                try:
+                    raw = manifest_access.read_published_manifest(connection, principal, pack_id=pack, profile_id=profile)
+                except manifest_access.ManifestNotFound:
+                    continue
+                manifest = json.loads(raw)
+                leases = [min(t for t in (now + OFFLINE_LEASE, credential_expiry, publication[0], x["expiry"])
+                              if t is not None) for x in choices]
+                expiry = max(leases)
+                if expiry <= now:
+                    continue
+                mode = choices[0]["mode"]
+                key = json.dumps([child, manifest["bookId"], manifest["editionId"], manifest["packRevision"], mode],
+                                 ensure_ascii=False, separators=(",", ":"))
+                grant = "narration-" + hashlib.sha256((profile+"\0"+pack).encode()).hexdigest()
+                value = {"binding": {"child_id": child, "book_id": manifest["bookId"],
+                    "edition_id": manifest["editionId"], "pack_revision": manifest["packRevision"],
+                    "profile_id": profile, "pack_id": pack, "assignment_id": None},
+                    "expiresAtMs": int(expiry.timestamp()*1000), "narrationMode": mode,
+                    "narrationBases": [list(pair) for pair in sorted({(x["basic"], x["base_edition"]) for x in choices})],
+                    "knowledge": export_knowledge(connection, pack, manifest)["entries"]}
+                if len(json.dumps(value, ensure_ascii=False).encode("utf-8")) > 65536:
+                    raise ValueError("grant exceeds device limit")
+                changes.append({"kind": "grant", "id": grant, "value": value})
+                changes.append({"kind": "permission", "id": key,
+                                "value": {"scope": key, "enabled": True, "expiresAt": expiry.timestamp()}})
         # A reminder is delivered only alongside a currently authorized assignment.
         with connection.cursor() as cur:
             cur.execute("""SELECT m.id,m.assignment_id,m.profile_id,m.due_at,m.expires_at,m.audio_id

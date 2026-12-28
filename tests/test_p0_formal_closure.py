@@ -199,7 +199,7 @@ class FormalClosureTests(unittest.TestCase):
         from device.reader.library.delivery_ack import DeliveryAckClient
         settings = SimpleNamespace(api_url="https://example.invalid", state_dir=root,
             replica_path=root / "replica.sqlite", library_root=root / "library",
-            scope=ctx["binding_id"], voice_id=manifest["narrationId"])
+            scope=ctx["binding_id"], voice_id=manifest["narrationId"], sync_book_tags=False)
         with patch.object(serve, "ChangePullClient", side_effect=lambda url, token: ChangePullClient(url, token, transport=transport)), \
              patch.object(serve, "PackManifestClient", side_effect=lambda url, token: PackManifestClient(url, token, transport=transport)), \
              patch.object(serve, "AssetDownloader", side_effect=lambda url, token: AssetDownloader(url, token, transport=transport)), \

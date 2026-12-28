@@ -34,6 +34,7 @@ from .library.assignment_ack import AssignmentAckClient
 from .loop import ReaderLoop
 from .pairing import load_credential
 from .runtime import ReaderRuntime
+from .planner.edition_access import EditionAccess, EditionScope
 from .session.card_registry import CardRegistry
 from .session.rest_advisory import RestAdvisory
 from .speech.monitor import SpeechMonitor, validate_monitor_options
@@ -460,7 +461,12 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
             reader.close()
             raise ValueError("narration voice mismatch")
         try:
-            return JournaledReader(reader, journal, binding, grant.grant_id)
+            journaled = JournaledReader(reader, journal, binding, grant.grant_id)
+            if grant.narration_mode:
+                scope = EditionScope(binding.child_id, binding.book_id, binding.edition_id,
+                                     binding.pack_revision, grant.narration_mode)
+                return EditionAccess(replica).open_reader(scope, lambda **_: journaled)
+            return journaled
         except BaseException:
             reader.close()
             raise

@@ -17,6 +17,8 @@ class BookAccess:
     knowledge_entries: tuple
     grant_id: str | None = None
     segment_ids: tuple = ()
+    narration_mode: str | None = None
+    narration_bases: tuple = ()
 
 
 class ReaderRuntime:
@@ -114,13 +116,14 @@ class ReaderRuntime:
         grants = self.source_access.source_grants(self.child_id, book_id)
         offered = []
         for grant in grants:
-            if pack_id and grant.candidate.scope.pack_id != pack_id:
-                continue
             access = self.source_access.access_for_grant(self.child_id, book_id, grant.grant_id)
             if access is None or access.binding.child_id != self.child_id or access.binding.book_id != book_id:
                 return "denied"
-            if edition_id and access.binding.edition_id != edition_id:
-                return "denied"
+            direct = (not pack_id or access.binding.pack_id == pack_id) and (not edition_id or access.binding.edition_id == edition_id)
+            related = (access.narration_mode is not None and any(pack_id == base_pack and
+                       (not edition_id or edition_id == base_edition) for base_pack, base_edition in access.narration_bases))
+            if not direct and not related:
+                continue
             offered.append((grant, access.binding))
         if not offered:
             return "denied"
@@ -144,6 +147,10 @@ class ReaderRuntime:
         kind = self._source_menu[self._source_index][0].candidate.kind
         name = {ReadingSourceKind.FREE: "自由阅读", ReadingSourceKind.FAMILY_DELIVERY: "家庭计划",
                 ReadingSourceKind.CLASS_ASSIGNMENT: "班级任务"}[kind]
+        grant = self._source_menu[self._source_index][0]
+        access = self.source_access.access_for_grant(self.child_id, self._source_book, grant.grant_id)
+        if access and getattr(access, "narration_mode", None):
+            name = {"basic": "基础听法", "detail": "细节拓展", "thinking": "思考提问"}[access.narration_mode]
         return f"{name}，第 {self._source_index + 1} 项，共 {len(self._source_menu)} 项"
 
     def source_move(self, direction):

@@ -51,9 +51,13 @@ def allow_free_pack(conn, device_id, profile_id, pack_id):
     ``FOR SHARE`` in the caller's per-event transaction so concurrent
     revocation is serialized.
     """
-    return device_grants.check_device_pack_grant(
+    if device_grants.check_device_pack_grant(
         conn, device_id, profile_id, pack_id
-    )
+    ):
+        return True
+    from ..assignments.narration_rules import permits_pack
+    # The ingestion transaction has already checked the device/profile binding.
+    return permits_pack(conn, profile_id, pack_id)
 
 
 def receive_batch(

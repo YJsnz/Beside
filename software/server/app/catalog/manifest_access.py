@@ -472,11 +472,13 @@ def read_published_manifest(
                 )
                 free_grant = cur.fetchone()
                 if free_grant is None:
-                    raise ManifestNotFound("free-reading grant not found")
+                    from ..assignments.narration_rules import permits_pack
+                    if visibility != "public" or not permits_pack(conn, profile_id, pack_id):
+                        raise ManifestNotFound("free-reading grant not found")
 
                 cur.execute("SELECT clock_timestamp() AS db_now")
                 db_now = cur.fetchone()["db_now"]
-                if not _is_on_or_before(
+                if free_grant is not None and not _is_on_or_before(
                     free_grant["grant_granted_at"], db_now
                 ):
                     raise ManifestNotFound("free-reading grant is not active")
