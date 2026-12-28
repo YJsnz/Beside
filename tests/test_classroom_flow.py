@@ -308,6 +308,12 @@ class ClassroomFlowTests(unittest.TestCase):
             self.assertEqual(evidence.json()["assignments"][0]["childId"], family["child_id"])
             self.assertEqual(self.f.client.get(evidence_path, headers=stranger).status_code, 403)
             self.assertEqual(self.f.client.get(evidence_path, headers=parent).status_code, 401)
+            advice_path = evidence_path.replace("/evidence", "/tier-advice")
+            advice = self.f.client.get(advice_path, headers=teacher)
+            self.assertEqual(advice.status_code, 200, advice.text)
+            self.assertEqual(advice.json()["sampleCount"], 1)
+            self.assertIsNone(advice.json()["suggestedTier"])
+            self.assertEqual(self.f.client.get(advice_path, headers=stranger).status_code, 403)
             selected = [manifest["segments"][-1]["segmentId"]]
             draft = {"classId": classroom, "packId": pack, "requestKey": "selected-task",
                      "segmentIds": selected, "childIds": [family["child_id"]], "dueDate": "2030-01-01"}
