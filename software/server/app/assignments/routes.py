@@ -14,7 +14,7 @@ from .tiers import list_tiers, save_tier, task_evidence, tier_advice
 from .groups import regroup, group_history
 from .capacity import task_capacity
 from .cycles import cycle
-from .reminders import reminder_candidates
+from .reminders import reminder_candidates, send_reminders
 
 router = APIRouter()
 
@@ -22,6 +22,18 @@ router = APIRouter()
 @router.get("/v1/teacher/tasks/{task_id}/revisions/{revision}/reminder-candidates")
 async def get_reminder_candidates(task_id: str, revision: int, authorization: str | None = Header(default=None)):
     return await run_in_threadpool(_tier_operation, authorization, reminder_candidates, task_id, revision)
+
+
+class ReminderBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    requestKey: str = Field(min_length=1, max_length=100)
+    assignmentIds: list[str] = Field(min_length=1, max_length=100)
+
+
+@router.post("/v1/teacher/tasks/{task_id}/revisions/{revision}/reminders")
+async def post_reminders(task_id: str, revision: int, body: ReminderBody, authorization: str | None = Header(default=None)):
+    return await run_in_threadpool(_tier_operation, authorization, send_reminders,
+                                   task_id, revision, body.requestKey, body.assignmentIds)
 
 
 class TierBody(BaseModel):

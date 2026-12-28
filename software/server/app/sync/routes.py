@@ -59,6 +59,11 @@ class AssignmentAck(BaseModel):
     pack_id: str
 
 
+class ReminderAck(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    outcome: str
+
+
 def _receipt(token, operation, *args):
     connection = manifest_routes._open_connection()
     if connection is None:
@@ -94,3 +99,8 @@ async def ack_changes(body: SnapshotAck, request: Request):
 @router.post("/v1/assignment-deliveries/{assignment_id}/ack")
 async def ack_assignment(assignment_id: str, body: AssignmentAck, request: Request):
     return await _receipt_response(request, receipts.acknowledge_assignment, assignment_id, body.profile_id, body.pack_id)
+
+
+@router.post("/v1/reminders/{reminder_id}/ack")
+async def ack_reminder(reminder_id: str, body: ReminderAck, request: Request):
+    return await _receipt_response(request, receipts.acknowledge_reminder, reminder_id, body.outcome)

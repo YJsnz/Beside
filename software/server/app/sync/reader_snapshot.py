@@ -76,7 +76,7 @@ def reader_snapshot(connection, token, cursor=None):
         if credential is None or len(candidates) > MAX_GRANTS:
             raise ValueError("snapshot unavailable")
         credential_expiry, now = credential
-        changes, identities = [], set()
+        changes, identities, authorized_assignments = [], set(), set()
         for (grant_id, profile_id, child_id, pack_id, publication_expiry,
              assignment_id, delivery_id, grant_expiry) in candidates:
             try:
@@ -120,6 +120,29 @@ def reader_snapshot(connection, token, cursor=None):
             if len(json.dumps(value, ensure_ascii=False).encode("utf-8")) > 65536:
                 raise ValueError("grant exceeds device limit")
             changes.append({"kind": "grant", "id": grant_id, "value": value})
+            if assignment_id is not None:
+                authorized_assignments.add((assignment_id, profile_id))
+        # A reminder is delivered only alongside a currently authorized assignment.
+        with connection.cursor() as cur:
+            cur.execute("""SELECT m.id,m.assignment_id,m.profile_id,m.due_at,m.expires_at,m.audio_id
+                FROM class_reminders m JOIN device_profiles p ON p.id=m.profile_id
+                JOIN device_bindings b ON b.id=p.binding_id
+                JOIN assignments a ON a.id=m.assignment_id
+                WHERE b.id=%s AND b.device_id=%s AND b.ended_at IS NULL AND p.ended_at IS NULL
+                  AND a.status='pending' AND m.outcome IS NULL AND m.expires_at>now()
+                  AND NOT EXISTS(SELECT 1 FROM reading_sessions r WHERE r.assignment_id=a.id)
+                ORDER BY m.id LIMIT %s""", (principal.binding_id, principal.device_id, MAX_GRANTS + 1))
+            reminders = cur.fetchall()
+        if len(reminders) > MAX_GRANTS:
+            raise ValueError("too many reminders")
+        for id_, assignment_id, profile_id, due, expiry, audio in reminders:
+            if (assignment_id, profile_id) not in authorized_assignments:
+                continue
+            changes.append({"kind": "reminder", "id": id_, "value": {"profileId": profile_id,
+                "status": "pending", "dueAtMs": int(due.timestamp() * 1000),
+                "expiresAtMs": int(expiry.timestamp() * 1000), "audioId": audio}})
+        if len(changes) > MAX_GRANTS:
+            raise ValueError("snapshot exceeds device item limit")
         if credentials.authenticate_device(connection, token) != principal:
             raise manifest_access.ManifestCredentialInvalid("credential changed")
         page = {"version": 1, "scope": principal.binding_id, "mode": "snapshot",

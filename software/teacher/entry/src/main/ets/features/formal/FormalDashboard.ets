@@ -100,9 +100,19 @@ class GroupResult { decisionId: string = ''; revision: number = 0; }
 class CycleSetting { revision: number = 0; startDate: string = ''; endDate: string = ''; dailyMinutes: number = 15; }
 class CycleResult { resourceMs: number | null = null; cycle: CycleSetting | null = null; }
 class CycleBody { expectedRevision: number = 0; startDate: string = ''; endDate: string = ''; dailyMinutes: number = 15; }
+class ReminderCandidate { assignmentId: string = ''; childId: string = ''; nickname: string = ''; packId: string = ''; }
+class ReminderPage { items: ReminderCandidate[] = []; }
+class ReminderBody { requestKey: string = ''; assignmentIds: string[] = []; }
+class ReminderResult { requestId: string = ''; deliveryCount: number = 0; status: string = ''; }
 
 @Component
 export struct FormalDashboard {
+  @State reminderTask: string = '';
+  @State reminderItems: ReminderCandidate[] = [];
+  @State reminderSelected: string[] = [];
+  @State reminderPreview: boolean = false;
+  private reminderGeneration: number = 0;
+  private reminderRequest: string = '';
   @State cycleTask: string = '';
   @State cycleVersion: number = 0;
   @State cycleStart: string = '';
@@ -306,12 +316,43 @@ export struct FormalDashboard {
     finally { this.busy = false; }
   }
   clearGrouping(): void {
+    this.clearReminders();
     this.groupGeneration++; this.groupTask = ''; this.groupRevision = 0; this.groupAssignments = [];
     this.groupSegments = []; this.groupTier = ''; this.groupReason = ''; this.groupPreview = false;
     this.groupHistory = []; this.groupHistoryTask = ''; this.groupRequest = '';
     this.cycleTask = ''; this.cycleVersion = 0; this.cycleStart = ''; this.cycleEnd = ''; this.cycleMinutes = '15'; this.cycleResource = null;
     if (this.groupActive) { this.confirm = false; }
     this.groupActive = false;
+  }
+  clearReminders(): void {
+    this.reminderGeneration++; this.reminderTask = ''; this.reminderItems = [];
+    this.reminderSelected = []; this.reminderPreview = false; this.reminderRequest = '';
+  }
+  async loadReminders(task: Task): Promise<void> {
+    if (this.busy) { return; }
+    this.clearReminders(); const generation = this.reminderGeneration;
+    this.busy = true; this.message = '';
+    try {
+      const path = '/v1/teacher/tasks/' + encodeURIComponent(task.id) + '/revisions/' + task.revision + '/reminder-candidates';
+      const result = JSON.parse(await this.request(path, http.RequestMethod.GET)) as ReminderPage;
+      if (!this.active || !this.foreground || generation !== this.reminderGeneration || this.detailId !== this.taskKey(task)) { return; }
+      this.reminderTask = this.taskKey(task); this.reminderItems = result.items;
+      if (!result.items.length) { this.message = '暂无符合提醒条件的学生'; }
+    } catch (e) { this.message = e instanceof Error ? e.message : '加载提醒名单失败'; }
+    finally { this.busy = false; }
+  }
+  async sendReminders(task: Task): Promise<void> {
+    if (this.busy || !this.reminderPreview || this.reminderTask !== this.taskKey(task) || !this.reminderSelected.length) { return; }
+    this.busy = true; this.message = ''; const generation = this.reminderGeneration;
+    try {
+      const body = new ReminderBody(); body.requestKey = this.reminderRequest; body.assignmentIds = this.reminderSelected.slice();
+      const path = '/v1/teacher/tasks/' + encodeURIComponent(task.id) + '/revisions/' + task.revision + '/reminders';
+      const result = JSON.parse(await this.request(path, http.RequestMethod.POST, JSON.stringify(body))) as ReminderResult;
+      if (generation === this.reminderGeneration) {
+        this.clearReminders(); this.message = '已排队投递 ' + result.deliveryCount + ' 条设备提醒';
+      }
+    } catch (e) { this.message = e instanceof Error ? e.message : '提醒发送失败，可重试或重新加载名单'; }
+    finally { this.busy = false; }
   }
   taskKey(task: Task): string { return task.id + ':' + task.revision.toString(); }
   async openCycle(task: Task): Promise<void> {
@@ -1089,6 +1130,32 @@ export struct FormalDashboard {
               Text('完成条件 · ' + t.segmentIds.length + ' 段全部读完' + (t.dueDate ? '　截止 ' + t.dueDate : ''))
                 .fontSize(13).fontColor(MUTED)
               Text('任务编号 ' + t.id).fontSize(12).fontColor(MUTED)
+              if (!t.cancelled) {
+                Button('选择未读提醒对象').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+                  .onClick(() => { this.loadReminders(t); })
+                if (this.reminderTask === this.taskKey(t)) {
+                  Text('仅显示设备近期同步且已准备的未读学生').fontSize(13).fontColor(MUTED)
+                  ForEach(this.reminderItems, (item: ReminderCandidate) => {
+                    Button((this.reminderSelected.indexOf(item.assignmentId) >= 0 ? '✓ ' : '') + item.nickname)
+                      .backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy && !this.reminderPreview).onClick(() => {
+                        this.reminderSelected = this.reminderSelected.indexOf(item.assignmentId) >= 0 ?
+                          this.reminderSelected.filter((id: string) => id !== item.assignmentId) :
+                          this.reminderSelected.concat([item.assignmentId]);
+                      })
+                  }, (item: ReminderCandidate) => item.assignmentId + ':' + (this.reminderSelected.indexOf(item.assignmentId) >= 0).toString())
+                  if (this.reminderPreview) {
+                    Text('确认向 ' + this.reminderSelected.length + ' 位学生发送提醒？发送前会重新核对状态。').fontColor(INK)
+                    Button('确认发送提醒').enabled(!this.busy).onClick(() => { this.sendReminders(t); })
+                    Button('返回选择').enabled(!this.busy).onClick(() => { this.reminderPreview = false; this.reminderRequest = ''; })
+                  } else {
+                    Button('预览提醒名单').enabled(!this.busy && this.reminderSelected.length > 0).onClick(() => {
+                      this.reminderRequest = Date.now().toString() + '-' + Math.floor(Math.random() * 1000000).toString();
+                      this.reminderPreview = true;
+                    })
+                  }
+                  Button('取消提醒').enabled(!this.busy).onClick(() => { this.clearReminders(); })
+                }
+              }
               if (this.cycleTask === this.taskKey(t)) {
                 Text('所选页段时长 · ' + (this.cycleResource === null ? '未知' : Math.ceil(this.cycleResource / 60000).toString() + ' 分钟'))
                   .fontColor(MUTED)
@@ -1204,12 +1271,13 @@ export struct FormalDashboard {
           }.width('100%').padding(10).backgroundColor(TINT).borderRadius(10)
           }
         }, (t: Task) => t.id + ':' + t.revision + ':' + t.completed + ':' + t.reading + ':' + t.total +
-          ':' + this.taskFilter + ':' + this.detailId + ':' + this.cancelId + ':' + t.cancelled.toString() + ':' + JSON.stringify(t.students) +
+          ':' + this.taskFilter + ':' + this.detailId + ':' + this.cancelId + ':' + (!!t.cancelled).toString() + ':' + JSON.stringify(t.students) +
           ':' + this.evidence.taskId + ':' + this.evidence.revision + ':' + this.evidence.effectiveMs + ':' + this.evidence.questions +
           ':' + this.advice.taskId + ':' + this.advice.revision + ':' + this.advice.reason + ':' + this.groupTask + ':' + this.groupRevision +
           ':' + JSON.stringify(this.groupAssignments) + ':' + JSON.stringify(this.groupSegments) + ':' + this.groupTier + ':' + this.groupReason +
           ':' + this.groupPreview + ':' + this.groupHistoryTask + ':' + JSON.stringify(this.groupHistory) + ':' + this.cycleTask +
-          ':' + this.cycleVersion + ':' + this.cycleStart + ':' + this.cycleEnd + ':' + this.cycleMinutes)
+          ':' + this.cycleVersion + ':' + this.cycleStart + ':' + this.cycleEnd + ':' + this.cycleMinutes +
+          ':' + this.reminderTask + ':' + JSON.stringify(this.reminderItems) + ':' + JSON.stringify(this.reminderSelected) + ':' + this.reminderPreview)
         if (this.data.classes[this.selected].tasks.length === 0) { Text('暂无已授权的任务统计') }
       }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 })
     }

@@ -16,6 +16,11 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path("software/server").resolve()))
 from app.assignments.reminders import reminder_candidates
 from app.assignments.service import TaskDenied
+from app.devices.credentials import issue_device_credential
+from app.sync.reader_snapshot import reader_snapshot
+from app.sync.receipts import acknowledge_reminder
+from app.catalog.manifest_access import ManifestNotFound
+from datetime import timedelta
 
 
 @unittest.skipUnless(os.environ.get("BESIDE_TEST_DATABASE_URL"), "需要隔离 PostgreSQL")
@@ -39,7 +44,8 @@ class ReminderCandidatesTests(unittest.TestCase):
                 c.execute("INSERT INTO families VALUES ('f','家庭')")
                 c.execute("INSERT INTO classrooms(id,name) VALUES ('class','班级'),('other','其他班')")
                 c.execute("INSERT INTO teaching(id,account_id,class_id,role) VALUES ('teach','t','class','teacher')")
-                raw = json.dumps({"title": "书", "segments": [{"segmentId": "s", "page": 1, "text": "故事。"}]},
+                raw = json.dumps({"title": "书", "bookId": "book", "editionId": "edition", "packRevision": 1,
+                                  "segments": [{"segmentId": "s", "page": 1, "text": "故事。"}]},
                                  ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
                 digest = hashlib.sha256(raw).hexdigest()
                 c.execute("INSERT INTO story_packs VALUES ('pack','book','edition',1,%s)", (digest,))
@@ -48,7 +54,7 @@ class ReminderCandidatesTests(unittest.TestCase):
                     VALUES ('pack',%s,%s,'public','test',now()+interval '1 day')""", (raw, digest))
                 c.execute("INSERT INTO tasks(id,class_id) VALUES ('task','class')")
                 c.execute("""INSERT INTO task_revisions(task_id,revision,class_id,author_teaching_id,pack_id,rules)
-                    VALUES ('task',1,'class','teach','pack','{}')""")
+                    VALUES ('task',1,'class','teach','pack','{"segmentIds":["s"]}')""")
                 for i in range(7):
                     n = str(i)
                     c.execute("INSERT INTO children VALUES (%s,'f',%s)", ("c"+n, "孩子"+n))
@@ -86,6 +92,35 @@ class ReminderCandidatesTests(unittest.TestCase):
                     path = "/v1/teacher/tasks/task/revisions/1/reminder-candidates"
                     self.assertEqual(client.get(path, headers={"Authorization": "Bearer " + "A"*43}).json(), result)
                     self.assertEqual(client.get(path, headers={"Authorization": "Bearer " + "B"*43}).status_code, 403)
+                    c.execute("UPDATE assignments SET status='pending' WHERE id='a1'")
+                    body = {"requestKey": "send-1", "assignmentIds": ["a0"]}
+                    endpoint = "/v1/teacher/tasks/task/revisions/1/reminders"
+                    headers = {"Authorization": "Bearer " + "A"*43}
+                    sent = client.post(endpoint, json=body, headers=headers)
+                    self.assertEqual(sent.status_code, 200, sent.text)
+                    self.assertEqual(sent.json()["deliveryCount"], 1)
+                    self.assertEqual(client.post(endpoint, json=body, headers=headers).json(), sent.json())
+                    self.assertEqual(client.post(endpoint, json={**body, "assignmentIds": ["a1"]}, headers=headers).status_code, 409)
+                    self.assertEqual(client.post(endpoint, json={**body, "requestKey": "send-2"}, headers=headers).status_code, 409)
+                    self.assertEqual(client.post(endpoint, json={**body, "requestKey": "send-3"}, headers={"Authorization": "Bearer " + "B"*43}).status_code, 403)
+                    self.assertEqual(c.execute("SELECT count(*) FROM class_reminders WHERE assignment_id='a1'").fetchone()[0], 0)
+                    from datetime import datetime, timezone
+                    token0 = issue_device_credential(c, "d0", "b0", expires_at=datetime.now(timezone.utc)+timedelta(hours=1))
+                    token1 = issue_device_credential(c, "d1", "b1", expires_at=datetime.now(timezone.utc)+timedelta(hours=1))
+                    page = reader_snapshot(c, token0)
+                    reminders = [x for x in page["changes"] if x["kind"] == "reminder"]
+                    self.assertEqual(len(reminders), 1)
+                    reminder_id = reminders[0]["id"]
+                    self.assertEqual(reminders[0]["value"]["profileId"], "p0")
+                    self.assertFalse(any(x["kind"] == "reminder" for x in reader_snapshot(c, token1)["changes"]))
+                    with self.assertRaises(ManifestNotFound):
+                        acknowledge_reminder(c, token1, reminder_id, "played")
+                    receipt = acknowledge_reminder(c, token0, reminder_id, "played")
+                    self.assertEqual(acknowledge_reminder(c, token0, reminder_id, "played"), receipt)
+                    with self.assertRaises(ValueError):
+                        acknowledge_reminder(c, token0, reminder_id, "interrupted")
+                    self.assertFalse(any(x["kind"] == "reminder" for x in reader_snapshot(c, token0)["changes"]))
+                    c.execute("UPDATE assignments SET status='completed' WHERE id='a1'")
                 c.execute("""INSERT INTO reading_sessions(id,profile_id,child_id,pack_id,assignment_id,started_at)
                     VALUES ('started','p0','c0','pack','a0',now())""")
                 self.assertEqual(reminder_candidates(c, "A"*43, "task", 1)["items"], [])
