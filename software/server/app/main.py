@@ -19,6 +19,7 @@ from .classrooms.routes import router as classrooms_router
 from .dashboard.routes import router as dashboard_router
 from .assignments.routes import router as assignments_router
 from .catalog.asset_routes import router as asset_router
+from .catalog.book_tag_routes import router as book_tags_router
 from .catalog.manifest_routes import router as manifest_router
 from .devices.profile_routes import router as device_profiles_router
 from .devices.unbinding_routes import router as device_unbinding_router
@@ -51,6 +52,7 @@ app.include_router(classrooms_router)
 app.include_router(dashboard_router)
 app.include_router(assignments_router)
 app.include_router(asset_router)
+app.include_router(book_tags_router)
 app.include_router(manifest_router)
 app.include_router(device_profiles_router)
 app.include_router(device_unbinding_router)

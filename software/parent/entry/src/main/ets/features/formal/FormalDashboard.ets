@@ -25,6 +25,10 @@ class PairedDevice {
   enabledChildIds: string[] = [];
 }
 class ProfileBody { enabled: boolean = false; }
+class BookTagBody { uid: string = ''; packId: string = ''; }
+class BookTagConfirmBody { uid: string = ''; packId: string = ''; expectedRevision: number = 0; }
+class BookTagEdition { packId: string = ''; bookId: string = ''; editionId: string = ''; revision: number = 0; title: string = ''; }
+class BookTagPreview { previous: BookTagEdition | null = null; target: BookTagEdition = new BookTagEdition(); revision: number = 0; }
 class InviteBody { recipientId: string = ''; childIds: string[] = []; }
 class InviteResult { code: string = ''; validHours: number = 0; }
 class AcceptBody { code: string = ''; }
@@ -158,6 +162,75 @@ class PublishBody { classId: string = ''; packId: string = ''; requestKey: strin
 
 @Component
 export struct FormalDashboard {
+  @State tagUid: string = '';
+  @State tagPack: string = '';
+  @State tagPreview: BookTagPreview | null = null;
+  private tagGeneration: number = 0;
+  clearTag(): void {
+    this.tagGeneration++; this.tagUid = ''; this.tagPack = ''; this.tagPreview = null;
+  }
+  async previewTag(confirm: boolean = false): Promise<void> {
+    const family = this.data.families[this.familyIndex];
+    if (this.busy || !family || !this.foreground || !this.tagPack ||
+      !/^(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{14}|[0-9a-fA-F]{20})$/.test(this.tagUid)) {
+      this.message = '请选择版次并输入完整的十六进制 NFC UID'; return;
+    }
+    if (confirm && !this.tagPreview) { return; }
+    const generation = this.tagGeneration;
+    const body = new BookTagConfirmBody();
+    body.uid = this.tagUid; body.packId = this.tagPack;
+    body.expectedRevision = this.tagPreview ? this.tagPreview.revision : 0;
+    this.busy = true; this.message = '';
+    try {
+      const path = '/v1/families/' + encodeURIComponent(family.id) + '/book-tags/';
+      let raw: string;
+      if (confirm) {
+        raw = await this.request(path + 'bind', http.RequestMethod.POST, JSON.stringify(body));
+      } else {
+        const previewBody = new BookTagBody(); previewBody.uid = body.uid; previewBody.packId = body.packId;
+        raw = await this.request(path + 'preview', http.RequestMethod.POST, JSON.stringify(previewBody));
+      }
+      const result = JSON.parse(raw) as BookTagPreview;
+      if (!this.foreground || generation !== this.tagGeneration || !result.target ||
+        result.target.packId !== body.packId) { return; }
+      if (confirm) { this.clearTag(); this.message = '书贴绑定已确认'; }
+      else { this.tagPreview = result; }
+    } catch (e) {
+      if (generation === this.tagGeneration) { this.tagPreview = null; this.message = '书贴操作未确认，请重新核对原书'; }
+    } finally { this.busy = false; }
+  }
+  @Builder
+  BookTagBinding() {
+    Column({ space: 8 }) {
+      Text('实体书贴绑定').fontSize(16).fontWeight(FontWeight.Bold)
+      Text('输入从设备读取的 UID，选择对应版次。绑定只建立书贴映射，阅读仍需有效授权。')
+        .fontSize(13).fontColor(MUTED)
+      TextInput({ text: this.tagUid, placeholder: 'NFC UID（十六进制）' }).enabled(!this.busy)
+        .onChange((v: string) => { if (v.trim() !== this.tagUid) {
+          this.tagGeneration++; this.tagUid = v.trim(); this.tagPreview = null;
+        } })
+      TextInput({ text: this.tagPack, placeholder: '绘本包编号' }).enabled(!this.busy)
+        .onChange((v: string) => { if (v.trim() !== this.tagPack) {
+          this.tagGeneration++; this.tagPack = v.trim(); this.tagPreview = null;
+        } })
+      ForEach(this.data.packs, (p: Pack) => {
+        Button((this.tagPack === p.id ? '✓ ' : '') + p.title).fontSize(14)
+          .backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+          .onClick(() => { this.tagGeneration++; this.tagPack = p.id; this.tagPreview = null; })
+      }, (p: Pack) => p.id + ':' + (p.id === this.tagPack).toString())
+      Button('核对书贴').enabled(!this.busy && !!this.tagUid && !!this.tagPack)
+        .onClick(() => { this.previewTag(); })
+      if (this.tagPreview) {
+        Text(this.tagPreview.previous ? '原书：' + this.tagPreview.previous.title + ' · ' +
+          this.tagPreview.previous.editionId + ' · 修订 ' + this.tagPreview.previous.revision : '原书：尚未绑定')
+          .fontColor(INK)
+        Text('目标：' + this.tagPreview.target.title + ' · ' + this.tagPreview.target.editionId +
+          ' · 修订 ' + this.tagPreview.target.revision).fontColor(INK)
+        Button('确认绑定').enabled(!this.busy).onClick(() => { this.previewTag(true); })
+        Button('取消').enabled(!this.busy).onClick(() => { this.tagPreview = null; })
+      }
+    }.width('100%')
+  }
   @State inboxItems: InboxItem[] = [];
   @State inboxError: string = '';
   @State inboxBefore: string = '';
@@ -359,6 +432,7 @@ export struct FormalDashboard {
 
   onVisibilityChanged(): void {
     if (!this.foreground) {
+      this.clearTag();
       this.clearDiscussionCache(); this.clearInvitation(); this.clearCategory(); this.clearWeekly(); this.clearAssistant();
       this.clearRecommendations();
     }
@@ -980,6 +1054,7 @@ export struct FormalDashboard {
   }
 
   clearDiscussionCache(): void {
+    this.clearTag();
     this.clearInbox();
     this.candidates = []; this.threads = []; this.messages = []; this.threadId = '';
     this.candidateKey = ''; this.discussionText = ''; this.messageKey = ''; this.messageBody = '';
@@ -1536,11 +1611,12 @@ export struct FormalDashboard {
           .backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
           .onClick(() => {
             if (this.familyIndex !== i) { this.newChildName = ''; this.childRequestKey = ''; }
-            if (this.familyIndex !== i) { this.clearInvitation(); }
+            if (this.familyIndex !== i) { this.clearInvitation(); this.clearTag(); }
             this.familyIndex = i; this.pairingCode = '';
           })
       }, (f: Family, i: number) => f.id + ':' + (i === this.familyIndex).toString())
       if (this.data.families[this.familyIndex]) {
+        this.BookTagBinding()
         Text('邀请陪读成员').fontSize(16).fontWeight(FontWeight.Bold)
         Text('仅授权所选孩子，代码限指定账号使用一次。').fontSize(13).fontColor(MUTED)
         TextInput({ text: this.recipientId, placeholder: '对方家长账号编号' }).enabled(!this.busy)
