@@ -51,6 +51,11 @@ class SafetyHistoryEntry {
   title: string = ''; summary: string = '';
 }
 class SafetyHistoryPage { items: SafetyHistoryEntry[] = []; nextBefore: string = ''; }
+class EncouragementBody {
+  kind: string = ''; sourceId: string = ''; phrase: string = ''; requestKey: string = '';
+}
+class EncouragementCounts { pending: number = 0; played: number = 0; interrupted: number = 0; }
+class EncouragementResult { id: string = ''; deliveries: EncouragementCounts = new EncouragementCounts(); }
 class CategoryItem {
   category: string = ''; currentMs: number = 0; previousMs: number = 0;
   currentPercent: number | null = null; previousPercent: number | null = null;
@@ -155,7 +160,7 @@ class RevisionBody {
   start_date: string = ''; end_date: string = '';
 }
 class Child {
-  id: string = ''; nickname: string = ''; daysMs: number[] = []; questions: number = 0;
+  id: string = ''; nickname: string = ''; canEncourage: boolean = false; daysMs: number[] = []; questions: number = 0;
   companions: Companion[] = [];
   recent: Recent[] = []; plans: Plan[] = [];
   enrollments: Enrollment[] = [];
@@ -378,6 +383,12 @@ export struct FormalDashboard {
   @State safetyHistoryCursor: string = '';
   @State safetyHistorySearched: boolean = false;
   @State safetyHistoryDetail: string = '';
+  @State encouragementKind: string = '';
+  @State encouragementSource: string = '';
+  @State encouragementPhrase: string = 'proud';
+  @State encouragementResult: EncouragementResult = new EncouragementResult();
+  @State encouragementKey: string = '';
+  private encouragementGeneration: number = 0;
   private historyGeneration: number = 0;
   @State questionItems: QuestionItem[] = [];
   @State draftId: string = '';
@@ -543,6 +554,7 @@ export struct FormalDashboard {
         await this.revalidateDiscussionHistory(child.id);
       }
       if (child && this.safetyHistorySearched) { await this.revalidateSafetyHistory(child.id); }
+      if (child && this.encouragementResult.id) { await this.refreshEncouragement(child.id); }
       if (!sameTimelineChild(this.active, child ? child.id : '', oldId || '')) {
         this.timelineExtra = []; this.timelineLoaded = false;
       }
@@ -582,10 +594,61 @@ export struct FormalDashboard {
 
   clearHistory(): void {
     this.historyGeneration++;
+    this.clearEncouragement();
     this.historyItems = []; this.historyCursor = ''; this.historySearched = false; this.historyDetail = '';
     this.discussionHistory = []; this.discussionHistoryCursor = ''; this.discussionHistorySearched = false;
     this.safetyHistory = []; this.safetyHistoryCursor = ''; this.safetyHistorySearched = false;
     this.safetyHistoryDetail = '';
+  }
+
+  clearEncouragement(): void {
+    this.encouragementGeneration++; this.encouragementKind = ''; this.encouragementSource = '';
+    this.encouragementPhrase = 'proud'; this.encouragementKey = ''; this.encouragementResult = new EncouragementResult();
+  }
+
+  chooseEncouragement(kind: string, source: string): void {
+    this.clearEncouragement(); this.encouragementKind = kind; this.encouragementSource = source;
+  }
+
+  encouragementPath(childId: string): string {
+    return '/v1/children/' + encodeURIComponent(childId) + '/history-encouragements';
+  }
+
+  async refreshEncouragement(childId: string): Promise<void> {
+    const id = this.encouragementResult.id; const generation = this.encouragementGeneration;
+    if (!id) { return; }
+    try {
+      const result = JSON.parse(await this.request(this.encouragementPath(childId) + '/' + encodeURIComponent(id),
+        http.RequestMethod.GET)) as EncouragementResult;
+      if (generation === this.encouragementGeneration && this.active && this.foreground && result.id === id) {
+        this.encouragementResult = result;
+      }
+    } catch (e) {
+      if (generation === this.encouragementGeneration) { this.clearEncouragement(); }
+    }
+  }
+
+  async sendEncouragement(): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (this.busy || !child || !this.encouragementSource || this.encouragementResult.id) { return; }
+    if (!this.encouragementKey) {
+      this.encouragementKey = Date.now().toString() + '-' + Math.floor(Math.random() * 1000000).toString();
+    }
+    const body = new EncouragementBody(); body.kind = this.encouragementKind; body.sourceId = this.encouragementSource;
+    body.phrase = this.encouragementPhrase; body.requestKey = this.encouragementKey;
+    const generation = this.encouragementGeneration;
+    this.busy = true; this.message = '';
+    try {
+      const result = JSON.parse(await this.request(this.encouragementPath(child.id), http.RequestMethod.POST,
+        JSON.stringify(body))) as EncouragementResult;
+      if (!result.id) { throw new Error('鼓励响应格式错误'); }
+      if (generation === this.encouragementGeneration && this.active && this.foreground &&
+        sameTimelineChild(true, this.data.children[this.selected]?.id || '', child.id)) {
+        this.encouragementResult = result; this.message = '鼓励已提交，等待设备回执';
+      }
+    } catch (e) {
+      if (generation === this.encouragementGeneration) { this.message = '发送尚未确认，可重试同一请求'; }
+    } finally { this.busy = false; }
   }
 
   safetyHistoryPath(childId: string, cursor: string = ''): string {
@@ -2385,6 +2448,38 @@ export struct FormalDashboard {
     await this.selectDiscussion(id);
     if (this.active && this.foreground && this.threadId === id) { this.tab = 4; }
   }
+  canSendEncouragement(): boolean {
+    return this.data.children[this.selected]?.canEncourage === true;
+  }
+  @Builder
+  EncouragementForm() {
+    Column({ space: 6 }) {
+      Text('选择鼓励短句').fontWeight(FontWeight.Bold)
+      if (!this.encouragementResult.id) {
+        ForEach(['proud', 'keep_going', 'good_effort'], (phrase: string) => {
+          Button(phrase === 'proud' ? '我为你高兴' : phrase === 'keep_going' ? '继续加油' : '认真阅读真棒')
+            .backgroundColor(this.encouragementPhrase === phrase ? ACCENT : TINT)
+            .fontColor(this.encouragementPhrase === phrase ? Color.White : ACCENT)
+            .enabled(!this.busy && !this.encouragementKey)
+            .onClick(() => { this.encouragementPhrase = phrase; })
+        }, (phrase: string) => phrase)
+        if (this.encouragementKey) { Text('发送结果未确认时，请使用同一请求重试。').fontColor(MUTED) }
+        Button('确认发送鼓励').backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy)
+          .onClick(() => { this.sendEncouragement(); })
+      } else {
+        Text('待送达 ' + (this.encouragementResult.deliveries.pending || 0) + ' · 已播放 ' +
+          (this.encouragementResult.deliveries.played || 0) + ' · 播放中断 ' +
+          (this.encouragementResult.deliveries.interrupted || 0)).fontColor(MUTED)
+        Button('刷新播放状态').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+          .onClick(() => {
+            const child = this.data.children[this.selected];
+            if (child) { this.refreshEncouragement(child.id); }
+          })
+      }
+      Button('关闭鼓励').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+        .onClick(() => { this.clearEncouragement(); })
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
   @Builder
   ReadingHistory() {
     Column({ space: 8 }) {
@@ -2414,6 +2509,11 @@ export struct FormalDashboard {
             Text('有效阅读 · ' + Math.floor(r.effectiveMs / 1000) + ' 秒')
             Text(r.finished ? '本次已结束' : '本次未结束')
             if (r.taskResult) { Text('任务状态 · ' + r.taskResult) }
+            if (this.canSendEncouragement()) {
+              Button('送出鼓励').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+                .onClick(() => { this.chooseEncouragement('reading', r.id); })
+              if (this.encouragementKind === 'reading' && this.encouragementSource === r.id) { this.EncouragementForm() }
+            }
           }
         }.width('100%').padding(10).alignItems(HorizontalAlign.Start).backgroundColor(TINT).borderRadius(10)
       }, (r: TimelineEntry) => r.id + ':' + (this.historyDetail === r.id).toString())
@@ -2432,6 +2532,11 @@ export struct FormalDashboard {
           Text(d.createdAt + ' · ' + this.discussionStatusLabel(d.status)).fontColor(MUTED).fontSize(12)
           Button('打开留言详情').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
             .onClick(() => { this.openHistoryDiscussion(d.id); })
+          if (this.canSendEncouragement()) {
+            Button('送出留言鼓励').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+              .onClick(() => { this.chooseEncouragement('discussion', d.id); })
+            if (this.encouragementKind === 'discussion' && this.encouragementSource === d.id) { this.EncouragementForm() }
+          }
         }.width('100%').padding(10).alignItems(HorizontalAlign.Start).backgroundColor(TINT).borderRadius(10)
       }, (d: DiscussionHistoryEntry) => d.id + ':' + d.status)
       if (this.discussionHistoryCursor) {
@@ -2453,6 +2558,11 @@ export struct FormalDashboard {
             Text('完成时间 · ' + s.completedAt)
             Text('主题版本 · ' + s.revision)
             Text(s.summary).fontColor(MUTED)
+            if (this.canSendEncouragement()) {
+              Button('送出主题鼓励').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+                .onClick(() => { this.chooseEncouragement('safety', s.id); })
+              if (this.encouragementKind === 'safety' && this.encouragementSource === s.id) { this.EncouragementForm() }
+            }
           }
         }.width('100%').padding(10).alignItems(HorizontalAlign.Start).backgroundColor(TINT).borderRadius(10)
       }, (s: SafetyHistoryEntry) => s.id + ':' + (this.safetyHistoryDetail === s.id).toString())

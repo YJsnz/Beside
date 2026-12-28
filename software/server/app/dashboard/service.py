@@ -150,14 +150,14 @@ def dashboard(conn, application, token, now=None):
                                         for s in manifest["segments"]]})
         if application == "parent":
             cur.execute("""
-                SELECT DISTINCT c.id, c.nickname FROM children c
+                SELECT c.id, c.nickname, bool_or(a.role='guardian') FROM children c
                 JOIN child_access a ON a.child_id=c.id AND a.family_id=c.family_id
                 JOIN family_members m ON m.id=a.member_id AND m.family_id=a.family_id
                 WHERE m.account_id=%s AND m.ended_at IS NULL
-                ORDER BY c.id LIMIT 100
+                GROUP BY c.id,c.nickname ORDER BY c.id LIMIT 100
             """, (principal.account_id,))
             children = cur.fetchall()
-            for child_id, nickname in children:
+            for child_id, nickname, can_encourage in children:
                 cur.execute("""
                     SELECT (s.started_at AT TIME ZONE 'UTC')::date,
                            COALESCE(sum(r.effective_ms),0), COALESCE(sum(r.question_count),0)
@@ -214,7 +214,7 @@ def dashboard(conn, application, token, now=None):
                           AND m.ended_at IS NULL) ORDER BY e.id""", (child_id, principal.account_id))
                 enrollments = [{"id": i, "className": n, "status": s, "questionGranted": granted}
                                for i, n, s, granted in cur.fetchall()]
-                result["children"].append({"id": child_id, "nickname": nickname,
+                result["children"].append({"id": child_id, "nickname": nickname, "canEncourage": can_encourage,
                     "daysMs": days, "questions": questions, "recent": recent, "plans": plans,
                     "timeline": timeline["items"], "timelineNext": timeline["nextBefore"],
                     "enrollments": enrollments})
