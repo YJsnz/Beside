@@ -61,7 +61,11 @@ def run_board_probe(host, root, context, manifest, *, family=False):
         tree = os.getenv("BESIDE_P0_SOURCE_TREE", "HEAD")
         if tree != "HEAD" and not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", tree):
             raise ValueError("测试源码须为 Git 树对象")
-        archive = subprocess.check_output(["git", "archive", tree])
+        # Windows 上测试替换环境变量后，空的 Git 配置值可能消失。
+        # 本地归档不需要运行环境注入的 Git 配置。
+        git_env = {k: v for k, v in os.environ.items()
+                   if not re.fullmatch(r"GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)", k)}
+        archive = subprocess.check_output(["git", "archive", tree], env=git_env)
         ssh("tar -x -C " + remote, input=archive)
         subprocess.run(["scp", "-q", str(certfile), host + ":" + remote + "/cert.pem"], check=True)
         name = "family_prepare_probe.py" if family else "formal_closure_probe.py"
