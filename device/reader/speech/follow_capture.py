@@ -15,6 +15,7 @@ class FollowCapture:
         self.cancel = threading.Event()
         self.done = threading.Event()
         self.text = None
+        self.audio_ms = 0
         self.error = None
         self.thread = None
 
@@ -35,6 +36,7 @@ class FollowCapture:
                 for chunk in chunks:
                     update = endpoint.feed(chunk)
                     if update.pcm:
+                        self.audio_ms += len(update.pcm) // 32
                         self.recognizer.feed(update.pcm)
                     if update.terminal:
                         if update.state is EndpointState.COMPLETE and not self.cancel.is_set():

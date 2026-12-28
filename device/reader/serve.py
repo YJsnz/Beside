@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import queue
 import signal
+import sqlite3
 import sys
 import threading
 import time
@@ -51,6 +52,8 @@ from .sync.reminders import ReminderInbox
 from .sync.idle_reminders import IdleReminders
 from .sync.history_encouragement import EncouragementClient, IdleEncouragements
 from .sync.practice_replies import PracticeReplyClient, IdlePracticeReplies
+from .sync.practice_capture import (PracticeCaptureClient, PracticeOutbox,
+                                    capture_authorized_clip, transcript_summary)
 
 
 def device_token():
@@ -240,6 +243,12 @@ def upload_reading_batch(settings, token_provider):
             count, remaining = sync_authorized_questions(pending, access, QuestionSyncClient(settings.api_url, token_provider))
             acknowledged += count
             preserved += remaining
+        practice_path = settings.state_dir / "practice-outbox.sqlite3"
+        if practice_path.exists():
+            outbox = PracticeOutbox(practice_path, settings.scope)
+            stack.callback(outbox.close)
+            acknowledged += outbox.flush(access, PracticeCaptureClient(settings.api_url, token_provider))
+            preserved += outbox.pending()
         return acknowledged, preserved
 
 
@@ -269,6 +278,7 @@ def prepare_authorized_packs(settings, token_provider):
 def run_session(runtime, nfc, recognizer, monitor_factory, stop, *, child_id=None,
                 dynamic_client=None, follow_microphone=None, commands=None, speak_source=None,
                 idle_reminders=None, idle_encouragements=None, idle_practice_replies=None,
+                practice_outbox=None, practice_clip=None,
                 on_status=lambda *_: None):
     """Own the reader loop. Only status codes, never questions or UIDs, leave it."""
     def announce_source(label, *, initial=False):
@@ -292,6 +302,14 @@ def run_session(runtime, nfc, recognizer, monitor_factory, stop, *, child_id=Non
             on_status("question", status)
         elif kind == "follow":
             on_status("follow", value)
+        elif kind == "practice" and practice_outbox is not None and runtime.access and runtime.modes:
+            prompt, transcript, audio_ms = value
+            if runtime.access.binding.assignment_id:
+                try:
+                    metrics = transcript_summary(prompt.text, transcript, audio_ms)
+                    practice_outbox.add(runtime.access, runtime.modes.session_id, prompt.segment_id, metrics)
+                except (ValueError, OSError, sqlite3.Error):
+                    on_status("practice", "summary_unavailable")
 
     loop = ReaderLoop(runtime, nfc, recognizer, monitor_factory, dynamic_client=dynamic_client,
                       ask_options={"cancel": stop}, follow_microphone=follow_microphone, on_event=event)
@@ -308,6 +326,16 @@ def run_session(runtime, nfc, recognizer, monitor_factory, stop, *, child_id=Non
                     if command == "stop":
                         stop.set()
                         break
+                    if isinstance(command, str) and command.startswith("practice_clip:"):
+                        if runtime.modes is not None or runtime.source_label is not None or practice_clip is None:
+                            on_status("practice", "capture_unavailable")
+                        else:
+                            try:
+                                ok = practice_clip(command.split(":", 1)[1], runtime.child_id, stop)
+                            except Exception:
+                                ok = False
+                            on_status("practice", "clip_uploaded" if ok else "capture_unavailable")
+                        continue
                     if command in ("source_next", "source_previous", "source_confirm", "source_cancel"):
                         if runtime.source_label is None:
                             on_status("source", "no_selection")
@@ -427,6 +455,8 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
         reminders = None
         encouragements = None
         practice_replies = None
+        practice_outbox = None
+        practice_clip = None
         receipt_path = settings.state_dir / "reminder-receipts.sqlite3"
         if settings.sync_interval_seconds is not None and tts is not None:
             inbox = ReminderInbox(receipt_path, replica)
@@ -447,6 +477,14 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
             stack.callback(encouragements.close)
 
         if settings.sync_interval_seconds is not None:
+            practice_outbox = PracticeOutbox(settings.state_dir / "practice-outbox.sqlite3", settings.scope)
+            stack.callback(practice_outbox.close)
+            if tts is not None:
+                def practice_clip(cid, child, cancel):
+                    return capture_authorized_clip(PracticeCaptureClient(settings.api_url, device_token),
+                        access.grants(), child, cid, AlsaStreamingInput(settings.audio_input),
+                        lambda text: play_source_prompt(tts, text, device=settings.audio_output,
+                                                        output_factory=output_factory), cancel)
             practice_replies = IdlePracticeReplies(settings.state_dir / "practice-reply-receipts.sqlite3",
                 settings.scope, access, PracticeReplyClient(settings.api_url, device_token),
                 lambda pcm: play_practice_clip(pcm, device=settings.audio_output, output_factory=output_factory))
@@ -487,6 +525,7 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
             idle_reminders=reminders,
             idle_encouragements=encouragements,
             idle_practice_replies=practice_replies,
+            practice_outbox=practice_outbox, practice_clip=practice_clip,
             speak_source=(lambda text: play_source_prompt(tts, text, device=settings.audio_output,
                            output_factory=output_factory)) if tts is not None else None,
             commands=commands, on_status=on_status)
@@ -534,7 +573,7 @@ def main(argv=None):
                     for line in sys.stdin:
                         command = line.strip()
                         if command in ("listen", "follow", "pause", "resume", "stop", "source_next",
-                                       "source_previous", "source_confirm", "source_cancel"):
+                                       "source_previous", "source_confirm", "source_cancel") or command.startswith("practice_clip:"):
                             try:
                                 commands.put_nowait(command)
                             except queue.Full:

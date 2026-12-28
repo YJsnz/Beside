@@ -190,9 +190,13 @@ def device_consents(conn, token, profile):
         for cid in ids:
             try:
                 row = _consent(cur, child, cid, profile=profile)
+                source = _segment(cur, child, row[0], row[1], profile)
             except PermissionError:
                 continue
-            items.append({"id": cid, "sessionId": row[0], "segmentId": row[1], "maxSeconds": row[3]})
+            cur.execute("SELECT pack_id,assignment_id FROM reading_sessions WHERE id=%s", (row[0],))
+            pack, assignment = cur.fetchone()
+            items.append({"id": cid, "sessionId": row[0], "segmentId": row[1], "maxSeconds": row[3],
+                          "packId": pack, "assignmentId": assignment, "text": source["text"]})
         return {"items": items}
 
 

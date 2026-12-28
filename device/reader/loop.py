@@ -63,6 +63,8 @@ class ReaderLoop:
                         raise RuntimeError("follow capture failed") from capture.error
                     if capture.text is not None:
                         status = modes.submit_follow_text(prompt, capture.text)
+                        if status in ("matched_text", "retry"):
+                            self.on_event(("practice", (prompt, capture.text, capture.audio_ms)))
                         self.on_event(("follow", status))
             if self.monitor is not None:
                 modes = self.runtime.modes

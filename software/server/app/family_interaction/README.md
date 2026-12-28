@@ -26,6 +26,7 @@
 监护人对具体会话页段通过 `POST /v1/children/{child}/reading-practice/{session}/consents`
 提交 `segmentId`，可选 `maxSeconds` 默认为 10，范围为 1–10 秒。
 设备通过 `GET /v1/device/profiles/{profile}/reading-practice/consents` 获取待采集授权，
+响应包含绑定的书包、任务和原句，用于设备在采集前核对并提示跟读。
 再向同一路径下的 `/{id}/audio` 上传 16 kHz 单声道 16 位 PCM WAV。
 服务限制文件大小和实际帧数，存储时去除附加元数据。
 监护人通过 `GET /v1/children/{child}/reading-practice/consents/{id}/audio` 获取音频，
@@ -33,7 +34,7 @@
 关系或班级授权失效时同样拒绝访问。录音只可在获得单独授权后采集。
 
 当前隔离实现使用 PostgreSQL 私有字段保存短片段。生产部署需配置数据库加密、
-备份保留与清除策略，并通过 HTTPS 访问。设备录音采集及家长播放界面需另行联调。
+备份保留与清除策略，并通过 HTTPS 访问。设备采集仅在明确发起且授权有效时运行。
 
 监护人可向 `PUT /v1/children/{child}/reading-practice/reports/{session}/{segment}/replies/{key}`
 发送本人主动录制的 WAV 回复，重复请求须使用相同内容。服务仅向该孩子当前绑定的
