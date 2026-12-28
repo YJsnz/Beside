@@ -55,13 +55,22 @@ class AssistantScopeTests(unittest.TestCase):
                 from fastapi.testclient import TestClient
                 from app.main import app
                 manifest = json.dumps({"title": "池塘纸船", "segments": [
-                    {"segmentId": "s1", "page": 1, "text": "纸船漂向荷叶旁边。"}]},
+                    {"segmentId": "s1", "page": 1, "text": "纸船漂向荷叶旁边。",
+                     "audio": {"startMs": 0, "endMs": 3000}}]},
                     ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
                 digest = hashlib.sha256(manifest).hexdigest()
                 c.execute("INSERT INTO story_packs VALUES ('pack','book','edition',1,%s)", (digest,))
                 c.execute("""INSERT INTO story_pack_publications
                     (pack_id,manifest_bytes,manifest_sha256,visibility,review_reference,expires_at)
                     VALUES ('pack',%s,%s,'public','review',now()+interval '1 day')""", (manifest, digest))
+                c.execute("INSERT INTO families VALUES ('foreign','其他家庭')")
+                for pack, family, expiry in [("own", "f", "1 day"), ("foreign", "foreign", "1 day"),
+                                             ("expired", "f", "-1 day")]:
+                    c.execute("INSERT INTO story_packs VALUES (%s,%s,'edition',1,%s)", (pack, pack, digest))
+                    c.execute("""INSERT INTO story_pack_publications
+                        (pack_id,manifest_bytes,manifest_sha256,visibility,family_id,review_reference,expires_at)
+                        VALUES (%s,%s,%s,'family',%s,'review',now()+%s::interval)""",
+                        (pack, manifest, digest, family, expiry))
                 prompts = []
                 class FakeProvider:
                     async def __aenter__(self): return self
@@ -76,6 +85,13 @@ class AssistantScopeTests(unittest.TestCase):
                     self.assertEqual(client.get(path, headers={"Authorization": "Bearer " + "B" * 43}).status_code, 403)
                     self.assertEqual(client.get(path, headers={"Authorization": "Bearer " + "A" * 43}).status_code, 200)
                     self.assertEqual(client.get(path).status_code, 401)
+                    catalog = client.get("/v1/children/one/recommendations/catalog",
+                        headers={"Authorization": "Bearer " + "A" * 43})
+                    self.assertEqual(catalog.status_code, 200, catalog.text)
+                    self.assertEqual({item["packId"] for item in catalog.json()["items"]}, {"pack", "own"})
+                    self.assertTrue(all(item["durationMs"] == 3000 for item in catalog.json()["items"]))
+                    self.assertEqual(client.get("/v1/children/one/recommendations/catalog",
+                        headers={"Authorization": "Bearer " + "C" * 43}).status_code, 403)
                     created = client.post("/v1/children/one/assistant/sessions",
                         headers={"Authorization": "Bearer " + "A" * 43}).json()["id"]
                     turn_path = "/v1/children/one/assistant/sessions/" + created + "/turns"
