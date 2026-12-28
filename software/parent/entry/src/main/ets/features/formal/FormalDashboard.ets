@@ -11,8 +11,12 @@ class LoginBody { auth_subject: string = ''; password: string = ''; }
 class LoginResult { token: string = ''; }
 class FamilyBody { family_label: string = ''; child_nickname: string = ''; }
 class ClaimBody { family_id: string = ''; device_id: string = ''; code: string = ''; }
-class PairedDevice { challengeId: string = ''; deviceId: string = ''; status: string = ''; }
-class Family { id: string = ''; label: string = ''; devices: PairedDevice[] = []; }
+class PairedDevice {
+  challengeId: string = ''; deviceId: string = ''; status: string = ''; bindingId: string = '';
+  enabledChildIds: string[] = [];
+}
+class ProfileBody { enabled: boolean = false; }
+class Family { id: string = ''; label: string = ''; devices: PairedDevice[] = []; children: Child[] = []; }
 class Recent { id: string = ''; bookId: string = ''; startedAt: string = ''; finished: boolean = false; effectiveMs: number = 0; }
 class Plan {
   id: string = ''; packId: string = ''; startDate: string = ''; endDate: string = '';
@@ -191,6 +195,19 @@ export struct FormalDashboard {
     finally { this.busy = false; }
   }
 
+  async setDeviceChild(binding: string, child: string, enabled: boolean): Promise<void> {
+    if (this.busy || !binding || !child) { return; }
+    const body = new ProfileBody(); body.enabled = enabled;
+    this.busy = true; this.message = '';
+    try {
+      await this.request('/v1/bindings/' + encodeURIComponent(binding) + '/profiles/' +
+        encodeURIComponent(child), http.RequestMethod.PUT, JSON.stringify(body));
+      try { await this.refresh(); this.message = enabled ? '已启用孩子档案' : '已停用孩子档案'; }
+      catch (e) { this.message = '档案已更新，请刷新'; }
+    } catch (e) { this.message = e instanceof Error ? e.message : '更新档案失败'; }
+    finally { this.busy = false; }
+  }
+
   async logout(): Promise<void> {
     if (this.busy) { return; }
     this.busy = true;
@@ -345,8 +362,17 @@ export struct FormalDashboard {
       }, (f: Family, i: number) => f.id + ':' + (i === this.familyIndex).toString())
       if (this.data.families[this.familyIndex]) {
         ForEach(this.data.families[this.familyIndex].devices, (d: PairedDevice) => {
-          Text(d.deviceId + (d.status === 'bound' ? ' · 已绑定' : ' · 等待设备确认'))
-        }, (d: PairedDevice) => d.challengeId + ':' + d.status)
+          Column({ space: 6 }) {
+            Text(d.deviceId + (d.status === 'bound' ? ' · 已绑定' : ' · 等待设备确认'))
+            if (d.status === 'bound') {
+              ForEach(this.data.families[this.familyIndex].children, (c: Child) => {
+                Button((d.enabledChildIds.indexOf(c.id) >= 0 ? '停用 ' : '启用 ') + c.nickname)
+                  .backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+                  .onClick(() => { this.setDeviceChild(d.bindingId, c.id, d.enabledChildIds.indexOf(c.id) < 0); })
+              }, (c: Child) => c.id + ':' + (d.enabledChildIds.indexOf(c.id) >= 0).toString())
+            }
+          }.width('100%').padding(8).backgroundColor(TINT).borderRadius(10)
+        }, (d: PairedDevice) => d.challengeId + ':' + d.status + ':' + d.enabledChildIds.join(','))
         TextInput({ text: this.deviceId, placeholder: '设备编号' }).enabled(!this.busy)
           .onChange((v: string) => { this.deviceId = v.trim(); })
         TextInput({ text: this.pairingCode, placeholder: '八位配对码' }).enabled(!this.busy)

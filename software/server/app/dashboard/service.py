@@ -39,7 +39,15 @@ def dashboard(conn, application, token, now=None):
             result["families"] = []
             for family_id, label in families:
                 cur.execute("""
-                    SELECT p.id,p.device_id,CASE WHEN b.id IS NOT NULL THEN 'bound' ELSE 'pending' END
+                    SELECT c.id,c.nickname FROM children c
+                    JOIN child_access a ON a.child_id=c.id AND a.family_id=c.family_id
+                    JOIN family_members m ON m.id=a.member_id AND m.family_id=a.family_id
+                    WHERE c.family_id=%s AND m.account_id=%s AND m.is_admin
+                      AND m.ended_at IS NULL AND a.role='guardian' ORDER BY c.id
+                """, (family_id, principal.account_id))
+                family_children = [{"id": i, "nickname": n} for i, n in cur.fetchall()]
+                cur.execute("""
+                    SELECT p.id,p.device_id,b.id
                     FROM pairing_challenges p JOIN family_members m ON m.id=p.claimed_by
                     LEFT JOIN pairing_confirmations c ON c.challenge_id=p.id
                     LEFT JOIN device_bindings b ON b.id=c.binding_id AND b.ended_at IS NULL
@@ -48,8 +56,19 @@ def dashboard(conn, application, token, now=None):
                            OR b.id IS NOT NULL)
                     ORDER BY p.expires_at DESC LIMIT 100
                 """, (family_id,))
-                devices = [{"challengeId": p, "deviceId": d, "status": status} for p, d, status in cur.fetchall()]
-                result["families"].append({"id": family_id, "label": label, "devices": devices})
+                rows = cur.fetchall()
+                devices = []
+                for challenge, device, binding in rows:
+                    enabled = []
+                    if binding:
+                        cur.execute("""SELECT child_id FROM device_profiles
+                            WHERE binding_id=%s AND ended_at IS NULL""", (binding,))
+                        enabled = [r[0] for r in cur.fetchall()]
+                    devices.append({"challengeId": challenge, "deviceId": device,
+                        "status": "bound" if binding else "pending", "bindingId": binding or "",
+                        "enabledChildIds": [c["id"] for c in family_children if c["id"] in enabled]})
+                result["families"].append({"id": family_id, "label": label, "devices": devices,
+                                           "children": family_children})
         cur.execute("""
             SELECT s.id,s.manifest_key,p.manifest_bytes,p.manifest_sha256
             FROM story_packs s JOIN story_pack_publications p ON p.pack_id=s.id

@@ -102,6 +102,17 @@ class FormalClosureTests(unittest.TestCase):
             self.assertTrue(load_credential(credential)["device_token"])
         self.assertEqual(devices()[0]["status"], "bound")
         self.assertNotIn(p["code"], json.dumps(devices()))
+        binding = devices()[0]["bindingId"]
+        child = family.json()["child_id"]
+        path = "/v1/bindings/" + binding + "/profiles/" + child
+        enabled = f.client.put(path, headers=parent, json={"enabled": True})
+        self.assertEqual(enabled.status_code, 200, enabled.text)
+        self.assertEqual(devices()[0]["enabledChildIds"], [child])
+        disabled = f.client.put(path, headers=parent, json={"enabled": False})
+        self.assertEqual(disabled.status_code, 200, disabled.text)
+        self.assertEqual(devices()[0]["enabledChildIds"], [])
+        again = f.client.put(path, headers=parent, json={"enabled": True})
+        self.assertNotEqual(again.json()["profile_id"], enabled.json()["profile_id"])
 
     def test_unenrolled_parent_schedules_and_reopens_dated_plan(self):
         from app.auth.passwords import hash_password
