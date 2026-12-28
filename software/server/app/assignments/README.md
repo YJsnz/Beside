@@ -37,6 +37,10 @@
 响应按日返回源片段时间区间，并在 `overflow`、`overflowMs` 单列无法安排的部分。
 这是计算预览，不修改已下发任务。覆盖重叠只扣除一次。
 
+`GET/PUT .../revisions/{revision}/cycle` 查看或保存任务修订的阅读周期。
+保存需要 `expectedRevision`、`startDate`、`endDate`、`dailyMinutes`，周期最多 31 天。
+响应同时给出所选页段的资源时长，供教师核对。
+
 ## 任务发布
 
 教师通过 `POST /v1/teacher/tasks` 提交 classId、packId、requestKey，可选 childIds、segmentIds 和 dueDate（YYYY-MM-DD）。缺省选择有效授权学生和全书。服务端在事务中核对班级、出版许可、学生授权及片段；同一请求键重复提交相同内容返回原任务，内容变化返回冲突。截止日期随修订保存，完成条件为所选片段全部读完。

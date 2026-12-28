@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, StrictInt, Field
 from .tiers import list_tiers, save_tier, task_evidence, tier_advice
 from .groups import regroup, group_history
 from .capacity import task_capacity
+from .cycles import cycle
 
 router = APIRouter()
 
@@ -40,6 +41,14 @@ class CapacityBody(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     assignmentId: str = Field(max_length=100)
     days: list[str] = Field(min_length=1, max_length=31)
+    dailyMinutes: StrictInt
+
+
+class CycleBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    expectedRevision: StrictInt
+    startDate: str
+    endDate: str
     dailyMinutes: StrictInt
 
 
@@ -100,6 +109,17 @@ async def get_groups(task_id: str, authorization: str | None = Header(default=No
 async def post_capacity(task_id: str, revision: int, body: CapacityBody, authorization: str | None = Header(default=None)):
     return await run_in_threadpool(_tier_operation, authorization, task_capacity, task_id, revision,
                                    body.assignmentId, body.days, body.dailyMinutes)
+
+
+@router.get("/v1/teacher/tasks/{task_id}/revisions/{revision}/cycle")
+async def get_cycle(task_id: str, revision: int, authorization: str | None = Header(default=None)):
+    return await run_in_threadpool(_tier_operation, authorization, cycle, task_id, revision)
+
+
+@router.put("/v1/teacher/tasks/{task_id}/revisions/{revision}/cycle")
+async def put_cycle(task_id: str, revision: int, body: CycleBody, authorization: str | None = Header(default=None)):
+    return await run_in_threadpool(_tier_operation, authorization, cycle, task_id, revision,
+                                   (body.expectedRevision, body.startDate, body.endDate, body.dailyMinutes))
 
 
 def _publish(token, data):

@@ -95,6 +95,9 @@ def regroup(conn, token, task_id, revision, request_key, assignments, tier, tier
         target = cur.fetchone()['n']
         cur.execute("""INSERT INTO task_revisions(task_id,revision,class_id,author_teaching_id,pack_id,rules)
             VALUES (%s,%s,%s,%s,%s,%s)""", (task_id, target, task['class_id'], task['teacher_id'], source['pack_id'], Jsonb(rules)))
+        cur.execute("""INSERT INTO task_reading_cycles(task_id,task_revision,revision,start_date,end_date,daily_minutes,updated_by)
+            SELECT task_id,%s,1,start_date,end_date,daily_minutes,%s FROM task_reading_cycles
+            WHERE task_id=%s AND task_revision=%s""", (target, account, task_id, revision))
         cur.execute("""INSERT INTO task_group_decisions(id,task_id,source_revision,target_revision,teacher_account_id,
             request_key,fingerprint,reason,before_policy,after_policy) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
             (decision, task_id, revision, target, account, request_key, fingerprint, reason,

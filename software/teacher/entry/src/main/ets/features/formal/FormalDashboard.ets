@@ -97,9 +97,18 @@ class GroupDecision {
 }
 class GroupHistory { items: GroupDecision[] = []; }
 class GroupResult { decisionId: string = ''; revision: number = 0; }
+class CycleSetting { revision: number = 0; startDate: string = ''; endDate: string = ''; dailyMinutes: number = 15; }
+class CycleResult { resourceMs: number | null = null; cycle: CycleSetting | null = null; }
+class CycleBody { expectedRevision: number = 0; startDate: string = ''; endDate: string = ''; dailyMinutes: number = 15; }
 
 @Component
 export struct FormalDashboard {
+  @State cycleTask: string = '';
+  @State cycleVersion: number = 0;
+  @State cycleStart: string = '';
+  @State cycleEnd: string = '';
+  @State cycleMinutes: string = '15';
+  @State cycleResource: number | null = null;
   @State groupTask: string = '';
   @State groupRevision: number = 0;
   @State groupAssignments: string[] = [];
@@ -300,10 +309,37 @@ export struct FormalDashboard {
     this.groupGeneration++; this.groupTask = ''; this.groupRevision = 0; this.groupAssignments = [];
     this.groupSegments = []; this.groupTier = ''; this.groupReason = ''; this.groupPreview = false;
     this.groupHistory = []; this.groupHistoryTask = ''; this.groupRequest = '';
+    this.cycleTask = ''; this.cycleVersion = 0; this.cycleStart = ''; this.cycleEnd = ''; this.cycleMinutes = '15'; this.cycleResource = null;
     if (this.groupActive) { this.confirm = false; }
     this.groupActive = false;
   }
   taskKey(task: Task): string { return task.id + ':' + task.revision.toString(); }
+  async openCycle(task: Task): Promise<void> {
+    if (this.busy) { return; }
+    this.clearGrouping(); this.groupActive = true; this.confirm = true;
+    const generation = this.groupGeneration; this.busy = true; this.message = '';
+    try {
+      const path = '/v1/teacher/tasks/' + encodeURIComponent(task.id) + '/revisions/' + task.revision + '/cycle';
+      const result = JSON.parse(await this.request(path, http.RequestMethod.GET)) as CycleResult;
+      if (!this.foreground || generation !== this.groupGeneration) { return; }
+      this.cycleTask = this.taskKey(task); this.cycleResource = result.resourceMs;
+      const today = new Date().toISOString().slice(0, 10);
+      this.cycleVersion = result.cycle?.revision || 0; this.cycleStart = result.cycle?.startDate || today;
+      this.cycleEnd = result.cycle?.endDate || today; this.cycleMinutes = (result.cycle?.dailyMinutes || 15).toString();
+    } catch (e) { this.clearGrouping(); this.message = e instanceof Error ? e.message : '加载周期失败'; }
+    finally { this.busy = false; }
+  }
+  async saveCycle(task: Task): Promise<void> {
+    if (this.busy || !/^\d+$/.test(this.cycleMinutes) || Number(this.cycleMinutes) < 1 || Number(this.cycleMinutes) > 120) { return; }
+    const body = new CycleBody(); body.expectedRevision = this.cycleVersion; body.startDate = this.cycleStart;
+    body.endDate = this.cycleEnd; body.dailyMinutes = Number(this.cycleMinutes); this.busy = true;
+    try {
+      const path = '/v1/teacher/tasks/' + encodeURIComponent(task.id) + '/revisions/' + task.revision + '/cycle';
+      await this.request(path, http.RequestMethod.PUT, JSON.stringify(body));
+      this.clearGrouping(); this.message = '阅读周期已保存';
+    } catch (e) { this.message = e instanceof Error ? e.message : '保存周期失败，请重新加载'; }
+    finally { this.busy = false; }
+  }
   async beginGrouping(task: Task): Promise<void> {
     if (this.busy) { return; }
     this.clearGrouping(); this.groupActive = true; this.confirm = true;
@@ -1053,6 +1089,20 @@ export struct FormalDashboard {
               Text('完成条件 · ' + t.segmentIds.length + ' 段全部读完' + (t.dueDate ? '　截止 ' + t.dueDate : ''))
                 .fontSize(13).fontColor(MUTED)
               Text('任务编号 ' + t.id).fontSize(12).fontColor(MUTED)
+              if (this.cycleTask === this.taskKey(t)) {
+                Text('所选页段时长 · ' + (this.cycleResource === null ? '未知' : Math.ceil(this.cycleResource / 60000).toString() + ' 分钟'))
+                  .fontColor(MUTED)
+                TextInput({ text: this.cycleStart, placeholder: '开始日期 YYYY-MM-DD' }).enabled(!this.busy)
+                  .onChange((v: string) => { this.cycleStart = v.trim(); })
+                TextInput({ text: this.cycleEnd, placeholder: '结束日期 YYYY-MM-DD' }).enabled(!this.busy)
+                  .onChange((v: string) => { this.cycleEnd = v.trim(); })
+                TextInput({ text: this.cycleMinutes, placeholder: '每日目标分钟数' }).type(InputType.Number).enabled(!this.busy)
+                  .onChange((v: string) => { this.cycleMinutes = v.trim(); })
+                Button('保存阅读周期').enabled(!this.busy).onClick(() => { this.saveCycle(t); })
+                Button('取消周期调整').enabled(!this.busy).onClick(() => { this.clearGrouping(); })
+              } else if (!t.cancelled) {
+                Button('设置阅读周期').enabled(!this.busy && !this.groupActive).onClick(() => { this.openCycle(t); })
+              }
               Button('查看分层依据').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
                 .onClick(() => { this.loadEvidence(t); })
               Button('查看下一档建议').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
@@ -1158,7 +1208,8 @@ export struct FormalDashboard {
           ':' + this.evidence.taskId + ':' + this.evidence.revision + ':' + this.evidence.effectiveMs + ':' + this.evidence.questions +
           ':' + this.advice.taskId + ':' + this.advice.revision + ':' + this.advice.reason + ':' + this.groupTask + ':' + this.groupRevision +
           ':' + JSON.stringify(this.groupAssignments) + ':' + JSON.stringify(this.groupSegments) + ':' + this.groupTier + ':' + this.groupReason +
-          ':' + this.groupPreview + ':' + this.groupHistoryTask + ':' + JSON.stringify(this.groupHistory))
+          ':' + this.groupPreview + ':' + this.groupHistoryTask + ':' + JSON.stringify(this.groupHistory) + ':' + this.cycleTask +
+          ':' + this.cycleVersion + ':' + this.cycleStart + ':' + this.cycleEnd + ':' + this.cycleMinutes)
         if (this.data.classes[this.selected].tasks.length === 0) { Text('暂无已授权的任务统计') }
       }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 })
     }

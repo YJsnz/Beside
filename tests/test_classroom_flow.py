@@ -446,6 +446,15 @@ class ClassroomFlowTests(unittest.TestCase):
                                                  (task_id,)).fetchone()[0]
             selected_segments = [manifest["segments"][0]["segmentId"]]
             capacity_path = "/v1/teacher/tasks/" + task_id + "/revisions/1/capacity"
+            cycle_path = "/v1/teacher/tasks/" + task_id + "/revisions/1/cycle"
+            cycle_body = {"expectedRevision": 0, "startDate": today, "endDate": today, "dailyMinutes": 12}
+            self.assertIsNone(self.f.client.get(cycle_path, headers=teacher).json()["cycle"])
+            saved_cycle = self.f.client.put(cycle_path, headers=teacher, json=cycle_body)
+            self.assertEqual(saved_cycle.status_code, 200, saved_cycle.text)
+            self.assertGreater(saved_cycle.json()["resourceMs"], 0)
+            self.assertEqual(saved_cycle.json()["cycle"]["dailyMinutes"], 12)
+            self.assertEqual(self.f.client.put(cycle_path, headers=teacher, json=cycle_body).status_code, 409)
+            self.assertEqual(self.f.client.get(cycle_path, headers=parent).status_code, 401)
             capacity_body = {"assignmentId": old_assignment, "days": [today], "dailyMinutes": 1}
             capacity = self.f.client.post(capacity_path, headers=teacher, json=capacity_body)
             self.assertEqual(capacity.status_code, 200, capacity.text)
@@ -618,6 +627,9 @@ class ClassroomFlowTests(unittest.TestCase):
         pending = self.f.conn.execute("SELECT id FROM assignments WHERE task_id=%s AND revision=2 AND child_id=%s",
                                       (task, children[1])).fetchone()[0]
         group_path = path + "/groups"
+        cycle_path = path + "/revisions/2/cycle"
+        cycle_body = {"expectedRevision": 0, "startDate": "2030-01-01", "endDate": "2030-01-07", "dailyMinutes": 12}
+        self.assertEqual(self.f.client.put(cycle_path, headers=teacher, json=cycle_body).status_code, 200)
         group = {"requestKey": "manual-group", "sourceRevision": 2, "assignmentIds": [pending],
                  "tier": "advanced", "tierRevision": 1, "segmentIds": revision["segmentIds"], "reason": "按课堂表现调整"}
         self.assertEqual(self.f.client.post(group_path, headers=parent, json=group).status_code, 401)
@@ -627,6 +639,7 @@ class ClassroomFlowTests(unittest.TestCase):
         grouped = self.f.client.post(group_path, headers=teacher, json=group)
         self.assertEqual(grouped.status_code, 200, grouped.text)
         self.assertEqual(grouped.json()["revision"], 3)
+        self.assertEqual(self.f.client.get(path + "/revisions/3/cycle", headers=teacher).json()["cycle"]["dailyMinutes"], 12)
         self.assertEqual(self.f.client.post(group_path, headers=teacher, json=group).json(), grouped.json())
         self.assertEqual(self.f.client.post(group_path, headers=teacher,
             json=dict(group, reason="另一个原因")).status_code, 409)
@@ -645,6 +658,8 @@ class ClassroomFlowTests(unittest.TestCase):
         self.assertEqual(rules["tierPolicy"]["tier"], "advanced")
         self.assertEqual(rules["manualGroup"], grouped.json()["decisionId"])
         self.assertEqual(rules["segmentIds"], group["segmentIds"])
+        self.assertEqual(self.f.client.get(path + "/revisions/" + str(changed_again.json()["revision"]) + "/cycle",
+                                           headers=teacher).json()["cycle"]["dailyMinutes"], 12)
 
     def test_teacher_invitation_and_departure(self):
         lead = self.account("lead", "teacher")

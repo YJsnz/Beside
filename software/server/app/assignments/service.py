@@ -198,7 +198,7 @@ def revise_task(conn, token, task_id, expected_revision, pack_id, segment_ids, c
         roster = {r["child_id"]: r for r in cur.fetchall()}
         if set(child_ids) - set(roster):
             raise TaskDenied()
-        cur.execute("""SELECT a.id,a.child_id,a.status,a.enrollment_id,a.feedback_grant_id,a.pack_id,r.rules
+        cur.execute("""SELECT a.id,a.child_id,a.status,a.enrollment_id,a.feedback_grant_id,a.pack_id,a.revision,r.rules
             FROM assignments a JOIN task_revisions r ON r.task_id=a.task_id AND r.revision=a.revision
             WHERE a.task_id=%s FOR UPDATE OF a""", (task_id,))
         previous = cur.fetchall()
@@ -220,9 +220,10 @@ def revise_task(conn, token, task_id, expected_revision, pack_id, segment_ids, c
         revision = expected_revision
         selected = [s for s in segments if s in segment_ids]
         rules = {"segmentIds": selected, "completion": "all", "dueDate": due_date}
-        cur.execute("""SELECT rules FROM task_revisions WHERE task_id=%s AND NOT (rules ? 'manualGroup')
+        cur.execute("""SELECT revision,rules FROM task_revisions WHERE task_id=%s AND NOT (rules ? 'manualGroup')
             ORDER BY revision DESC LIMIT 1""", (task_id,))
-        base_rules = cur.fetchone()['rules']
+        base = cur.fetchone()
+        base_rules = base['rules']
         if 'tierPolicy' in base_rules:
             rules['tierPolicy'] = base_rules['tierPolicy']
         group_revisions = {}
@@ -235,6 +236,9 @@ def revise_task(conn, token, task_id, expected_revision, pack_id, segment_ids, c
                 cur.execute("""INSERT INTO task_revisions(task_id,revision,class_id,author_teaching_id,pack_id,rules)
                     VALUES (%s,%s,%s,%s,%s,%s)""", (task_id, revision, task["class_id"], task["teacher_id"], pack_id,
                     Jsonb(group_rules)))
+                cur.execute("""INSERT INTO task_reading_cycles(task_id,task_revision,revision,start_date,end_date,daily_minutes,updated_by)
+                    SELECT task_id,%s,1,start_date,end_date,daily_minutes,updated_by FROM task_reading_cycles
+                    WHERE task_id=%s AND task_revision=%s""", (revision, task_id, old['revision'] if old else base['revision']))
                 group_revisions[group] = revision
             recipient_revision = group_revisions[group]
             assignment = uuid.uuid4().hex
