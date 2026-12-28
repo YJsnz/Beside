@@ -136,6 +136,7 @@ class DashboardDatabaseTests(unittest.TestCase):
             self.assertEqual(sum(report["daysMs"]), 1000)
             board = client.get("/v1/app/teacher/dashboard", headers=teacher).json()["classes"][0]["tasks"][0]
             self.assertEqual(board["completed"], 1)
+            self.assertEqual(board["packId"], "pack")
             second = publish_task(c, "C"*43, "class", "pack", "request3")
             second_assignment = c.execute("SELECT id FROM assignments WHERE task_id=%s",
                                           (second["taskId"],)).fetchone()[0]

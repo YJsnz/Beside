@@ -91,12 +91,13 @@ def dashboard(conn, application, token, now=None):
             classes = cur.fetchall()
             for class_id, name in classes:
                 cur.execute("""
-                    SELECT task_id,revision,count(*),count(*) FILTER (WHERE status='completed'),
-                           count(*) FILTER (WHERE status='reading')
-                    FROM teaching_progress WHERE teacher_account_id=%s AND class_id=%s
-                    GROUP BY task_id,revision ORDER BY task_id,revision DESC LIMIT 100
+                    SELECT v.task_id,v.revision,r.pack_id,count(*),count(*) FILTER (WHERE v.status='completed'),
+                           count(*) FILTER (WHERE v.status='reading')
+                    FROM teaching_progress v JOIN task_revisions r ON r.task_id=v.task_id AND r.revision=v.revision
+                    WHERE v.teacher_account_id=%s AND v.class_id=%s
+                    GROUP BY v.task_id,v.revision,r.pack_id ORDER BY v.task_id,v.revision DESC LIMIT 100
                 """, (principal.account_id, class_id))
-                tasks = [{"id": i, "revision": rev, "total": n, "completed": done,
-                          "reading": reading} for i, rev, n, done, reading in cur.fetchall()]
+                tasks = [{"id": i, "revision": rev, "packId": pack, "total": n, "completed": done,
+                          "reading": reading} for i, rev, pack, n, done, reading in cur.fetchall()]
                 result["classes"].append({"id": class_id, "name": name, "tasks": tasks})
         return result

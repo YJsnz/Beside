@@ -12,7 +12,7 @@ class Child {
   id: string = ''; nickname: string = ''; daysMs: number[] = []; questions: number = 0;
   recent: Recent[] = []; plans: Plan[] = [];
 }
-class Task { id: string = ''; revision: number = 0; total: number = 0; completed: number = 0; reading: number = 0; }
+class Task { id: string = ''; packId: string = ''; revision: number = 0; total: number = 0; completed: number = 0; reading: number = 0; }
 class Classroom { id: string = ''; name: string = ''; tasks: Task[] = []; }
 class Pack { id: string = ''; title: string = ''; segmentIds: string[] = []; }
 class Dashboard {
@@ -37,6 +37,8 @@ export struct FormalDashboard {
   @State packIndex: number = 0;
   @State tab: number = 0;
   @State confirm: boolean = false;
+  @State taskFilter: number = 0;
+  @State detailId: string = '';
   private token: string = '';
   private endpoint: string = '';
   private requestKey: string = '';
@@ -185,13 +187,13 @@ export struct FormalDashboard {
       if (this.role === 'parent') {
         ForEach(this.data.children, (c: Child, i: number) => {
           Button(c.nickname).width('100%').backgroundColor(i === this.selected ? '#ED6F21' : '#667587')
-            .enabled(!this.busy).onClick(() => { this.selected = i; this.confirm = false; })
+            .enabled(!this.busy).onClick(() => { this.selected = i; this.confirm = false; this.detailId = ''; })
         }, (c: Child, i: number) => c.id + ':' + (i === this.selected).toString())
         if (this.data.children.length === 0) { Text('暂无授权孩子') }
       } else {
         ForEach(this.data.classes, (c: Classroom, i: number) => {
           Button(c.name).width('100%').backgroundColor(i === this.selected ? '#7A4FD4' : '#667587')
-            .enabled(!this.busy).onClick(() => { this.selected = i; this.confirm = false; })
+            .enabled(!this.busy).onClick(() => { this.selected = i; this.confirm = false; this.detailId = ''; })
         }, (c: Classroom, i: number) => c.id + ':' + (i === this.selected).toString())
         if (this.data.classes.length === 0) { Text('暂无任教班级') }
       }
@@ -252,16 +254,39 @@ export struct FormalDashboard {
     if (this.data.classes[this.selected]) {
       Column({ space: 10 }) {
         this.Title('班级任务看板')
+        Row({ space: 6 }) {
+          ForEach(['全部', '进行中', '已完成'], (label: string, i: number) => {
+            Button(label).layoutWeight(1).backgroundColor(i === this.taskFilter ? '#7A4FD4' : '#667587')
+              .onClick(() => { this.taskFilter = i; this.detailId = ''; })
+          }, (label: string, i: number) => label + ':' + (i === this.taskFilter).toString())
+        }.width('100%')
         ForEach(this.data.classes[this.selected].tasks, (t: Task) => {
+          if (this.taskFilter === 0 || (this.taskFilter === 1 && t.completed < t.total) ||
+            (this.taskFilter === 2 && t.total > 0 && t.completed === t.total)) {
           Column({ space: 5 }) {
-            Text('任务 ' + t.id + ' · 第 ' + t.revision + ' 版').fontSize(12)
+            Text(this.packTitle(t.packId)).fontSize(16).fontWeight(FontWeight.Bold)
             Text('已完成 ' + t.completed + ' / ' + t.total + ' · 阅读中 ' + t.reading)
             Progress({ value: t.completed, total: Math.max(1, t.total) }).color('#7A4FD4')
+            Button(this.detailId === t.id ? '收起详情' : '查看任务详情').width('100%')
+              .backgroundColor('#F3ECFD').fontColor('#7044B9')
+              .onClick(() => { this.detailId = this.detailId === t.id ? '' : t.id; })
+            if (this.detailId === t.id) {
+              Text('绘本 · ' + this.packTitle(t.packId)).fontSize(14)
+              Text('任务版本 · ' + t.revision + '　待阅读 ' + Math.max(0, t.total - t.completed - t.reading) + ' 人')
+                .fontSize(13).fontColor('#667587')
+              Text('任务编号 ' + t.id).fontSize(12).fontColor('#667587')
+            }
           }.width('100%').padding(10).backgroundColor('#F3ECFD').borderRadius(10)
-        }, (t: Task) => t.id + ':' + t.revision + ':' + t.completed + ':' + t.reading + ':' + t.total)
+          }
+        }, (t: Task) => t.id + ':' + t.revision + ':' + t.completed + ':' + t.reading + ':' + t.total +
+          ':' + this.taskFilter + ':' + this.detailId)
         if (this.data.classes[this.selected].tasks.length === 0) { Text('暂无已授权的任务统计') }
       }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(16)
     }
+  }
+  packTitle(id: string): string {
+    const pack = this.data.packs.find((p: Pack) => p.id === id);
+    return pack ? pack.title : id;
   }
   build() {
     Column() {
