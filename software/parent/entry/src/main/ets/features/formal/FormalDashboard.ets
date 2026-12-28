@@ -199,6 +199,11 @@ class FamilyVoiceShares { items: FamilyVoiceShare[] = []; }
 class FamilyVoicePermission { enabled: boolean = false; }
 class VoiceChild { id: string = ''; nickname: string = ''; }
 class VoiceChildren { items: VoiceChild[] = []; }
+class DailyLimit {
+  limitMinutes: number | null = null; timeZone: string = 'Asia/Shanghai'; revision: number = 0;
+  day: string = ''; effectiveMs: number = 0;
+}
+class DailyLimitUpdate { limitMinutes: number | null = null; timeZone: string = ''; expectedRevision: number = 0; }
 class Dashboard {
   application: string = ''; weekStart: string = ''; accountId: string = ''; children: Child[] = [];
   classes: Classroom[] = []; packs: Pack[] = [];
@@ -497,6 +502,11 @@ export struct FormalDashboard {
   @State familyVoiceChild: string = '';
   private familyVoiceGeneration: number = 0;
   private familyVoicePlaying: boolean = false;
+  @State dailyLimit: DailyLimit = new DailyLimit();
+  @State dailyMinutes: string = '';
+  @State dailyZone: string = 'Asia/Shanghai';
+  @State dailyEditing: boolean = false;
+  private dailyGeneration: number = 0;
   @State recommendationBooks: RecommendationBook[] = [];
   @State suggestions: Suggestion[] = [];
   @State recommendationStart: string = '';
@@ -537,6 +547,7 @@ export struct FormalDashboard {
         if (this.tab === 11) { this.loadPractice(); }
         else if (this.tab === 12) { this.loadPracticeReports(); }
         else if (this.tab === 13) { if (!this.familyVoicePlaying) { this.loadFamilyVoice(); } }
+        else if (this.tab === 14) { if (!this.dailyEditing) { this.loadDailyLimit(); } }
         else { this.reload(); }
       }
     }, 15000);
@@ -1102,6 +1113,53 @@ export struct FormalDashboard {
     this.practiceGeneration++; this.practices = []; this.practiceId = ''; this.practiceSegments = [];
     this.clearPracticeReports();
     this.clearFamilyVoice();
+    this.clearDailyLimit();
+  }
+
+  clearDailyLimit(): void {
+    this.dailyGeneration++; this.dailyLimit = new DailyLimit(); this.dailyMinutes = '';
+    this.dailyZone = 'Asia/Shanghai'; this.dailyEditing = false;
+  }
+
+  async loadDailyLimit(): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (!child || this.busy) { return; }
+    const generation = this.dailyGeneration;
+    this.busy = true;
+    try {
+      const raw = await this.request('/v1/children/' + encodeURIComponent(child.id) + '/daily-reading-limit',
+        http.RequestMethod.GET);
+      if (!this.foreground || generation !== this.dailyGeneration) { return; }
+      const result = JSON.parse(raw) as DailyLimit;
+      this.dailyLimit = result; this.dailyMinutes = result.limitMinutes === null ? '' : result.limitMinutes.toString();
+      this.dailyZone = result.timeZone; this.dailyEditing = false;
+    } catch (e) {
+      if (generation === this.dailyGeneration) { this.message = '每日上限加载失败或权限已变更'; }
+    } finally { this.busy = false; }
+  }
+
+  async saveDailyLimit(disable: boolean): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (!child || this.busy) { return; }
+    const value = Number(this.dailyMinutes);
+    if (!disable && (!/^\d+$/.test(this.dailyMinutes) || value < 1 || value > 1440)) {
+      this.message = '请输入 1 至 1440 分钟'; return;
+    }
+    const body = new DailyLimitUpdate(); body.limitMinutes = disable ? null : value;
+    body.timeZone = this.dailyZone.trim(); body.expectedRevision = this.dailyLimit.revision;
+    const generation = this.dailyGeneration;
+    this.busy = true;
+    try {
+      const raw = await this.request('/v1/children/' + encodeURIComponent(child.id) + '/daily-reading-limit',
+        http.RequestMethod.PUT, JSON.stringify(body));
+      if (!this.foreground || generation !== this.dailyGeneration) { return; }
+      this.dailyLimit = JSON.parse(raw) as DailyLimit;
+      this.dailyMinutes = this.dailyLimit.limitMinutes === null ? '' : this.dailyLimit.limitMinutes.toString();
+      this.dailyZone = this.dailyLimit.timeZone; this.dailyEditing = false;
+      this.message = disable ? '每日提醒已关闭' : '每日上限已保存';
+    } catch (e) {
+      if (generation === this.dailyGeneration) { this.message = '保存失败，请重新加载并核对版本或时区'; }
+    } finally { this.busy = false; }
   }
 
   clearFamilyVoice(): void {
@@ -2257,6 +2315,9 @@ export struct FormalDashboard {
               this.clearWeekly(); this.weeklyFilter = 'all';
               if (this.tab === 6) { this.loadWeekly(this.weeklyWeek || this.data.weekStart); }
               this.clearAssistant(); this.clearPractice();
+              if (this.tab === 12) { this.loadPracticeReports(); }
+              if (this.tab === 13) { this.loadFamilyVoice(); }
+              if (this.tab === 14) { this.loadDailyLimit(); }
               if (this.tab === 7) { this.assistantList(); }
               if (this.tab === 9) { this.loadFamilyReading(); }
               this.clearRecommendations();
@@ -2280,6 +2341,27 @@ export struct FormalDashboard {
         if (this.data.classes.length === 0) { Text('暂无任教班级') }
       }
     }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 })
+  }
+  @Builder
+  DailyLimitView() {
+    Column({ space: 10 }) {
+      this.Title('每日阅读提醒')
+      Text('仅统计有效阅读时间。达到上限时设备可提示休息，仍可继续阅读。').fontColor(MUTED)
+      Text(this.dailyLimit.day ? this.dailyLimit.day + ' · 已阅读 ' +
+        Math.floor(this.dailyLimit.effectiveMs / 60000).toString() + ' 分钟' : '暂无时长数据').fontColor(INK)
+      Text('每日上限（分钟）').fontColor(INK)
+      TextInput({ text: this.dailyMinutes, placeholder: '输入 1 至 1440' }).type(InputType.Number)
+        .enabled(!this.busy).onChange((value: string) => { this.dailyMinutes = value; this.dailyEditing = true; })
+      Text('时区').fontColor(INK)
+      TextInput({ text: this.dailyZone, placeholder: '例如 Asia/Shanghai' }).enabled(!this.busy)
+        .onChange((value: string) => { this.dailyZone = value; this.dailyEditing = true; })
+      Button('保存每日上限').backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy)
+        .onClick(() => { this.saveDailyLimit(false); })
+      Button('关闭每日提醒').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+        .onClick(() => { this.saveDailyLimit(true); })
+      Button('重新加载设置').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+        .onClick(() => { this.loadDailyLimit(); })
+    }.width('100%').padding(16).backgroundColor(Color.White).borderRadius(22)
   }
   @Builder
   FamilyVoiceView() {
@@ -3107,6 +3189,8 @@ export struct FormalDashboard {
                 .enabled(!this.busy && !this.voiceTarget).onClick(() => { this.tab = 12; this.loadPracticeReports(); })
               Button('家庭语音分享').backgroundColor(this.tab === 13 ? TINT : '#F3F6FA').fontColor(ACCENT)
                 .enabled(!this.busy && !this.voiceTarget).onClick(() => { this.tab = 13; this.loadFamilyVoice(); })
+              Button('每日阅读提醒').backgroundColor(this.tab === 14 ? TINT : '#F3F6FA').fontColor(ACCENT)
+                .enabled(!this.busy && !this.voiceTarget).onClick(() => { this.tab = 14; this.loadDailyLimit(); })
             }
             if (this.tab === 1) { this.Catalog() }
             else if (this.tab === 2 && this.role === 'parent') { this.DevicePairing() }
@@ -3121,6 +3205,7 @@ export struct FormalDashboard {
             else if (this.tab === 11 && this.role === 'parent') { this.TaskPracticeView() }
             else if (this.tab === 12 && this.role === 'parent') { this.PracticeReportsView() }
             else if (this.tab === 13 && this.role === 'parent') { this.FamilyVoiceView() }
+            else if (this.tab === 14 && this.role === 'parent') { this.DailyLimitView() }
             else if (this.role === 'parent') { this.ParentReport() }
             else { this.TeacherBoard() }
           }

@@ -1024,6 +1024,7 @@
 | 2026-12-29 | R11-05 | Windows、K1 Mini、隔离 HTTPS 与 PostgreSQL | 23 项设备回归通过。K1 使用模拟确认与合成麦克风，经 HTTPS 上传到私有分享表；单测验证拒绝、重试、撤权和换人清理。现场语音邀请及识别未测。 |
 | 2026-12-29 | R11-03 | 鸿蒙模拟器、K1 Mini、FastAPI、隔离 PostgreSQL | 家长 HAP 构建并安装，监护人按成员和用途授权，陪伴成员登录播放自己的语音。K1 合成输入上传、HTTP 跨成员和撤回旧地址测试通过。真实人声未测。 |
 | 2026-12-29 | R22-01 | Windows、FastAPI、隔离 PostgreSQL、阅读桥接测试 | 14 项测试通过。验证上限保存、关闭、冲突、时区、权限与跨日累计增量，暂停和恢复由有效阅读计数排除；跨午夜增量按事件时间归日。 |
+| 2026-12-29 | R22-04 | 鸿蒙模拟器、DevEco、FastAPI、隔离 PostgreSQL | 家长 HAP 构建安装，实点保存孩子 0 的 20 分钟，切换孩子 1 显示原 30 分钟并关闭。数据库核对两者独立；HTTP 测试覆盖版本冲突。 |
 | 2026-12-29 | R03-03 | Windows、隔离 PostgreSQL、DevEco | test_question_answers 通过，验证家长授权、书页原文、版本冲突、草稿不发布和撤权。家长 HAP 构建成功，未进行鸿蒙真机点击。 |
 | 2026-12-29 | SYNC-07 | Windows、隔离 PostgreSQL、FastAPI、DevEco、鸿蒙模拟器 | `python -m unittest discover -s tests -p test_notification_worker.py -v` 5 项通过；双端 HAP 构建安装，家长打开任务、教师打开留言均经 POST 200，权限撤回测试通过。仅验证前台刷新和收件箱，未验证原生推送。 |
 | 2026-12-29 | SYS-04 | Windows、隔离 PostgreSQL | 037 迁移后启动独立消费者进程，收件箱正常生成。注入写入后进程中断，事务回滚，重启仅一份。四个并行消费者、失败重试及撤权丢弃共 4 项测试通过。外部推送未接入。 |
