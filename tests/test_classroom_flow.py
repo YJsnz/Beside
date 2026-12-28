@@ -288,6 +288,50 @@ class ClassroomFlowTests(unittest.TestCase):
                 self.assertEqual(ReplicaReaderAccess(replica).grants(), ())
             finally:
                 replica.close()
+            # Reading the same book from a family plan must not advance a class task.
+            from datetime import datetime, timezone
+            today = datetime.now(timezone.utc).date().isoformat()
+            task = self.f.client.post("/v1/teacher/tasks", headers=teacher,
+                json={"classId": classroom, "packId": pack, "requestKey": "separate-source"})
+            self.assertEqual(task.status_code, 200, task.text)
+            plan = self.f.client.post("/v1/children/" + family["child_id"] + "/family-plans",
+                headers=dict(parent, **{"Idempotency-Key": "separate-source"}),
+                json={"pack_id": pack, "segment_ids": [s["segmentId"] for s in manifest["segments"]],
+                      "start_date": today, "end_date": today})
+            self.assertIn(plan.status_code, (200, 201), plan.text)
+            replica = SyncReplica(root / "sources.sqlite", scope=device["binding_id"])
+            journal = ReadingJournal(root / "sources-journal.sqlite")
+            try:
+                token = lambda: device["device_token"]
+                ChangePullClient("https://example.invalid", token, transport=transport).pull_once(replica)
+                access = ReplicaReaderAccess(replica)
+                grants = access.grants()
+                self.assertEqual(len(grants), 2)
+                family_grant = next(g for g in grants if g.binding.family_delivery_id)
+                ack = self.f.client.post("/v1/family-plan-deliveries/" + family_grant.binding.family_delivery_id + "/ack",
+                    headers={"Authorization": "Bearer " + device["device_token"]},
+                    json={"profile_id": family_grant.binding.profile_id, "pack_id": pack})
+                self.assertEqual(ack.status_code, 200, ack.text)
+                journal.started(family_grant.binding.profile_id, "family-only", pack,
+                    family_delivery_id=family_grant.binding.family_delivery_id, local_grant_id=family_grant.grant_id)
+                segment = manifest["segments"][0]["segmentId"]
+                journal.coverage("family-only", segment, 0, 1000)
+                journal.ended("family-only", segment, 1000, 1000)
+                uploader = ReadingHttpsClient("https://example.invalid", token, transport=transport)
+                view = AuthorizedJournalView(journal, access)
+                self.assertTrue(uploader.sync_once(view).acknowledged)
+                self.assertFalse(view.pending())
+                self.assertEqual(self.f.conn.execute("SELECT status FROM assignments WHERE task_id=%s",
+                    (task.json()["taskId"],)).fetchone()[0], "pending")
+                self.assertEqual(self.f.conn.execute("SELECT count(*) FROM reading_sessions WHERE id='family-only'").fetchone()[0], 1)
+                self.assertEqual(uploader.sync_once(view).acknowledged, [])
+                self.assertEqual(self.f.conn.execute("SELECT count(*) FROM reading_sessions WHERE id='family-only'").fetchone()[0], 1)
+                self.assertEqual(self.f.conn.execute(
+                    "SELECT effective_ms FROM reading_session_summaries WHERE session_id='family-only'"
+                ).fetchone()[0], 1000)
+            finally:
+                journal.close()
+                replica.close()
 
     def test_selected_students_get_one_assignment_on_retry(self):
         import json
