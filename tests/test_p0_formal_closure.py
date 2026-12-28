@@ -34,6 +34,33 @@ class FormalClosureTests(unittest.TestCase):
             if migration.name not in fixtures.MIGRATIONS:
                 self.f.conn.execute(migration.read_text(encoding="utf8"))
 
+    def test_parent_creates_first_family_and_child(self):
+        from app.auth.passwords import hash_password
+        f = self.f
+        password = hash_password("test-password")
+        f.conn.execute("INSERT INTO accounts(id,auth_subject) VALUES ('new-parent','new-parent')")
+        f.conn.execute("""INSERT INTO account_password_credentials
+            (id,account_id,algorithm,iterations,salt,password_digest)
+            VALUES ('new-credential','new-parent','pbkdf2_sha256',600000,%s,%s)""",
+            (password.salt, password.password_digest))
+        login = f.client.post("/v1/auth/parent/login",
+            json={"auth_subject": "new-parent", "password": "test-password"})
+        self.assertEqual(login.status_code, 200, login.text)
+        headers = {"Authorization": "Bearer " + login.json()["token"], "Idempotency-Key": "first-family"}
+        self.assertEqual(f.client.get("/v1/app/parent/dashboard", headers=headers).json()["children"], [])
+        body = {"family_label": "测试家庭", "child_nickname": "测试孩子"}
+        created = f.client.post("/v1/families", headers=headers, json=body)
+        self.assertIn(created.status_code, (200, 201), created.text)
+        repeated = f.client.post("/v1/families", headers=headers, json=body)
+        self.assertEqual(repeated.json(), created.json())
+        conflict = f.client.post("/v1/families", headers=headers, json=dict(body, child_nickname="另一个昵称"))
+        self.assertEqual(conflict.status_code, 409, conflict.text)
+        children = f.client.get("/v1/app/parent/dashboard", headers=headers).json()["children"]
+        self.assertEqual(len(children), 1)
+        self.assertEqual(children[0]["nickname"], body["child_nickname"])
+        self.assertEqual(f.conn.execute("SELECT count(*) FROM child_access WHERE child_id=%s AND role='guardian'",
+                                        (children[0]["id"],)).fetchone()[0], 1)
+
     def test_unenrolled_parent_schedules_and_reopens_dated_plan(self):
         from app.auth.passwords import hash_password
         f = self.f

@@ -9,6 +9,7 @@ function validEndpoint(url: string): boolean {
 
 class LoginBody { auth_subject: string = ''; password: string = ''; }
 class LoginResult { token: string = ''; }
+class FamilyBody { family_label: string = ''; child_nickname: string = ''; }
 class Recent { id: string = ''; bookId: string = ''; startedAt: string = ''; finished: boolean = false; effectiveMs: number = 0; }
 class Plan {
   id: string = ''; packId: string = ''; startDate: string = ''; endDate: string = '';
@@ -56,9 +57,12 @@ export struct FormalDashboard {
   @State editSegments: string[] = [];
   @State editStart: string = '';
   @State editEnd: string = '';
+  @State familyLabel: string = '';
+  @State childNickname: string = '';
   private token: string = '';
   private endpoint: string = '';
   private requestKey: string = '';
+  private familyRequestKey: string = '';
   private active: boolean = true;
   private timer: number = -1;
 
@@ -139,6 +143,27 @@ export struct FormalDashboard {
     catch (e) { this.message = e instanceof Error ? e.message : '刷新失败'; }
     finally { this.busy = false; }
   }
+  async createFamily(): Promise<void> {
+    if (this.busy) { return; }
+    if (!this.familyLabel.trim() || !this.childNickname.trim() ||
+      this.familyLabel.length > 200 || this.childNickname.length > 100) {
+      this.message = '请填写家庭名称和孩子昵称'; return;
+    }
+    if (!this.familyRequestKey) {
+      this.familyRequestKey = Date.now().toString() + '-' + Math.floor(Math.random() * 1000000).toString();
+    }
+    const body = new FamilyBody();
+    body.family_label = this.familyLabel.trim(); body.child_nickname = this.childNickname.trim();
+    this.busy = true; this.message = '';
+    try {
+      await this.request('/v1/families', http.RequestMethod.POST, JSON.stringify(body), this.familyRequestKey);
+      this.familyRequestKey = ''; this.familyLabel = ''; this.childNickname = '';
+      try { await this.refresh(); this.message = '家庭和孩子档案已创建'; }
+      catch (e) { this.message = '家庭已创建，请刷新看板'; }
+    } catch (e) { this.message = e instanceof Error ? e.message : '创建失败，可重试'; }
+    finally { this.busy = false; }
+  }
+
   async logout(): Promise<void> {
     if (this.busy) { return; }
     this.busy = true;
@@ -148,6 +173,7 @@ export struct FormalDashboard {
       this.token = ''; this.password = ''; this.signedIn = false; this.data = new Dashboard();
       this.selected = 0; this.tab = 0; this.confirm = false; this.requestKey = ''; this.busy = false;
       this.editPlanId = ''; this.cancelPlanId = '';
+      this.familyRequestKey = ''; this.familyLabel = ''; this.childNickname = '';
     }
   }
   prepare(): void {
@@ -288,7 +314,15 @@ export struct FormalDashboard {
           Button(c.nickname).width('100%').backgroundColor(i === this.selected ? TINT : '#F3F6FA').fontColor(i === this.selected ? ACCENT : MUTED).border({ width: 1, color: i === this.selected ? '#76DA84' : '#F3F6FA' })
             .enabled(!this.busy).onClick(() => { this.selected = i; this.confirm = false; this.cancelPlanId = ''; this.editPlanId = ''; })
         }, (c: Child, i: number) => c.id + ':' + (i === this.selected).toString())
-        if (this.data.children.length === 0) { Text('暂无授权孩子') }
+        if (this.data.children.length === 0) {
+          Text('创建家庭和首个孩子档案').fontSize(16).fontWeight(FontWeight.Bold)
+          TextInput({ text: this.familyLabel, placeholder: '家庭名称' }).enabled(!this.busy)
+            .onChange((v: string) => { if (v !== this.familyLabel) { this.familyLabel = v; this.familyRequestKey = ''; } })
+          TextInput({ text: this.childNickname, placeholder: '孩子昵称' }).enabled(!this.busy)
+            .onChange((v: string) => { if (v !== this.childNickname) { this.childNickname = v; this.familyRequestKey = ''; } })
+          Button('创建家庭').backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy)
+            .onClick(() => { this.createFamily(); })
+        }
       } else {
         ForEach(this.data.classes, (c: Classroom, i: number) => {
           Button(c.name).width('100%').backgroundColor(i === this.selected ? TINT : '#F3F6FA').fontColor(i === this.selected ? ACCENT : MUTED).border({ width: 1, color: i === this.selected ? '#76DA84' : '#F3F6FA' })
