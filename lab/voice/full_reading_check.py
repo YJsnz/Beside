@@ -64,7 +64,7 @@ def full_knowledge(segment_id="seg-001"):
     return [{**entry, "segmentId": segment_id} for entry in entries]
 
 
-def run(model, device, story="pond", prepared_pack=None, monitor_options=None):
+def run(model, device, story="pond", prepared_pack=None, monitor_options=None, event_callback=None):
     monitor_options = dict(monitor_options or {})
     if story == "pond":
         book_id, edition_id, voice_id = pond_story.BOOK_ID, pond_story.EDITION_ID, pond_story.VOICE_ID
@@ -103,12 +103,22 @@ def run(model, device, story="pond", prepared_pack=None, monitor_options=None):
                         pack_revision=1, child_id="test-child", session_id="test-session",
                         sqlite_path=temp / "progress.sqlite3", sink=body) as reader:
                     turns = []
+                    frames_read = 0
+                    last_reported = 0
+
+                    def report_event(kind, seconds):
+                        if event_callback is not None:
+                            event_callback(kind, seconds)
+
+                    report_event("open", 0)
                     monitor = BargeInMonitor(AlsaStreamingInput(device), **monitor_options).start()
                     try:
                         while True:
                             if not reader.is_playing:
                                 if reader.is_finished and reader.go_next():
                                     continue
+                                if reader.is_finished:
+                                    report_event("end", int(frames_read / rate))
                                 break
                             start = time.monotonic()
                             emitted = 0
@@ -117,6 +127,11 @@ def run(model, device, story="pond", prepared_pack=None, monitor_options=None):
                                 if not count:
                                     break
                                 emitted += count
+                                frames_read += count
+                                seconds = int(frames_read / rate)
+                                if seconds >= last_reported + 5:
+                                    report_event("progress", seconds)
+                                    last_reported = seconds
                                 delay = start + emitted / rate - time.monotonic()
                                 if delay > 0:
                                     time.sleep(delay)
@@ -136,6 +151,8 @@ def run(model, device, story="pond", prepared_pack=None, monitor_options=None):
                                 event_id=f"full-check-{len(turns) + 1}", pending_store=pending,
                                 upload_binding=binding, knowledge_entries=knowledge,
                                 play_answer=player)
+                            if result.playback_status == "played":
+                                report_event("question", int(frames_read / rate))
                             turns.append({"before": before, "resumed": (reader.current_segment_id, reader.position_frames),
                                 "endpoint": result.capture.endpoint.value, "transcript": result.capture.question.text,
                                 "flow": result.flow.status.value if result.flow else None,
