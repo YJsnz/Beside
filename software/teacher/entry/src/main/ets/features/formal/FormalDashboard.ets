@@ -46,7 +46,7 @@ class StudentProgress {
 }
 class Task {
   id: string = ''; packId: string = ''; revision: number = 0; total: number = 0; completed: number = 0;
-  reading: number = 0; segmentIds: string[] = []; dueDate: string = ''; cancelled: boolean = false; students: StudentProgress[] = []; currentRevision: number = 0;
+  reading: number = 0; segmentIds: string[] = []; dueDate: string = ''; activityMode: string = 'reading'; cancelled: boolean = false; students: StudentProgress[] = []; currentRevision: number = 0;
 }
 class Teaching { id: string = ''; accountId: string = ''; role: string = ''; }
 class TeacherInvitation { id: string = ''; className: string = ''; }
@@ -63,11 +63,11 @@ class Dashboard {
 }
 class PublishBody {
   classId: string = ''; packId: string = ''; requestKey: string = '';
-  segmentIds: string[] = []; childIds: string[] = []; dueDate: string = '';
+  segmentIds: string[] = []; childIds: string[] = []; dueDate: string = ''; activityMode: string = 'reading';
 }
 class TierPublishBody extends PublishBody { tier: string = ''; tierRevision: number = 0; }
 class ReviseBody {
-  expectedRevision: number = 0; packId: string = ''; segmentIds: string[] = []; childIds: string[] = []; dueDate: string = '';
+  expectedRevision: number = 0; packId: string = ''; segmentIds: string[] = []; childIds: string[] = []; dueDate: string = ''; activityMode: string = 'reading';
 }
 class PlanBody { pack_id: string = ''; segment_ids: string[] = []; start_date: string = ''; end_date: string = ''; }
 class TierSetting {
@@ -258,6 +258,7 @@ export struct FormalDashboard {
   @State taskSegments: string[] = [];
   @State taskChildren: string[] = [];
   @State taskDue: string = '';
+  @State taskActivityMode: string = 'reading';
   @State editTaskId: string = '';
   @State editRevision: number = 0;
   @State editStarted: string[] = [];
@@ -864,6 +865,7 @@ export struct FormalDashboard {
         .map((e: Enrollment) => e.childId);
       if (this.taskChildren.length === 0) { this.message = '班级暂无已授权孩子'; return; }
       this.taskSegments = this.data.packs[this.packIndex].segmentIds.slice();
+      this.taskActivityMode = 'reading';
       const now = new Date();
       this.taskDue = now.getFullYear().toString().padStart(4, '0') + '-' +
         (now.getMonth() + 1).toString().padStart(2, '0') + '-' + now.getDate().toString().padStart(2, '0');
@@ -876,6 +878,7 @@ export struct FormalDashboard {
     if (index < 0) { this.message = '绘本已不可用'; return; }
     this.editTaskId = task.id; this.editRevision = task.revision; this.packIndex = index;
     this.taskSegments = task.segmentIds.slice();
+    this.taskActivityMode = task.activityMode || 'reading';
     const related = this.data.classes[this.selected].tasks.filter((t: Task) => t.id === task.id && !t.cancelled);
     const students: StudentProgress[] = [];
     related.forEach((t: Task) => { t.students.forEach((s: StudentProgress) => {
@@ -908,6 +911,7 @@ export struct FormalDashboard {
         if (this.editTaskId) {
           const body = new ReviseBody(); body.expectedRevision = this.editRevision; body.packId = pack.id;
           body.segmentIds = this.taskSegments.slice(); body.childIds = this.taskChildren.slice(); body.dueDate = this.taskDue;
+          body.activityMode = this.taskActivityMode;
           await this.request('/v1/teacher/tasks/' + encodeURIComponent(this.editTaskId), http.RequestMethod.PATCH, JSON.stringify(body));
         } else {
           if (this.taskTier) {
@@ -918,12 +922,14 @@ export struct FormalDashboard {
             const body = new TierPublishBody();
             body.classId = this.data.classes[this.selected].id; body.packId = pack.id; body.requestKey = this.requestKey;
             body.segmentIds = this.taskSegments.slice(); body.childIds = this.taskChildren.slice(); body.dueDate = this.taskDue;
+            body.activityMode = this.taskActivityMode;
             body.tier = setting.tier; body.tierRevision = setting.revision;
             await this.request('/v1/teacher/tasks', http.RequestMethod.POST, JSON.stringify(body));
           } else {
             const body = new PublishBody();
             body.classId = this.data.classes[this.selected].id; body.packId = pack.id; body.requestKey = this.requestKey;
             body.segmentIds = this.taskSegments.slice(); body.childIds = this.taskChildren.slice(); body.dueDate = this.taskDue;
+            body.activityMode = this.taskActivityMode;
             await this.request('/v1/teacher/tasks', http.RequestMethod.POST, JSON.stringify(body));
           }
         }
@@ -1095,6 +1101,16 @@ export struct FormalDashboard {
                     this.taskChildren.filter((id: string) => id !== e.childId) : this.taskChildren.concat([e.childId]);
                 })
             }, (e: Enrollment) => e.id + ':' + (this.taskChildren.indexOf(e.childId) >= 0).toString())
+            Text('任务类型').fontWeight(FontWeight.Bold)
+            Row({ space: 8 }) {
+              ForEach(['reading', 'recitation'], (mode: string) => {
+                Button((this.taskActivityMode === mode ? '✓ ' : '') + (mode === 'reading' ? '朗读' : '背诵'))
+                  .layoutWeight(1).enabled(!this.busy)
+                  .backgroundColor(this.taskActivityMode === mode ? ACCENT : TINT)
+                  .fontColor(this.taskActivityMode === mode ? Color.White : ACCENT)
+                  .onClick(() => { this.taskActivityMode = mode; })
+              }, (mode: string) => mode + ':' + (this.taskActivityMode === mode).toString())
+            }
             Text('选择阅读页段 · 已选 ' + this.taskSegments.length + ' 段').fontWeight(FontWeight.Bold)
             ForEach(this.data.packs[this.packIndex].segments, (s: Segment) => {
               Button((this.taskSegments.indexOf(s.id) >= 0 ? '✓ ' : '') + '第 ' + s.page + ' 页 · ' + s.text)
@@ -1206,6 +1222,7 @@ export struct FormalDashboard {
               .onClick(() => { this.detailId = this.detailId === this.taskKey(t) ? '' : this.taskKey(t); this.clearEvidence(); this.clearGrouping(); })
             if (this.detailId === this.taskKey(t)) {
               Text('绘本 · ' + this.packTitle(t.packId)).fontSize(14)
+              Text('任务类型 · ' + (t.activityMode === 'recitation' ? '背诵' : '朗读')).fontSize(13).fontColor(MUTED)
               Text('任务版本 · ' + t.revision + '　待阅读 ' + Math.max(0, t.total - t.completed - t.reading) + ' 人')
                 .fontSize(13).fontColor(MUTED)
               Text('完成条件 · ' + t.segmentIds.length + ' 段全部读完' + (t.dueDate ? '　截止 ' + t.dueDate : ''))

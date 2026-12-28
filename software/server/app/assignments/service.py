@@ -38,8 +38,10 @@ def _validate_selection(class_id, pack_id, request_key, segment_ids, child_ids, 
 
 
 def publish_task(conn, token, class_id, pack_id, request_key, segment_ids=None, child_ids=None, due_date=None,
-                 tier=None, tier_revision=None):
+                 tier=None, tier_revision=None, activity_mode=None):
     _validate_selection(class_id, pack_id, request_key, segment_ids, child_ids, due_date)
+    if activity_mode not in (None, "reading", "recitation"):
+        raise ValueError("invalid activity mode")
     if (tier is not None or tier_revision is not None) and (tier not in ('basic', 'advanced', 'high')
             or type(tier_revision) is not int or tier_revision < 1):
         raise ValueError("invalid tier")
@@ -48,6 +50,8 @@ def publish_task(conn, token, class_id, pack_id, request_key, segment_ids=None, 
         fingerprint_data.extend([segment_ids, child_ids, due_date])
     if tier is not None:
         fingerprint_data.extend([tier, tier_revision])
+    if activity_mode == "recitation":
+        fingerprint_data.append("recitation")
     fingerprint = hashlib.sha256(json.dumps(fingerprint_data, separators=(",", ":")).encode()).hexdigest()
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         principal = authenticate_session(conn, "teacher", token)
@@ -73,7 +77,7 @@ def publish_task(conn, token, class_id, pack_id, request_key, segment_ids=None, 
             return {"taskId": existing["task_id"], "revision": 1}
         cur.execute("""SELECT sp.manifest_key, p.manifest_bytes, p.manifest_sha256
                        FROM story_packs sp JOIN story_pack_publications p ON p.pack_id=sp.id
-                       WHERE sp.id=%s AND p.visibility='public' AND p.expires_at>now()
+                       WHERE sp.id=%s AND p.visibility='public' AND p.published_at<=now() AND p.expires_at>now()
                        FOR SHARE OF sp,p""", (pack_id,))
         publication = cur.fetchone()
         if not publication:
@@ -109,6 +113,7 @@ def publish_task(conn, token, class_id, pack_id, request_key, segment_ids=None, 
         task = uuid.uuid4().hex
         cur.execute("INSERT INTO tasks(id,class_id) VALUES (%s,%s)", (task, class_id))
         rules = {"segmentIds": selected, "completion": "all", "dueDate": due_date}
+        rules["activityMode"] = activity_mode or "reading"
         if policy is not None:
             rules['tierPolicy'] = policy
         cur.execute("""INSERT INTO task_revisions(task_id,revision,class_id,author_teaching_id,pack_id,rules)
@@ -160,8 +165,10 @@ def cancel_task(conn, token, task_id):
         return {"taskId": task_id, "status": "cancelled"}
 
 
-def revise_task(conn, token, task_id, expected_revision, pack_id, segment_ids, child_ids, due_date):
+def revise_task(conn, token, task_id, expected_revision, pack_id, segment_ids, child_ids, due_date, activity_mode=None):
     _validate_selection(task_id, pack_id, "revision", segment_ids, child_ids, due_date)
+    if activity_mode not in (None, "reading", "recitation"):
+        raise ValueError("invalid activity mode")
     if type(expected_revision) is not int or expected_revision < 1 or any(
             v is None for v in (segment_ids, child_ids, due_date)):
         raise ValueError("invalid revision")
@@ -187,7 +194,7 @@ def revise_task(conn, token, task_id, expected_revision, pack_id, segment_ids, c
             raise TaskConflict()
         cur.execute("""SELECT sp.manifest_key,p.manifest_bytes,p.manifest_sha256 FROM story_packs sp
             JOIN story_pack_publications p ON p.pack_id=sp.id WHERE sp.id=%s
-              AND p.visibility='public' AND p.expires_at>now() FOR SHARE OF sp,p""", (pack_id,))
+              AND p.visibility='public' AND p.published_at<=now() AND p.expires_at>now() FOR SHARE OF sp,p""", (pack_id,))
         publication = cur.fetchone()
         if not publication:
             raise TaskDenied()
@@ -227,6 +234,8 @@ def revise_task(conn, token, task_id, expected_revision, pack_id, segment_ids, c
             ORDER BY revision DESC LIMIT 1""", (task_id,))
         base = cur.fetchone()
         base_rules = base['rules']
+        mode = activity_mode or base_rules.get("activityMode", "reading")
+        rules["activityMode"] = mode
         if 'tierPolicy' in base_rules:
             rules['tierPolicy'] = base_rules['tierPolicy']
         group_revisions = {}
@@ -235,7 +244,7 @@ def revise_task(conn, token, task_id, expected_revision, pack_id, segment_ids, c
             group = old['rules']['manualGroup'] if old else None
             if group not in group_revisions:
                 revision += 1
-                group_rules = dict(old['rules'], dueDate=due_date) if old else rules
+                group_rules = dict(old['rules'], dueDate=due_date, activityMode=mode) if old else rules
                 cur.execute("""INSERT INTO task_revisions(task_id,revision,class_id,author_teaching_id,pack_id,rules)
                     VALUES (%s,%s,%s,%s,%s,%s)""", (task_id, revision, task["class_id"], task["teacher_id"], pack_id,
                     Jsonb(group_rules)))

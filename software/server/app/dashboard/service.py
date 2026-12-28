@@ -249,7 +249,8 @@ def dashboard(conn, application, token, now=None):
                 """, (principal.account_id, class_id))
                 tasks = [{"id": i, "revision": rev, "packId": pack, "total": n, "completed": done,
                           "reading": reading, "segmentIds": rules.get("segmentIds", []),
-                          "dueDate": rules.get("dueDate")} for i, rev, pack, rules, n, done, reading in cur.fetchall()]
+                          "dueDate": rules.get("dueDate"), "activityMode": rules.get("activityMode", "reading")}
+                         for i, rev, pack, rules, n, done, reading in cur.fetchall()]
                 cur.execute("""
                     SELECT a.task_id,a.revision,r.pack_id,r.rules,count(*),
                            count(*) FILTER (WHERE a.status='completed'),
@@ -266,7 +267,8 @@ def dashboard(conn, application, token, now=None):
                 """, (class_id, principal.account_id))
                 tasks.extend({"id": i, "revision": rev, "packId": pack, "total": n, "completed": done,
                               "reading": reading, "segmentIds": rules.get("segmentIds", []),
-                              "dueDate": rules.get("dueDate"), "cancelled": True}
+                              "dueDate": rules.get("dueDate"), "activityMode": rules.get("activityMode", "reading"),
+                              "cancelled": True}
                              for i, rev, pack, rules, n, done, reading in cur.fetchall())
                 # Batch student details for the already-authorized task projection.
                 details = {(task["id"], task["revision"]): [] for task in tasks}

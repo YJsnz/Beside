@@ -144,7 +144,7 @@ def _publish(token, data):
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True, connect_timeout=2) as conn:
         return publish_task(conn, token, data["classId"], data["packId"], data["requestKey"],
                             data.get("segmentIds"), data.get("childIds"), data.get("dueDate"),
-                            data.get("tier"), data.get("tierRevision"))
+                            data.get("tier"), data.get("tierRevision"), data.get("activityMode"))
 
 
 @router.post("/v1/teacher/tasks")
@@ -157,7 +157,7 @@ async def post_task(request: Request):
         data = json.loads((await _read_limited_body(request)).decode("utf8"),
                           object_pairs_hook=_unique_object, parse_constant=_reject_constant)
         if (type(data) is not dict or not {"classId", "packId", "requestKey"} <= set(data)
-                or set(data) - {"classId", "packId", "requestKey", "segmentIds", "childIds", "dueDate", "tier", "tierRevision"}):
+                or set(data) - {"classId", "packId", "requestKey", "segmentIds", "childIds", "dueDate", "tier", "tierRevision", "activityMode"}):
             raise ValueError()
         result = await run_in_threadpool(_publish, parts[1], data)
     except _BodyTooLarge:
@@ -206,12 +206,13 @@ async def patch_task(task_id: str, request: Request):
     try:
         data = json.loads((await _read_limited_body(request)).decode("utf8"),
                           object_pairs_hook=_unique_object, parse_constant=_reject_constant)
-        if type(data) is not dict or set(data) != {"expectedRevision", "packId", "segmentIds", "childIds", "dueDate"}:
+        required = {"expectedRevision", "packId", "segmentIds", "childIds", "dueDate"}
+        if type(data) is not dict or not required <= set(data) or set(data) - required - {"activityMode"}:
             raise ValueError()
         def operation():
             with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True, connect_timeout=2) as conn:
                 return revise_task(conn, parts[1], task_id, data["expectedRevision"], data["packId"],
-                                   data["segmentIds"], data["childIds"], data["dueDate"])
+                                   data["segmentIds"], data["childIds"], data["dueDate"], data.get("activityMode"))
         result = await run_in_threadpool(operation)
     except _BodyTooLarge:
         return JSONResponse({"detail": "payload too large"}, 413, headers=headers)

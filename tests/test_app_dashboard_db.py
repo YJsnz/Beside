@@ -173,6 +173,29 @@ class DashboardDatabaseTests(unittest.TestCase):
             self.assertTrue(all(r["status"] == "accepted" for r in result.json()["results"]), result.text)
             self.assertEqual(c.execute("SELECT status FROM assignments WHERE id=%s",
                                        (second_assignment,)).fetchone()[0], "reading")
+            recitation = {"classId": "class", "packId": "pack", "requestKey": "recitation",
+                          "segmentIds": ["s1"], "childIds": ["c"], "dueDate": today, "activityMode": "recitation"}
+            created = client.post("/v1/teacher/tasks", headers=teacher, json=recitation)
+            self.assertEqual(created.status_code, 200, created.text)
+            task_id = created.json()["taskId"]
+            self.assertEqual(client.post("/v1/teacher/tasks", headers=teacher, json=recitation).json(), created.json())
+            self.assertEqual(client.post("/v1/teacher/tasks", headers=teacher,
+                json=dict(recitation, activityMode="reading")).status_code, 409)
+            self.assertEqual(client.post("/v1/teacher/tasks", headers=teacher,
+                json=dict(recitation, requestKey="invalid-mode", activityMode="other")).status_code, 400)
+            self.assertEqual(client.post("/v1/teacher/tasks", headers=teacher,
+                json=dict(recitation, requestKey="outside", segmentIds=["unlicensed"])).status_code, 403)
+            def task_view():
+                tasks = client.get("/v1/app/teacher/dashboard", headers=teacher).json()["classes"][0]["tasks"]
+                return next(t for t in tasks if t["id"] == task_id)
+            self.assertEqual(task_view()["activityMode"], "recitation")
+            revision = {"expectedRevision": 1, "packId": "pack", "segmentIds": ["s1"],
+                        "childIds": ["c"], "dueDate": today, "activityMode": "reading"}
+            path = "/v1/teacher/tasks/" + task_id
+            revised = client.patch(path, headers=teacher, json=revision)
+            self.assertEqual(revised.status_code, 200, revised.text)
+            self.assertEqual(task_view()["activityMode"], "reading")
+            self.assertEqual(client.patch(path, headers=teacher, json=revision).status_code, 409)
             self.assertEqual(client.post("/v1/auth/parent/logout", headers=parent).status_code, 200)
             self.assertEqual(client.get("/v1/app/parent/dashboard", headers=parent).status_code, 401)
         c.execute("INSERT INTO family_members(id,family_id,account_id) VALUES ('m2','f','q')")
