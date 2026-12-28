@@ -85,23 +85,43 @@ class SherpaTts:
         self._lock = threading.RLock()
         self._buffer = bytearray()
         self._process = None
+        self._python = str(python)
+        self._root = root
+        self._speaker = speaker
+        self._closed = False
+        self._start()
+
+    def _start(self):
+        if self._closed:
+            raise TtsError("TTS worker is closed")
+        self._buffer.clear()
         try:
-            self._process = subprocess.Popen([str(python), "-B", str(WORKER), str(root), str(speaker)],
+            self._process = subprocess.Popen(
+                [self._python, "-B", str(WORKER), str(self._root), str(self._speaker)],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
             os.set_blocking(self._process.stdin.fileno(), False)
             os.set_blocking(self._process.stdout.fileno(), False)
-            header = self._line(time.monotonic() + timeout).split()
+            header = self._line(time.monotonic() + self.timeout).split()
             if len(header) != 2 or header[0] != "READY" or not header[1].isdigit():
                 raise TtsError("worker failed to start")
-            self.sample_rate = int(header[1])
-            if not 8000 <= self.sample_rate <= 96000:
+            rate = int(header[1])
+            if not 8000 <= rate <= 96000:
                 raise TtsError("invalid sample rate")
+            self.sample_rate = rate
         except (OSError, TtsError) as error:
             self._abort()
             raise TtsError("could not start local TTS") from error
 
+    def _begin_request(self):
+        if self._closed:
+            raise TtsError("TTS worker is closed")
+        if self._process is None:
+            self._start()
+        return self._process
+
     def _abort(self):
         process, self._process = self._process, None
+        self._buffer.clear()
         if process is None:
             return
         if process.poll() is None:
@@ -178,12 +198,13 @@ class SherpaTts:
                 or not math.isfinite(speed) or not 0.7 <= speed <= 1.3):
             raise ValueError("speed must be in [0.7, 1.3]")
         with self._lock:
+            self._begin_request()
             chunks = []
             size = 0
             for part in parts:
                 chunk = self._chunk(part, speed)
                 size += len(chunk.pcm)
-                if size > self.sample_rate * 2 * 90:
+                if size > chunk.sample_rate * 2 * 90:
                     raise TtsError("synthesized audio exceeds 90 seconds")
                 chunks.append(chunk.pcm)
             return PcmSpeech(self.sample_rate, b"".join(chunks))
@@ -195,17 +216,24 @@ class SherpaTts:
                 or not math.isfinite(speed) or not 0.7 <= speed <= 1.3):
             raise ValueError("speed must be in [0.7, 1.3]")
         size = 0
+        process = None
         for part in parts:
             with self._lock:
+                if process is None:
+                    process = self._begin_request()
+                elif self._process is not process:
+                    raise TtsError("TTS worker changed during request")
                 chunk = self._chunk(part, speed)
             size += len(chunk.pcm)
-            if size > self.sample_rate * 2 * 90:
+            if size > chunk.sample_rate * 2 * 90:
                 raise TtsError("synthesized audio exceeds 90 seconds")
             yield chunk
 
     def close(self):
         with self._lock:
+            self._closed = True
             if self._process is None:
+                self._buffer.clear()
                 return
             try:
                 deadline = time.monotonic() + min(self.timeout, 5)

@@ -20,6 +20,7 @@ class StreamingTests(unittest.TestCase):
         tts = SherpaTts.__new__(SherpaTts)
         import threading
         tts._lock = threading.RLock()
+        tts._begin_request = Mock(return_value=object())
         tts.sample_rate = 8000
         tts._chunk = Mock(return_value=PcmSpeech(8000, b"\x01\x00"))
         stream = tts.synthesize_chunks(text)
