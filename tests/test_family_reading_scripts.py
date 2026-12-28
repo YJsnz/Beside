@@ -14,6 +14,7 @@ from psycopg.conninfo import make_conninfo
 
 sys.path.insert(0, str(Path("software/server").resolve()))
 from app.family_interaction.scripts import reading_script
+from app.family_interaction.sessions import create_session, get_session, list_sessions, answer_session, exit_session
 from app.ai.reader_qa.reviewed_knowledge import publish_reviewed_knowledge
 from app.auth.passwords import hash_password
 
@@ -77,8 +78,36 @@ class FamilyReadingScriptTests(unittest.TestCase):
         for segments in ([], ["s2", "s1"], ["s1", "s1"], ["missing"]):
             with self.assertRaises(ValueError):
                 reading_script(c, "A"*43, "c", "pack", segments)
+        session = create_session(c, "A"*43, "c", "create-1", "pack", ["s1", "s2"])
+        sid = session["id"]
+        self.assertEqual(create_session(c, "A"*43, "c", "create-1", "pack", ["s1", "s2"])["id"], sid)
+        with self.assertRaises(RuntimeError):
+            create_session(c, "A"*43, "c", "create-1", "pack", ["s2"])
+        with self.assertRaises(PermissionError):
+            get_session(c, "B"*43, "oc", sid)
+        body = {"requestId": "answer-1", "index": 0, "followUp": False, "mode": "oral_summary",
+                "answer": "荷叶旁边", "feedback": "understood", "askFollowUp": True}
+        follow = answer_session(c, "A"*43, "c", sid, body)
+        self.assertTrue(follow["followUp"])
+        self.assertEqual(answer_session(c, "A"*43, "c", sid, body)["answers"], follow["answers"])
+        with self.assertRaises(RuntimeError):
+            answer_session(c, "A"*43, "c", sid, {**body, "answer": "改写"})
+        second = answer_session(c, "A"*43, "c", sid, {**body, "requestId": "answer-2", "followUp": True,
+                                "mode": "text", "askFollowUp": False})
+        self.assertEqual(second["index"], 1)
+        self.assertEqual(len(get_session(c, "A"*43, "c", sid)["answers"]), 2)
+        completed = answer_session(c, "A"*43, "c", sid, {**body, "requestId": "answer-3", "index": 1,
+                                   "askFollowUp": False})
+        self.assertEqual(completed["status"], "completed")
+        self.assertEqual(exit_session(c, "A"*43, "c", sid)["status"], "completed")
+        other = create_session(c, "A"*43, "c", "create-2", "pack", ["s2"])
+        self.assertEqual(exit_session(c, "A"*43, "c", other["id"])["status"], "exited")
+        self.assertEqual(len(list_sessions(c, "A"*43, "c")["items"]), 2)
+        self.assertEqual(c.execute("SELECT count(*) FROM reading_sessions").fetchone()[0], 0)
         c.execute("UPDATE reviewed_reader_knowledge SET revoked_at=now() WHERE id='k1'")
         self.assertIsNone(reading_script(c, "A"*43, "c", "pack", ["s1"])["items"][0]["knowledgeId"])
+        with self.assertRaises(RuntimeError):
+            get_session(c, "A"*43, "c", sid)
         from fastapi.testclient import TestClient
         from app.main import app
         url = make_conninfo(os.environ["BESIDE_TEST_DATABASE_URL"], options="-c search_path=" + self.schema)
@@ -90,3 +119,10 @@ class FamilyReadingScriptTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.headers["cache-control"], "no-store")
             self.assertEqual(response.json()["items"][0]["segmentId"], "s2")
+            headers = {"Authorization": "Bearer " + "A"*43}
+            base = "/v1/children/c/family-reading/sessions"
+            created = client.post(base, json={"clientId": "http-1", "packId": "pack", "segmentIds": ["s2"]}, headers=headers)
+            self.assertEqual(created.status_code, 201)
+            path = base + "/" + created.json()["id"]
+            self.assertEqual(client.get(path, headers=headers).status_code, 200)
+            self.assertEqual(client.post(path + "/exit", headers=headers).json()["status"], "exited")

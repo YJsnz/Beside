@@ -65,6 +65,23 @@ class AssistantContext {
 class RequestIdBody { requestId: string = ''; }
 class AssistantRequest { requestId: string = ''; body: string = ''; packId: string | null = null; }
 class AssistantAnswer { answer: AssistantTurn = new AssistantTurn(); }
+class FamilyPrompt {
+  segmentId: string = ''; page: number = 0; question: string = ''; hint: string = ''; referenceAnswer: string = '';
+}
+class FamilyReadingItem { id: string = ''; packId: string = ''; status: string = ''; createdAt: string = ''; }
+class FamilyReadingList { items: FamilyReadingItem[] = []; }
+class FamilyReadingState {
+  id: string = ''; packId: string = ''; index: number = 0; total: number = 0; followUp: boolean = false;
+  status: string = ''; prompt: FamilyPrompt | null = null; answers: FamilyReadingAnswer[] = [];
+}
+class FamilyReadingAnswer {
+  index: number = 0; followUp: boolean = false; mode: string = ''; answer: string = ''; feedback: string = '';
+}
+class FamilyReadingCreate { clientId: string = ''; packId: string = ''; segmentIds: string[] = []; }
+class FamilyReadingSubmit {
+  requestId: string = ''; index: number = 0; followUp: boolean = false; mode: string = 'text';
+  answer: string = ''; feedback: string = 'unsure'; askFollowUp: boolean = false;
+}
 class EvidenceMetric { id: string = ''; value: number = 0; unit: string = ''; }
 class ReportEvidence {
   weekStart: string = ''; updatedAt: string | null = null; recordCount: number = 0; metrics: EvidenceMetric[] = [];
@@ -219,6 +236,22 @@ export struct FormalDashboard {
   private assistantPendingBody: string = '';
   private assistantPendingPack: string = '';
   private assistantGeneration: number = 0;
+  @State familyReadingList: FamilyReadingItem[] = [];
+  @State familyReading: FamilyReadingState = new FamilyReadingState();
+  @State familyPack: string = '';
+  @State familyStart: string = '1';
+  @State familyEnd: string = '1';
+  @State familyAnswer: string = '';
+  @State familyMode: string = 'text';
+  @State familyFeedback: string = 'unsure';
+  @State familyAskFollow: boolean = false;
+  @State familyReveal: boolean = false;
+  @State familySendingPending: boolean = false;
+  @State familyExitConfirm: boolean = false;
+  private familyGeneration: number = 0;
+  private familyCreateKey: string = '';
+  private familyCreateSignature: string = '';
+  private familyPending: FamilyReadingSubmit | null = null;
   @State recommendationBooks: RecommendationBook[] = [];
   @State suggestions: Suggestion[] = [];
   @State recommendationStart: string = '';
@@ -602,11 +635,123 @@ export struct FormalDashboard {
   }
 
   clearAssistant(): void {
+    this.clearFamilyReading();
     this.assistantGeneration++;
     this.assistantSessions = []; this.assistantId = ''; this.assistantTurns = [];
     this.assistantDraft = ''; this.assistantPack = ''; this.assistantPending = ''; this.assistantChoosePack = false;
     this.assistantPendingBody = ''; this.assistantPendingPack = '';
     this.assistantDetail = 0; this.assistantPosition = null; this.assistantRestorePending = false;
+  }
+
+  clearFamilyReading(): void {
+    this.familyGeneration++; this.familyReadingList = []; this.familyReading = new FamilyReadingState();
+    this.familyPack = ''; this.familyStart = '1'; this.familyEnd = '1'; this.familyAnswer = '';
+    this.familyMode = 'text'; this.familyFeedback = 'unsure'; this.familyAskFollow = false;
+    this.familyReveal = false;
+    this.familyCreateKey = ''; this.familyCreateSignature = ''; this.familyPending = null;
+    this.familySendingPending = false; this.familyExitConfirm = false;
+  }
+
+  familyPath(child: string): string {
+    return '/v1/children/' + encodeURIComponent(child) + '/family-reading/sessions';
+  }
+
+  async loadFamilyReading(): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (!child || this.busy) { return; }
+    const generation = this.familyGeneration;
+    this.busy = true; this.message = '';
+    try {
+      const result = JSON.parse(await this.request(this.familyPath(child.id), http.RequestMethod.GET)) as FamilyReadingList;
+      if (!this.foreground || generation !== this.familyGeneration) { return; }
+      this.familyReadingList = result.items;
+    } catch (e) { this.message = '亲子共读列表加载失败'; }
+    finally { this.busy = false; }
+  }
+
+  async openFamilyReading(id: string): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (!child || this.busy) { return; }
+    const generation = this.familyGeneration;
+    this.busy = true; this.message = '';
+    try {
+      const result = JSON.parse(await this.request(this.familyPath(child.id) + '/' + encodeURIComponent(id),
+        http.RequestMethod.GET)) as FamilyReadingState;
+      if (!this.foreground || generation !== this.familyGeneration) { return; }
+      this.familyReading = result; this.familyPending = null; this.familySendingPending = false;
+      this.familyAnswer = ''; this.familyExitConfirm = false; this.familyReveal = false;
+    } catch (e) { this.message = '共读记录不可用，请核对书包权限'; }
+    finally { this.busy = false; }
+  }
+
+  async createFamilyReading(): Promise<void> {
+    const child = this.data.children[this.selected];
+    const pack = this.data.packs.find((p: Pack) => p.id === this.familyPack);
+    const start = Number(this.familyStart); const end = Number(this.familyEnd);
+    if (!child || !pack || this.busy || !Number.isInteger(start) || !Number.isInteger(end) ||
+      start < 1 || end < start || end > pack.segmentIds.length || end - start >= 50) {
+      this.message = '请选择有效的片段范围，每次最多 50 段'; return;
+    }
+    const body = new FamilyReadingCreate();
+    body.packId = pack.id; body.segmentIds = pack.segmentIds.slice(start - 1, end);
+    const signature = JSON.stringify([child.id, body.packId, body.segmentIds]);
+    if (!this.familyCreateKey || this.familyCreateSignature !== signature) {
+      this.familyCreateKey = Date.now().toString() + '-' + Math.floor(Math.random() * 1000000).toString();
+      this.familyCreateSignature = signature;
+    }
+    body.clientId = this.familyCreateKey;
+    const generation = this.familyGeneration;
+    this.busy = true; this.message = '';
+    try {
+      const result = JSON.parse(await this.request(this.familyPath(child.id), http.RequestMethod.POST,
+        JSON.stringify(body))) as FamilyReadingState;
+      if (!this.foreground || generation !== this.familyGeneration) { return; }
+      this.familyReading = result; this.familyCreateKey = ''; this.familyCreateSignature = '';
+      this.familyAnswer = ''; this.familyExitConfirm = false; this.familyReveal = false;
+    } catch (e) { this.message = '创建未确认，可按原范围重试'; }
+    finally { this.busy = false; }
+  }
+
+  async submitFamilyAnswer(): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (!child || this.busy || !this.familyReading.id || this.familyReading.status !== 'active') { return; }
+    if (!this.familyPending) {
+      if (!this.familyAnswer.trim()) { return; }
+      const body = new FamilyReadingSubmit();
+      body.requestId = Date.now().toString() + '-' + Math.floor(Math.random() * 1000000).toString();
+      body.index = this.familyReading.index; body.followUp = this.familyReading.followUp;
+      body.mode = this.familyMode; body.answer = this.familyAnswer.trim(); body.feedback = this.familyFeedback;
+      body.askFollowUp = !body.followUp && this.familyAskFollow;
+      this.familyPending = body; this.familySendingPending = true;
+    }
+    const generation = this.familyGeneration;
+    this.busy = true; this.message = '';
+    try {
+      const result = JSON.parse(await this.request(this.familyPath(child.id) + '/' +
+        encodeURIComponent(this.familyReading.id) + '/answers', http.RequestMethod.POST,
+        JSON.stringify(this.familyPending))) as FamilyReadingState;
+      if (!this.foreground || generation !== this.familyGeneration) { return; }
+      this.familyReading = result; this.familyPending = null; this.familySendingPending = false;
+      this.familyAnswer = ''; this.familyFeedback = 'unsure'; this.familyAskFollow = false; this.familyReveal = false;
+    } catch (e) { this.message = '本轮保存未确认，请重试或刷新共读记录'; }
+    finally { this.busy = false; }
+  }
+
+  async exitFamilyReading(): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (!child || this.busy || !this.familyReading.id) { return; }
+    if (!this.familyExitConfirm) { this.familyExitConfirm = true; return; }
+    const generation = this.familyGeneration;
+    this.busy = true; this.message = '';
+    try {
+      await this.request(this.familyPath(child.id) + '/' + encodeURIComponent(this.familyReading.id) + '/exit',
+        http.RequestMethod.POST, '{}');
+      if (!this.foreground || generation !== this.familyGeneration) { return; }
+      this.familyReading = new FamilyReadingState(); this.familyPending = null; this.familySendingPending = false;
+      this.familyExitConfirm = false; this.familyAnswer = '';
+    } catch (e) { this.message = '退出未确认，请重试'; }
+    finally { this.busy = false; }
+    await this.loadFamilyReading();
   }
 
   openAssistantDetail(turn: AssistantTurn): void {
@@ -1388,6 +1533,7 @@ export struct FormalDashboard {
               if (this.tab === 6) { this.loadWeekly(this.weeklyWeek || this.data.weekStart); }
               this.clearAssistant();
               if (this.tab === 7) { this.assistantList(); }
+              if (this.tab === 9) { this.loadFamilyReading(); }
               this.clearRecommendations();
               if (this.tab === 8) { this.loadRecommendations(); }
             })
@@ -1508,6 +1654,99 @@ export struct FormalDashboard {
       }
     }.width('100%').padding(12)
   }
+  @Builder
+  FamilyReadingView() {
+    Column({ space: 12 }) {
+      this.Title('亲子共读')
+      if (this.message) { Text(this.message).fontColor('#865017').width('100%') }
+      Text('家长提问，记录口答要点或文字作答。反馈单独保存。').fontSize(13).fontColor(MUTED)
+      if (!this.familyReading.id) {
+        Text('选择绘本和片段范围').fontWeight(FontWeight.Bold).fontColor(INK)
+        ForEach(this.data.packs, (p: Pack) => {
+          Button((this.familyPack === p.id ? '✓ ' : '') + p.title).width('100%')
+            .backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy).onClick(() => {
+              this.familyPack = p.id; this.familyStart = '1';
+              this.familyEnd = Math.min(50, p.segmentIds.length).toString();
+            })
+        }, (p: Pack) => p.id)
+        if (this.familyPack) {
+          TextInput({ text: this.familyStart, placeholder: '起始片段序号' }).type(InputType.Number)
+            .enabled(!this.busy).onChange((v: string) => { this.familyStart = v; })
+          TextInput({ text: this.familyEnd, placeholder: '结束片段序号' }).type(InputType.Number)
+            .enabled(!this.busy).onChange((v: string) => { this.familyEnd = v; })
+          Button('开始共读').enabled(!this.busy).onClick(() => { this.createFamilyReading(); })
+        }
+        Button('刷新共读记录').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+          .onClick(() => { this.loadFamilyReading(); })
+        ForEach(this.familyReadingList, (s: FamilyReadingItem) => {
+          Button(this.packTitle(s.packId) + ' · ' +
+            (s.status === 'active' ? '继续' : s.status === 'completed' ? '已完成' : '已退出') +
+            ' · ' + s.createdAt.slice(0, 10)).width('100%').backgroundColor(TINT).fontColor(ACCENT)
+            .enabled(!this.busy).onClick(() => { this.openFamilyReading(s.id); })
+        }, (s: FamilyReadingItem) => s.id)
+      } else {
+        Text(this.packTitle(this.familyReading.packId) + ' · ' +
+          (this.familyReading.status === 'active' ? '共读中' : this.familyReading.status === 'completed' ? '已完成' : '已退出'))
+          .fontWeight(FontWeight.Bold).fontColor(INK)
+        if (this.familyReading.status === 'active') {
+          Text('问题 ' + (this.familyReading.index + 1).toString() + ' / ' + this.familyReading.total.toString() +
+            (this.familyReading.followUp ? ' · 追问' : '')).fontColor(ACCENT)
+          Text('第 ' + (this.familyReading.prompt?.page || 0).toString() + ' 页 · ' +
+            (this.familyReading.prompt?.question || '')).fontSize(17).fontColor(INK)
+          Button(this.familyReveal ? '收起提示' : '查看提示与参考答案').backgroundColor(TINT).fontColor(ACCENT)
+            .onClick(() => { this.familyReveal = !this.familyReveal; })
+          if (this.familyReveal) {
+            Text('提示 · ' + (this.familyReading.prompt?.hint || '')).fontColor(MUTED)
+            Text('参考答案 · ' + (this.familyReading.prompt?.referenceAnswer || '')).fontColor(INK)
+          }
+          Row({ space: 8 }) {
+            Button('文字作答').backgroundColor(this.familyMode === 'text' ? TINT : Color.White)
+              .fontColor(ACCENT).enabled(!this.busy && !this.familySendingPending)
+              .onClick(() => { this.familyMode = 'text'; })
+            Button('口答要点').backgroundColor(this.familyMode === 'oral_summary' ? TINT : Color.White)
+              .fontColor(ACCENT).enabled(!this.busy && !this.familySendingPending)
+              .onClick(() => { this.familyMode = 'oral_summary'; })
+          }
+          TextArea({ text: this.familyAnswer, placeholder: this.familyMode === 'text' ? '记录孩子的文字回答' : '记录孩子口答的要点' })
+            .height(90).enabled(!this.busy && !this.familySendingPending)
+            .onChange((v: string) => { this.familyAnswer = v.slice(0, 1000); })
+          Text('本轮反馈').fontColor(MUTED)
+          ForEach(['understood', 'rethink', 'unsure'], (f: string) => {
+            Button((this.familyFeedback === f ? '✓ ' : '') +
+              (f === 'understood' ? '说到重点' : f === 'rethink' ? '继续思考' : '暂不确定'))
+              .backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy && !this.familySendingPending)
+              .onClick(() => { this.familyFeedback = f; })
+          }, (f: string) => f)
+          if (!this.familyReading.followUp) {
+            Button(this.familyAskFollow ? '✓ 继续追问' : '本轮后追问').backgroundColor(TINT).fontColor(ACCENT)
+              .enabled(!this.busy && !this.familySendingPending).onClick(() => { this.familyAskFollow = !this.familyAskFollow; })
+          }
+          Button(this.familySendingPending ? '重试保存本轮' : '保存本轮反馈').enabled(!this.busy && !!this.familyAnswer.trim())
+            .onClick(() => { this.submitFamilyAnswer(); })
+          if (this.familySendingPending) {
+            Button('刷新已保存位置').enabled(!this.busy).onClick(() => { this.openFamilyReading(this.familyReading.id); })
+          }
+          Button(this.familyExitConfirm ? '确认退出共读' : '中途退出').backgroundColor(TINT).fontColor(ACCENT)
+            .enabled(!this.busy).onClick(() => { this.exitFamilyReading(); })
+          if (this.familyExitConfirm) {
+            Button('取消退出').enabled(!this.busy).onClick(() => { this.familyExitConfirm = false; })
+          }
+        }
+        ForEach(this.familyReading.answers, (a: FamilyReadingAnswer) => {
+          Text('第 ' + (a.index + 1).toString() + ' 题' + (a.followUp ? '追问' : '') + ' · ' +
+            (a.mode === 'oral_summary' ? '口答要点' : '文字') + ' · ' +
+            (a.feedback === 'understood' ? '说到重点' : a.feedback === 'rethink' ? '继续思考' : '暂不确定') +
+            '\n' + a.answer).width('100%').padding(10).backgroundColor(Color.White).borderRadius(10)
+        }, (a: FamilyReadingAnswer) => a.index.toString() + ':' + a.followUp.toString())
+        if (this.familyReading.status !== 'active') {
+          Button('返回共读记录').backgroundColor(TINT).fontColor(ACCENT).onClick(() => {
+            this.familyReading = new FamilyReadingState(); this.loadFamilyReading();
+          })
+        }
+      }
+    }.width('100%').padding(12)
+  }
+
   @Builder
   ParentAssistant() {
     Column({ space: 10 }) {
@@ -1857,6 +2096,8 @@ export struct FormalDashboard {
                 .enabled(!this.busy).onClick(() => { this.tab = 7; this.assistantList(); })
               Button('智能选书').backgroundColor(this.tab === 8 ? TINT : '#F3F6FA').fontColor(ACCENT)
                 .enabled(!this.busy).onClick(() => { this.tab = 8; this.loadRecommendations(); })
+              Button('亲子共读').backgroundColor(this.tab === 9 ? TINT : '#F3F6FA').fontColor(ACCENT)
+                .enabled(!this.busy).onClick(() => { this.tab = 9; this.loadFamilyReading(); })
             }
             if (this.tab === 1) { this.Catalog() }
             else if (this.tab === 2 && this.role === 'parent') { this.DevicePairing() }
@@ -1866,6 +2107,7 @@ export struct FormalDashboard {
             else if (this.tab === 6 && this.role === 'parent') { this.WeeklyReportView() }
             else if (this.tab === 7 && this.role === 'parent') { this.ParentAssistant() }
             else if (this.tab === 8 && this.role === 'parent') { this.Recommendations() }
+            else if (this.tab === 9 && this.role === 'parent') { this.FamilyReadingView() }
             else if (this.role === 'parent') { this.ParentReport() }
             else { this.TeacherBoard() }
           }
