@@ -21,6 +21,19 @@
 每次读取和答复重新校验权限与脚本，审核知识变化后旧脚本不可继续使用。
 共读答复独立保存，不写入设备独立阅读事件。
 
+## 历史鼓励
+
+监护人通过 `POST /v1/children/{child_id}/history-encouragements` 提交
+`kind`、`sourceId`、`phrase`、`requestKey`。类型为 `reading`、
+`discussion` 或 `safety`，短句从服务端提供的三种固定鼓励中选择。
+请求绑定当前孩子和原记录，重复请求返回同一编号。设备离线时保持待送达。
+监护人通过同一路径下的 `/{id}` 查询各设备待送达、已播放或中断数量。
+
+设备使用凭据从 `GET /v1/device/profiles/{profile_id}/history-encouragements`
+获取当前仍获准的短句，实际播放后向 `/{id}/receipt` 提交
+`outcome`，取值为 `played` 或 `interrupted`。服务重新检查来源和监护关系，
+撤权后停止下发和回执。设备播放及本地重试需单独接入和验收。
+
 周报的 `familyReading` 单独汇总当前监护人已完成或退出的共读，
 按 UTC 结束时间归周，包含答复反馈分布和最近记录入口。
 陪伴成员不返回该私有统计。独立阅读时长、提问和分类统计保持原口径。
