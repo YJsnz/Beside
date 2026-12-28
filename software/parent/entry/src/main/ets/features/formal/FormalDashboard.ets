@@ -1,6 +1,7 @@
 import { ReadingCharacter } from '../design/ReadingCharacter';
 import { ACCENT, INK, MUTED, PAPER, TINT, LINE, WARM } from '../design/Design';
 import { http } from '@kit.NetworkKit';
+import { buildPlanBody, localPlanDate, validPlanRange } from './PlanDates';
 function validEndpoint(url: string): boolean {
   return /^https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?$/.test(url) ||
     /^http:\/\/(127\.0\.0\.1|localhost)(:[0-9]+)?$/.test(url);
@@ -23,7 +24,6 @@ class Dashboard {
   classes: Classroom[] = []; packs: Pack[] = [];
 }
 class PublishBody { classId: string = ''; packId: string = ''; requestKey: string = ''; }
-class PlanBody { pack_id: string = ''; segment_ids: string[] = []; start_date: string = ''; end_date: string = ''; }
 
 @Component
 export struct FormalDashboard {
@@ -41,6 +41,8 @@ export struct FormalDashboard {
   @State tab: number = 0;
   @State confirm: boolean = false;
   @State cancelPlanId: string = '';
+  @State planStart: string = '';
+  @State planEnd: string = '';
   private token: string = '';
   private endpoint: string = '';
   private requestKey: string = '';
@@ -139,10 +141,20 @@ export struct FormalDashboard {
     if (this.role === 'parent' && !this.data.children[this.selected]) { return; }
     if (this.role === 'teacher' && !this.data.classes[this.selected]) { return; }
     this.requestKey = Date.now().toString() + '-' + Math.floor(Math.random() * 1000000).toString();
+    if (this.role === 'parent') {
+      this.planStart = localPlanDate(new Date());
+      this.planEnd = this.planStart;
+    }
     this.confirm = true;
   }
   async submit(): Promise<void> {
     if (this.busy || !this.confirm) { return; }
+    if (this.role === 'parent' && !validPlanRange(this.planStart, this.planEnd)) {
+      this.message = '请输入有效日期，结束日期不能早于开始日期'; return;
+    }
+    if (!this.requestKey) {
+      this.requestKey = Date.now().toString() + '-' + Math.floor(Math.random() * 1000000).toString();
+    }
     this.busy = true; this.message = '';
     const pack = this.data.packs[this.packIndex];
     try {
@@ -151,15 +163,13 @@ export struct FormalDashboard {
         body.classId = this.data.classes[this.selected].id; body.packId = pack.id; body.requestKey = this.requestKey;
         await this.request('/v1/teacher/tasks', http.RequestMethod.POST, JSON.stringify(body));
       } else {
-        const body = new PlanBody();
-        body.pack_id = pack.id; body.segment_ids = pack.segmentIds;
-        body.start_date = new Date().toISOString().slice(0, 10); body.end_date = body.start_date;
+        const body = buildPlanBody(pack.id, pack.segmentIds, this.planStart, this.planEnd);
         await this.request('/v1/children/' + this.data.children[this.selected].id + '/family-plans',
           http.RequestMethod.POST, JSON.stringify(body), this.requestKey);
       }
       this.confirm = false; this.requestKey = '';
       this.tab = 0;
-      const success = this.role === 'teacher' ? '任务已发布' : '今日家庭计划已创建';
+      const success = this.role === 'teacher' ? '任务已发布' : '家庭计划已创建';
       try { await this.refresh(); this.message = success; }
       catch (e) { this.message = success + '，看板刷新失败，请稍后刷新'; }
     } catch (e) { this.message = e instanceof Error ? e.message : '操作失败，可重试同一请求'; }
@@ -256,11 +266,23 @@ export struct FormalDashboard {
       }, (p: Pack, i: number) => p.id + ':' + (i === this.packIndex).toString())
       if (this.data.packs.length > 0) {
         if (!this.confirm) {
-          Button(this.role === 'parent' ? '创建今日家庭计划' : '发布班级任务').backgroundColor(ACCENT).width('100%')
+          Button(this.role === 'parent' ? '创建家庭计划' : '发布班级任务').backgroundColor(ACCENT).width('100%')
             .enabled(this.role === 'parent' ? this.data.children.length > 0 : this.data.classes.length > 0)
             .onClick(() => { this.prepare(); })
         } else {
-          Text(this.role === 'parent' ? '为所选孩子创建今日全书计划？' : '向所选班级的有效授权成员发布全书任务？')
+          Text(this.role === 'parent' ? '为所选孩子安排全书阅读计划' : '向所选班级的有效授权成员发布全书任务？')
+          if (this.role === 'parent') {
+            Text('开始日期（年-月-日）').fontSize(13).fontColor(MUTED).width('100%')
+            TextInput({ text: this.planStart, placeholder: 'YYYY-MM-DD' }).enabled(!this.busy)
+              .onChange((v: string) => {
+                if (v.trim() !== this.planStart) { this.planStart = v.trim(); this.requestKey = ''; }
+              })
+            Text('结束日期（年-月-日）').fontSize(13).fontColor(MUTED).width('100%')
+            TextInput({ text: this.planEnd, placeholder: 'YYYY-MM-DD' }).enabled(!this.busy)
+              .onChange((v: string) => {
+                if (v.trim() !== this.planEnd) { this.planEnd = v.trim(); this.requestKey = ''; }
+              })
+          }
           Button('确认提交').borderRadius(22).backgroundColor(ACCENT).fontColor(Color.White).width('100%').enabled(!this.busy).onClick(() => { this.submit(); })
           Button('取消').backgroundColor(TINT).fontColor(ACCENT).width('100%').enabled(!this.busy).onClick(() => { this.confirm = false; })
         }

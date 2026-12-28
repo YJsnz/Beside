@@ -34,6 +34,43 @@ class FormalClosureTests(unittest.TestCase):
             if migration.name not in fixtures.MIGRATIONS:
                 self.f.conn.execute(migration.read_text(encoding="utf8"))
 
+    def test_unenrolled_parent_schedules_and_reopens_dated_plan(self):
+        from app.auth.passwords import hash_password
+        f = self.f
+        ctx = f._setup_context()
+        password = hash_password("test-password")
+        f.conn.execute("INSERT INTO accounts(id,auth_subject) VALUES ('parent-test','parent-test')")
+        f.conn.execute("""INSERT INTO account_password_credentials
+            (id,account_id,algorithm,iterations,salt,password_digest)
+            VALUES ('credential','parent-test','pbkdf2_sha256',600000,%s,%s)""",
+            (password.salt, password.password_digest))
+        f.conn.execute("INSERT INTO family_members(id,family_id,account_id) VALUES ('member',%s,'parent-test')",
+                       (ctx["family_id"],))
+        f.conn.execute("INSERT INTO child_access VALUES ('member',%s,%s,'guardian')",
+                       (ctx["child_id"], ctx["family_id"]))
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "sample.zip"
+            build_sample(output_path=archive)
+            with zipfile.ZipFile(archive) as z:
+                manifest = json.loads(z.read("manifest.json"))
+        pack, _ = f._insert_pack(manifest=manifest)
+        login = f.client.post("/v1/auth/parent/login",
+                              json={"auth_subject": "parent-test", "password": "test-password"})
+        self.assertEqual(login.status_code, 200, login.text)
+        headers = {"Authorization": "Bearer " + login.json()["token"], "Idempotency-Key": "dated-plan"}
+        body = {"pack_id": pack, "segment_ids": [s["segmentId"] for s in manifest["segments"]],
+                "start_date": "2028-02-29", "end_date": "2028-03-02"}
+        response = f.client.post("/v1/children/" + ctx["child_id"] + "/family-plans",
+                                 headers=headers, json=body)
+        self.assertIn(response.status_code, (200, 201), response.text)
+        self.assertEqual(f.client.post("/v1/children/" + ctx["child_id"] + "/family-plans",
+                                       headers=headers, json=body).json(), response.json())
+        plans = f.client.get("/v1/app/parent/dashboard", headers=headers).json()["children"][0]["plans"]
+        self.assertEqual(len(plans), 1)
+        self.assertEqual((plans[0]["packId"], plans[0]["startDate"], plans[0]["endDate"]),
+                         (pack, body["start_date"], body["end_date"]))
+        self.assertEqual(f.conn.execute("SELECT count(*) FROM enrollments").fetchone()[0], 0)
+
     def test_teacher_to_reader_to_dashboards(self):
         from app.auth.passwords import hash_password
         f = self.f
