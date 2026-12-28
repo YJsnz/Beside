@@ -1,3 +1,4 @@
+import { ReadingCharacter } from '../design/ReadingCharacter';
 import { ACCENT, INK, MUTED, PAPER, TINT, LINE, WARM } from '../design/Design';
 import { http } from '@kit.NetworkKit';
 function validEndpoint(url: string): boolean {
@@ -195,8 +196,8 @@ export struct FormalDashboard {
           .fontWeight(FontWeight.Bold).fontColor(INK)
         Text(this.signedIn ? '已登录 · 授权数据' : '登录以查看阅读数据').fontSize(13).fontColor(MUTED)
       }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-      Image($r('app.media.reading_illustration')).width(100).height(72).objectFit(ImageFit.Contain)
-    }.width('100%').padding(16).backgroundColor(TINT).borderRadius(20)
+      ReadingCharacter()
+    }.width('100%').padding(16).backgroundColor(TINT).borderRadius(24)
   }
   @Builder
   Login() {
@@ -212,7 +213,7 @@ export struct FormalDashboard {
       TextInput({ text: this.password, placeholder: '密码' }).type(InputType.Password).backgroundColor(PAPER).borderRadius(12)
         .onChange((v: string) => { this.password = v; })
       Button('登录').type(ButtonType.Normal).borderRadius(12).backgroundColor(ACCENT).fontColor(Color.White).width('100%').enabled(!this.busy).onClick(() => { this.login(); })
-    }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(16)
+    }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(18)
   }
   @Builder
   Selector() {
@@ -231,7 +232,7 @@ export struct FormalDashboard {
         }, (c: Classroom, i: number) => c.id + ':' + (i === this.selected).toString())
         if (this.data.classes.length === 0) { Text('暂无任教班级') }
       }
-    }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(16)
+    }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(18)
   }
   @Builder
   Catalog() {
@@ -254,7 +255,7 @@ export struct FormalDashboard {
           Button('取消').width('100%').enabled(!this.busy).onClick(() => { this.confirm = false; })
         }
       }
-    }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(16)
+    }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(18)
   }
   @Builder
   ParentReport() {
@@ -291,7 +292,7 @@ export struct FormalDashboard {
           Text(r.bookId + ' · ' + Math.floor(r.effectiveMs / 1000) + ' 秒 · ' +
             (r.finished ? '已完成' : '未完成')).fontSize(14)
         }, (r: Recent) => r.id + ':' + r.finished.toString() + ':' + r.effectiveMs.toString())
-      }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(16)
+      }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(18)
     }
   }
   @Builder
@@ -307,7 +308,7 @@ export struct FormalDashboard {
           }.width('100%').padding(10).backgroundColor(TINT).borderRadius(10)
         }, (t: Task) => t.id + ':' + t.revision + ':' + t.completed + ':' + t.reading + ':' + t.total)
         if (this.data.classes[this.selected].tasks.length === 0) { Text('暂无已授权的任务统计') }
-      }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(16)
+      }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(18)
     }
   }
   build() {
