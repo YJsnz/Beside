@@ -46,6 +46,11 @@ class DiscussionHistoryEntry {
   className: string = ''; status: string = ''; lastMessageAt: string | null = null;
 }
 class DiscussionHistoryPage { items: DiscussionHistoryEntry[] = []; nextBefore: string = ''; }
+class SafetyHistoryEntry {
+  id: string = ''; completedAt: string = ''; topicId: string = ''; revision: number = 0;
+  title: string = ''; summary: string = '';
+}
+class SafetyHistoryPage { items: SafetyHistoryEntry[] = []; nextBefore: string = ''; }
 class CategoryItem {
   category: string = ''; currentMs: number = 0; previousMs: number = 0;
   currentPercent: number | null = null; previousPercent: number | null = null;
@@ -369,6 +374,10 @@ export struct FormalDashboard {
   @State discussionHistory: DiscussionHistoryEntry[] = [];
   @State discussionHistoryCursor: string = '';
   @State discussionHistorySearched: boolean = false;
+  @State safetyHistory: SafetyHistoryEntry[] = [];
+  @State safetyHistoryCursor: string = '';
+  @State safetyHistorySearched: boolean = false;
+  @State safetyHistoryDetail: string = '';
   private historyGeneration: number = 0;
   @State questionItems: QuestionItem[] = [];
   @State draftId: string = '';
@@ -533,6 +542,7 @@ export struct FormalDashboard {
       else if (child && this.discussionHistorySearched) {
         await this.revalidateDiscussionHistory(child.id);
       }
+      if (child && this.safetyHistorySearched) { await this.revalidateSafetyHistory(child.id); }
       if (!sameTimelineChild(this.active, child ? child.id : '', oldId || '')) {
         this.timelineExtra = []; this.timelineLoaded = false;
       }
@@ -574,6 +584,54 @@ export struct FormalDashboard {
     this.historyGeneration++;
     this.historyItems = []; this.historyCursor = ''; this.historySearched = false; this.historyDetail = '';
     this.discussionHistory = []; this.discussionHistoryCursor = ''; this.discussionHistorySearched = false;
+    this.safetyHistory = []; this.safetyHistoryCursor = ''; this.safetyHistorySearched = false;
+    this.safetyHistoryDetail = '';
+  }
+
+  safetyHistoryPath(childId: string, cursor: string = ''): string {
+    return '/v1/children/' + encodeURIComponent(childId) + '/safety-history?from=' +
+      encodeURIComponent(this.historyFrom) + '&to=' + encodeURIComponent(this.historyTo) +
+      (cursor ? '&before=' + encodeURIComponent(cursor) : '');
+  }
+
+  async revalidateSafetyHistory(childId: string): Promise<void> {
+    const generation = this.historyGeneration;
+    try {
+      const page = JSON.parse(await this.request(this.safetyHistoryPath(childId), http.RequestMethod.GET)) as SafetyHistoryPage;
+      if (!Array.isArray(page.items)) { throw new Error('安全主题历史格式错误'); }
+      if (generation !== this.historyGeneration ||
+        !sameTimelineChild(this.active && this.foreground, this.data.children[this.selected]?.id || '', childId)) { return; }
+      this.safetyHistory = page.items; this.safetyHistoryCursor = page.nextBefore || '';
+    } catch (e) {
+      if (generation === this.historyGeneration) {
+        this.safetyHistory = []; this.safetyHistoryCursor = ''; this.safetyHistorySearched = false;
+        this.safetyHistoryDetail = '';
+      }
+    }
+  }
+
+  async loadSafetyHistory(append: boolean = false): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (this.busy || !child || (append && !this.safetyHistoryCursor)) { return; }
+    if (!validHistoryRange(this.historyFrom, this.historyTo)) {
+      this.message = '请输入有效的 UTC 起止日期（年-月-日）'; return;
+    }
+    const generation = this.historyGeneration;
+    const path = this.safetyHistoryPath(child.id, append ? this.safetyHistoryCursor : '');
+    this.busy = true; this.message = '';
+    if (!append) {
+      this.safetyHistory = []; this.safetyHistoryCursor = ''; this.safetyHistorySearched = false; this.safetyHistoryDetail = '';
+    }
+    try {
+      const page = JSON.parse(await this.request(path, http.RequestMethod.GET)) as SafetyHistoryPage;
+      if (!Array.isArray(page.items)) { throw new Error('安全主题历史格式错误'); }
+      if (generation !== this.historyGeneration ||
+        !sameTimelineChild(this.active && this.foreground, this.data.children[this.selected]?.id || '', child.id)) { return; }
+      this.safetyHistory = append ? this.safetyHistory.concat(page.items) : page.items;
+      this.safetyHistoryCursor = page.nextBefore || ''; this.safetyHistorySearched = true;
+    } catch (e) {
+      if (generation === this.historyGeneration) { this.message = e instanceof Error ? e.message : '安全主题历史加载失败'; }
+    } finally { this.busy = false; }
   }
 
   discussionHistoryPath(childId: string, cursor: string = ''): string {
@@ -2379,6 +2437,28 @@ export struct FormalDashboard {
       if (this.discussionHistoryCursor) {
         Button('加载更早留言').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
           .onClick(() => { this.loadDiscussionHistory(true); })
+      }
+      Button('查询安全主题').backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy)
+        .onClick(() => { this.loadSafetyHistory(); })
+      if (this.safetyHistorySearched && this.safetyHistory.length === 0) {
+        Text('该日期范围暂无安全主题完成记录').fontColor(MUTED)
+      }
+      ForEach(this.safetyHistory, (s: SafetyHistoryEntry) => {
+        Column({ space: 4 }) {
+          Text(s.title + ' · 已完成').fontWeight(FontWeight.Bold)
+          Button(this.safetyHistoryDetail === s.id ? '收起主题详情' : '查看主题详情')
+            .backgroundColor(TINT).fontColor(ACCENT)
+            .onClick(() => { this.safetyHistoryDetail = this.safetyHistoryDetail === s.id ? '' : s.id; })
+          if (this.safetyHistoryDetail === s.id) {
+            Text('完成时间 · ' + s.completedAt)
+            Text('主题版本 · ' + s.revision)
+            Text(s.summary).fontColor(MUTED)
+          }
+        }.width('100%').padding(10).alignItems(HorizontalAlign.Start).backgroundColor(TINT).borderRadius(10)
+      }, (s: SafetyHistoryEntry) => s.id + ':' + (this.safetyHistoryDetail === s.id).toString())
+      if (this.safetyHistoryCursor) {
+        Button('加载更早主题').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+          .onClick(() => { this.loadSafetyHistory(true); })
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
