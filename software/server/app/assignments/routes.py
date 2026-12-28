@@ -2,21 +2,64 @@
 import os
 
 import psycopg
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Header
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from .service import publish_task, cancel_task, revise_task, TaskDenied, TaskConflict, DashboardUnauthorized
 from ..plans.routes import _read_limited_body, _BodyTooLarge, _unique_object, _reject_constant
 import json
+from pydantic import BaseModel, ConfigDict, StrictInt
+from .tiers import list_tiers, save_tier
 
 router = APIRouter()
+
+
+class TierBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    expectedRevision: StrictInt
+    difficulty: StrictInt
+    targetMinutes: StrictInt
+    questionCount: StrictInt
+
+
+def _tier_operation(authorization, operation, *args):
+    parts = (authorization or "").split()
+    headers = {"Cache-Control": "no-store"}
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return JSONResponse({"detail": "unauthorized"}, 401, headers=headers)
+    try:
+        with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True, connect_timeout=2) as conn:
+            result = operation(conn, parts[1], *args)
+    except DashboardUnauthorized:
+        return JSONResponse({"detail": "unauthorized"}, 401, headers=headers)
+    except TaskDenied:
+        return JSONResponse({"detail": "forbidden"}, 403, headers=headers)
+    except TaskConflict:
+        return JSONResponse({"detail": "conflict"}, 409, headers=headers)
+    except ValueError:
+        return JSONResponse({"detail": "invalid request"}, 400, headers=headers)
+    except Exception:
+        return JSONResponse({"detail": "service unavailable"}, 503, headers=headers)
+    return JSONResponse(result, headers=headers)
+
+
+@router.get("/v1/teacher/classes/{class_id}/tiers")
+async def get_tiers(class_id: str, authorization: str | None = Header(default=None)):
+    return await run_in_threadpool(_tier_operation, authorization, list_tiers, class_id)
+
+
+@router.put("/v1/teacher/classes/{class_id}/tiers/{tier}")
+async def put_tier(class_id: str, tier: str, body: TierBody, authorization: str | None = Header(default=None)):
+    return await run_in_threadpool(_tier_operation, authorization, save_tier, class_id, tier,
+                                   body.expectedRevision, body.difficulty, body.targetMinutes, body.questionCount)
 
 
 def _publish(token, data):
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True, connect_timeout=2) as conn:
         return publish_task(conn, token, data["classId"], data["packId"], data["requestKey"],
-                            data.get("segmentIds"), data.get("childIds"), data.get("dueDate"))
+                            data.get("segmentIds"), data.get("childIds"), data.get("dueDate"),
+                            data.get("tier"), data.get("tierRevision"))
 
 
 @router.post("/v1/teacher/tasks")
@@ -29,7 +72,7 @@ async def post_task(request: Request):
         data = json.loads((await _read_limited_body(request)).decode("utf8"),
                           object_pairs_hook=_unique_object, parse_constant=_reject_constant)
         if (type(data) is not dict or not {"classId", "packId", "requestKey"} <= set(data)
-                or set(data) - {"classId", "packId", "requestKey", "segmentIds", "childIds", "dueDate"}):
+                or set(data) - {"classId", "packId", "requestKey", "segmentIds", "childIds", "dueDate", "tier", "tierRevision"}):
             raise ValueError()
         result = await run_in_threadpool(_publish, parts[1], data)
     except _BodyTooLarge:

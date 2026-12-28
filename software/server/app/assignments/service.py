@@ -36,11 +36,17 @@ def _validate_selection(class_id, pack_id, request_key, segment_ids, child_ids, 
         date.fromisoformat(due_date)
 
 
-def publish_task(conn, token, class_id, pack_id, request_key, segment_ids=None, child_ids=None, due_date=None):
+def publish_task(conn, token, class_id, pack_id, request_key, segment_ids=None, child_ids=None, due_date=None,
+                 tier=None, tier_revision=None):
     _validate_selection(class_id, pack_id, request_key, segment_ids, child_ids, due_date)
+    if (tier is not None or tier_revision is not None) and (tier not in ('basic', 'advanced', 'high')
+            or type(tier_revision) is not int or tier_revision < 1):
+        raise ValueError("invalid tier")
     fingerprint_data = [class_id, pack_id]
     if any(v is not None for v in (segment_ids, child_ids, due_date)):
         fingerprint_data.extend([segment_ids, child_ids, due_date])
+    if tier is not None:
+        fingerprint_data.extend([tier, tier_revision])
     fingerprint = hashlib.sha256(json.dumps(fingerprint_data, separators=(",", ":")).encode()).hexdigest()
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         principal = authenticate_session(conn, "teacher", token)
@@ -90,12 +96,23 @@ def publish_task(conn, token, class_id, pack_id, request_key, segment_ids=None, 
             recipients = [r for r in recipients if r["child_id"] in child_ids]
         if not recipients:
             raise TaskDenied()
+        policy = None
+        if tier is not None:
+            cur.execute("""SELECT difficulty,target_minutes,question_count,revision FROM class_task_tiers
+                WHERE class_id=%s AND tier=%s FOR SHARE""", (class_id, tier))
+            setting = cur.fetchone()
+            if not setting or setting['revision'] != tier_revision:
+                raise TaskConflict()
+            policy = {"tier": tier, "revision": tier_revision, "difficulty": setting['difficulty'],
+                      "targetMinutes": setting['target_minutes'], "questionCount": setting['question_count']}
         task = uuid.uuid4().hex
         cur.execute("INSERT INTO tasks(id,class_id) VALUES (%s,%s)", (task, class_id))
+        rules = {"segmentIds": selected, "completion": "all", "dueDate": due_date}
+        if policy is not None:
+            rules['tierPolicy'] = policy
         cur.execute("""INSERT INTO task_revisions(task_id,revision,class_id,author_teaching_id,pack_id,rules)
                        VALUES (%s,1,%s,%s,%s,%s)""",
-                    (task, class_id, teacher["id"], pack_id,
-                     Jsonb({"segmentIds": selected, "completion": "all", "dueDate": due_date})))
+                    (task, class_id, teacher["id"], pack_id, Jsonb(rules)))
         for recipient in recipients:
             assignment = uuid.uuid4().hex
             cur.execute("""INSERT INTO assignments
@@ -161,8 +178,9 @@ def revise_task(conn, token, task_id, expected_revision, pack_id, segment_ids, c
             raise TaskDenied()
         if task["cancelled_at"] is not None:
             raise TaskConflict()
-        cur.execute("SELECT max(revision) AS revision FROM task_revisions WHERE task_id=%s", (task_id,))
-        if cur.fetchone()["revision"] != expected_revision:
+        cur.execute("SELECT revision,rules FROM task_revisions WHERE task_id=%s ORDER BY revision DESC LIMIT 1", (task_id,))
+        previous_revision = cur.fetchone()
+        if previous_revision["revision"] != expected_revision:
             raise TaskConflict()
         cur.execute("""SELECT sp.manifest_key,p.manifest_bytes,p.manifest_sha256 FROM story_packs sp
             JOIN story_pack_publications p ON p.pack_id=sp.id WHERE sp.id=%s
@@ -194,9 +212,12 @@ def revise_task(conn, token, task_id, expected_revision, pack_id, segment_ids, c
             cur.execute("UPDATE deliveries SET status='cancelled' WHERE assignment_id=ANY(%s)", (pending,))
         revision = expected_revision + 1
         selected = [s for s in segments if s in segment_ids]
+        rules = {"segmentIds": selected, "completion": "all", "dueDate": due_date}
+        if 'tierPolicy' in previous_revision['rules']:
+            rules['tierPolicy'] = previous_revision['rules']['tierPolicy']
         cur.execute("""INSERT INTO task_revisions(task_id,revision,class_id,author_teaching_id,pack_id,rules)
             VALUES (%s,%s,%s,%s,%s,%s)""", (task_id, revision, task["class_id"], task["teacher_id"], pack_id,
-            Jsonb({"segmentIds": selected, "completion": "all", "dueDate": due_date})))
+            Jsonb(rules)))
         for recipient in recipients:
             assignment = uuid.uuid4().hex
             cur.execute("""INSERT INTO assignments(id,task_id,revision,pack_id,class_id,child_id,enrollment_id,feedback_grant_id)

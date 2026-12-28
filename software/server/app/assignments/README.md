@@ -6,6 +6,15 @@
 
 **验收目标**　教师查询不会包含学生家庭计划和自由阅读。
 
+## 分层目标
+
+当前任教教师可通过 `GET /v1/teacher/classes/{class_id}/tiers` 查看档位，
+通过 `PUT .../tiers/{basic|advanced|high}` 保存 `expectedRevision`、`difficulty`、
+`targetMinutes` 和 `questionCount`。新档位版本为 0，更新需匹配当前版本。
+发布任务可同时提交 `tier` 和 `tierRevision`，服务端保存当时的档位目标快照。
+后续修改档位不会改变已发布任务，任务修订保留原快照。目标值用于教学配置，
+实际阅读完成条件仍由所选页段决定。
+
 ## 任务发布
 
 教师通过 `POST /v1/teacher/tasks` 提交 classId、packId、requestKey，可选 childIds、segmentIds 和 dueDate（YYYY-MM-DD）。缺省选择有效授权学生和全书。服务端在事务中核对班级、出版许可、学生授权及片段；同一请求键重复提交相同内容返回原任务，内容变化返回冲突。截止日期随修订保存，完成条件为所选片段全部读完。

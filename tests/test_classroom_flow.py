@@ -32,6 +32,32 @@ class ClassroomFlowTests(unittest.TestCase):
         self.assertEqual(login.status_code, 200, login.text)
         return {"Authorization": "Bearer " + login.json()["token"]}
 
+    def test_class_tiers_are_independent_and_revision_scoped(self):
+        teacher = self.account("teacher", "teacher")
+        other = self.account("other", "teacher")
+        self.f.conn.execute("INSERT INTO teacher_qualifications(account_id) VALUES ('teacher')")
+        created = self.f.client.post("/v1/teacher/classes", headers=dict(teacher, **{"Idempotency-Key": "tiers1"}),
+                                    json={"name": "测试班"})
+        self.assertEqual(created.status_code, 200, created.text)
+        path = "/v1/teacher/classes/" + created.json()["classId"] + "/tiers"
+        self.assertEqual(self.f.client.get(path, headers=other).status_code, 403)
+        self.assertEqual(self.f.client.get(path, headers=teacher).json()["items"], [])
+        for tier, difficulty, minutes, count in [("basic", 1, 10, 1), ("advanced", 3, 20, 2), ("high", 5, 30, 3)]:
+            body = {"expectedRevision": 0, "difficulty": difficulty, "targetMinutes": minutes, "questionCount": count}
+            response = self.f.client.put(path + "/" + tier, headers=teacher, json=body)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["revision"], 1)
+            self.assertEqual(self.f.client.put(path + "/" + tier, headers=teacher, json=body).status_code, 409)
+        body = {"expectedRevision": 1, "difficulty": 2, "targetMinutes": 12, "questionCount": 0}
+        self.assertEqual(self.f.client.put(path + "/basic", headers=other, json=body).status_code, 403)
+        self.assertEqual(self.f.client.put(path + "/basic", headers=teacher, json=body).json()["revision"], 2)
+        self.assertEqual(self.f.client.put(path + "/basic", headers=teacher,
+                                          json={**body, "difficulty": 6}).status_code, 400)
+        self.assertEqual(self.f.client.put(path + "/unknown", headers=teacher, json=body).status_code, 400)
+        items = self.f.client.get(path, headers=teacher).json()["items"]
+        self.assertEqual([(i["tier"], i["revision"], i["difficulty"]) for i in items],
+                         [("basic", 2, 2), ("advanced", 1, 3), ("high", 1, 5)])
+
     def test_qualified_teacher_creates_class_and_rotates_invite(self):
         teacher = self.account("teacher", "teacher")
         headers = dict(teacher, **{"Idempotency-Key": "createclass1"})
@@ -140,8 +166,20 @@ class ClassroomFlowTests(unittest.TestCase):
         def publish(key):
             return self.f.client.post("/v1/teacher/tasks", headers=teacher,
                 json={"classId": classroom, "packId": pack, "requestKey": key})
-        first = publish("first")
+        tier_path = "/v1/teacher/classes/" + classroom + "/tiers/basic"
+        tier = {"expectedRevision": 0, "difficulty": 1, "targetMinutes": 10, "questionCount": 2}
+        self.assertEqual(self.f.client.put(tier_path, headers=teacher, json=tier).status_code, 200)
+        task_body = {"classId": classroom, "packId": pack, "requestKey": "first", "tier": "basic", "tierRevision": 1}
+        first = self.f.client.post("/v1/teacher/tasks", headers=teacher, json=task_body)
         self.assertEqual(first.status_code, 200, first.text)
+        policy = self.f.conn.execute("SELECT rules->'tierPolicy' FROM task_revisions WHERE task_id=%s",
+                                     (first.json()["taskId"],)).fetchone()[0]
+        self.assertEqual(policy["questionCount"], 2)
+        self.assertEqual(self.f.client.put(tier_path, headers=teacher,
+            json={**tier, "expectedRevision": 1, "questionCount": 3}).status_code, 200)
+        self.assertEqual(self.f.client.post("/v1/teacher/tasks", headers=teacher, json=task_body).json(), first.json())
+        self.assertEqual(self.f.client.post("/v1/teacher/tasks", headers=teacher,
+            json={**task_body, "requestKey": "stale"}).status_code, 409)
         leave = self.f.client.post("/v1/parent/enrollments/" + old + "/leave", headers=parent)
         self.assertEqual(leave.status_code, 200, leave.text)
         self.assertEqual(publish("afterleave").status_code, 403)

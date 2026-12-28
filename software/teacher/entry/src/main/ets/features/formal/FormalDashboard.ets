@@ -64,13 +64,27 @@ class PublishBody {
   classId: string = ''; packId: string = ''; requestKey: string = '';
   segmentIds: string[] = []; childIds: string[] = []; dueDate: string = '';
 }
+class TierPublishBody extends PublishBody { tier: string = ''; tierRevision: number = 0; }
 class ReviseBody {
   expectedRevision: number = 0; packId: string = ''; segmentIds: string[] = []; childIds: string[] = []; dueDate: string = '';
 }
 class PlanBody { pack_id: string = ''; segment_ids: string[] = []; start_date: string = ''; end_date: string = ''; }
+class TierSetting {
+  tier: string = ''; difficulty: number = 1; targetMinutes: number = 10; questionCount: number = 1; revision: number = 0;
+}
+class TierPage { items: TierSetting[] = []; }
+class TierBody { expectedRevision: number = 0; difficulty: number = 1; targetMinutes: number = 10; questionCount: number = 1; }
 
 @Component
 export struct FormalDashboard {
+  @State tiers: TierSetting[] = [];
+  @State tierIndex: number = 0;
+  @State tierDifficulty: string = '1';
+  @State tierMinutes: string = '10';
+  @State tierQuestions: string = '1';
+  @State tierLoadedClass: string = '';
+  @State taskTier: string = '';
+  private tierGeneration: number = 0;
   @StorageLink('besideForeground') @Watch('onVisibilityChanged') foreground: boolean = true;
   @State threads: DiscussionItem[] = [];
   @State messages: DiscussionMessage[] = [];
@@ -119,7 +133,7 @@ export struct FormalDashboard {
   private timer: number = -1;
 
   onVisibilityChanged(): void {
-    if (!this.foreground) { this.clearDiscussionCache(); }
+    if (!this.foreground) { this.clearDiscussionCache(); this.clearTiers(); }
     else if (this.signedIn && !this.busy) { this.reload(); }
   }
 
@@ -145,7 +159,7 @@ export struct FormalDashboard {
   }
   aboutToDisappear(): void {
     this.active = false; clearInterval(this.timer); this.token = ''; this.password = '';
-    this.clearDiscussionCache(); this.questionItems = [];
+    this.clearDiscussionCache(); this.clearTiers(); this.questionItems = [];
   }
 
   async request(path: string, method: http.RequestMethod, body: string = '', key: string = ''): Promise<string> {
@@ -159,7 +173,7 @@ export struct FormalDashboard {
       const result = await client.request(this.endpoint + path, options);
       if (result.responseCode !== 200 && result.responseCode !== 201) {
         if (result.responseCode === 401) {
-          this.token = ''; this.signedIn = false; this.data = new Dashboard(); this.clearDiscussionCache();
+          this.token = ''; this.signedIn = false; this.data = new Dashboard(); this.clearDiscussionCache(); this.clearTiers();
           try { await clearSession(this.role); } catch (e) { this.message = '安全存储清理失败'; }
         }
         if (result.responseCode === 403) { throw new Error('当前账号没有操作权限'); }
@@ -244,6 +258,56 @@ export struct FormalDashboard {
     } catch (e) { this.message = e instanceof Error ? e.message : '审批失败'; }
     finally { this.busy = false; }
   }
+  clearTiers(): void {
+    this.tierGeneration++; this.tiers = []; this.tierLoadedClass = ''; this.tierIndex = 0;
+    this.tierDifficulty = '1'; this.tierMinutes = '10'; this.tierQuestions = '1';
+  }
+  selectTier(index: number): void {
+    this.tierIndex = index;
+    const key = ['basic', 'advanced', 'high'][index];
+    const item = this.tiers.find((t: TierSetting) => t.tier === key);
+    this.tierDifficulty = (item ? item.difficulty : [1, 3, 5][index]).toString();
+    this.tierMinutes = (item ? item.targetMinutes : [10, 20, 30][index]).toString();
+    this.tierQuestions = (item ? item.questionCount : [1, 2, 3][index]).toString();
+  }
+  async loadTiers(): Promise<void> {
+    const classroom = this.data.classes[this.selected];
+    if (this.busy || !classroom) { return; }
+    this.clearTiers(); const generation = this.tierGeneration;
+    this.busy = true; this.message = '';
+    try {
+      const raw = await this.request('/v1/teacher/classes/' + encodeURIComponent(classroom.id) + '/tiers', http.RequestMethod.GET);
+      const result = JSON.parse(raw) as TierPage;
+      if (!Array.isArray(result.items)) { throw new Error('档位数据格式错误'); }
+      if (!this.active || !this.foreground || generation !== this.tierGeneration ||
+        this.data.classes[this.selected]?.id !== classroom.id) { return; }
+      this.tiers = result.items; this.tierLoadedClass = classroom.id; this.selectTier(0);
+    } catch (e) { this.message = e instanceof Error ? e.message : '加载档位失败'; }
+    finally { this.busy = false; }
+  }
+  validTier(): boolean {
+    if (!/^\d+$/.test(this.tierDifficulty) || !/^\d+$/.test(this.tierMinutes) || !/^\d+$/.test(this.tierQuestions)) { return false; }
+    const d = Number(this.tierDifficulty); const m = Number(this.tierMinutes); const q = Number(this.tierQuestions);
+    return d >= 1 && d <= 5 && m >= 1 && m <= 120 && q >= 0 && q <= 20;
+  }
+  async saveTier(): Promise<void> {
+    const classroom = this.data.classes[this.selected];
+    if (this.busy || !classroom || this.tierLoadedClass !== classroom.id || !this.validTier()) { return; }
+    const key = ['basic', 'advanced', 'high'][this.tierIndex];
+    const old = this.tiers.find((t: TierSetting) => t.tier === key);
+    const body = new TierBody(); body.expectedRevision = old ? old.revision : 0;
+    body.difficulty = Number(this.tierDifficulty); body.targetMinutes = Number(this.tierMinutes);
+    body.questionCount = Number(this.tierQuestions);
+    this.busy = true; this.message = ''; const generation = this.tierGeneration;
+    try {
+      const raw = await this.request('/v1/teacher/classes/' + encodeURIComponent(classroom.id) + '/tiers/' + key,
+        http.RequestMethod.PUT, JSON.stringify(body));
+      const result = JSON.parse(raw) as TierSetting;
+      if (!this.active || !this.foreground || generation !== this.tierGeneration) { return; }
+      this.tiers = this.tiers.filter((t: TierSetting) => t.tier !== key).concat([result]); this.message = '档位已保存';
+    } catch (e) { this.message = e instanceof Error ? e.message : '保存失败，请重新加载核对'; }
+    finally { this.busy = false; }
+  }
   async refresh(): Promise<void> {
     const raw = await this.request('/v1/app/' + this.role + '/dashboard', http.RequestMethod.GET);
     const next = JSON.parse(raw) as Dashboard;
@@ -262,6 +326,9 @@ export struct FormalDashboard {
         const i = next.classes.findIndex((c: Classroom) => c.id === oldId);
         if (i >= 0) { this.selected = i; }
       }
+    }
+    if (this.role === 'teacher' && this.tierLoadedClass && this.data.classes[this.selected]?.id !== this.tierLoadedClass) {
+      this.clearTiers();
     }
     this.packIndex = 0;
     if (oldPack) {
@@ -494,6 +561,7 @@ export struct FormalDashboard {
     this.requestKey = Date.now().toString() + '-' + Math.floor(Math.random() * 1000000).toString();
     if (this.role === 'teacher') {
       const classroom = this.data.classes[this.selected];
+      this.taskTier = ''; this.loadTiers();
       this.taskChildren = classroom.enrollments.filter((e: Enrollment) => e.status === 'active')
         .map((e: Enrollment) => e.childId);
       if (this.taskChildren.length === 0) { this.message = '班级暂无已授权孩子'; return; }
@@ -540,10 +608,22 @@ export struct FormalDashboard {
           body.segmentIds = this.taskSegments.slice(); body.childIds = this.taskChildren.slice(); body.dueDate = this.taskDue;
           await this.request('/v1/teacher/tasks/' + encodeURIComponent(this.editTaskId), http.RequestMethod.PATCH, JSON.stringify(body));
         } else {
-          const body = new PublishBody();
-          body.classId = this.data.classes[this.selected].id; body.packId = pack.id; body.requestKey = this.requestKey;
-          body.segmentIds = this.taskSegments.slice(); body.childIds = this.taskChildren.slice(); body.dueDate = this.taskDue;
-          await this.request('/v1/teacher/tasks', http.RequestMethod.POST, JSON.stringify(body));
+          if (this.taskTier) {
+            const setting = this.tiers.find((t: TierSetting) => t.tier === this.taskTier);
+            if (!setting || this.tierLoadedClass !== this.data.classes[this.selected].id) {
+              this.message = '请重新加载班级档位'; return;
+            }
+            const body = new TierPublishBody();
+            body.classId = this.data.classes[this.selected].id; body.packId = pack.id; body.requestKey = this.requestKey;
+            body.segmentIds = this.taskSegments.slice(); body.childIds = this.taskChildren.slice(); body.dueDate = this.taskDue;
+            body.tier = setting.tier; body.tierRevision = setting.revision;
+            await this.request('/v1/teacher/tasks', http.RequestMethod.POST, JSON.stringify(body));
+          } else {
+            const body = new PublishBody();
+            body.classId = this.data.classes[this.selected].id; body.packId = pack.id; body.requestKey = this.requestKey;
+            body.segmentIds = this.taskSegments.slice(); body.childIds = this.taskChildren.slice(); body.dueDate = this.taskDue;
+            await this.request('/v1/teacher/tasks', http.RequestMethod.POST, JSON.stringify(body));
+          }
         }
       } else {
         const body = new PlanBody();
@@ -669,7 +749,11 @@ export struct FormalDashboard {
       } else {
         ForEach(this.data.classes, (c: Classroom, i: number) => {
           Button(c.name).width('100%').backgroundColor(i === this.selected ? TINT : '#F3F6FA').fontColor(i === this.selected ? ACCENT : MUTED).border({ width: 1, color: i === this.selected ? '#76DA84' : '#F3F6FA' })
-            .enabled(!this.busy).onClick(() => { this.selected = i; this.confirm = false; this.editTaskId = ''; this.editRevision = 0; this.detailId = ''; this.inviteCode = ''; })
+            .enabled(!this.busy).onClick(() => {
+              this.selected = i; this.confirm = false; this.editTaskId = ''; this.editRevision = 0;
+              this.detailId = ''; this.inviteCode = ''; this.clearTiers();
+              if (this.tab === 5) { this.loadTiers(); }
+            })
         }, (c: Classroom, i: number) => c.id + ':' + (i === this.selected).toString())
         if (this.data.classes.length === 0) { Text('暂无任教班级') }
       }
@@ -720,6 +804,18 @@ export struct FormalDashboard {
             Text('截止日期（年-月-日）').fontSize(13)
             TextInput({ text: this.taskDue, placeholder: 'YYYY-MM-DD' }).enabled(!this.busy)
               .onChange((v: string) => { this.taskDue = v.trim(); })
+            if (!this.editTaskId) {
+              Text('任务档位（可选）').fontSize(13)
+              Button('不使用档位').enabled(!this.busy).backgroundColor(!this.taskTier ? ACCENT : TINT)
+                .onClick(() => { this.taskTier = ''; })
+              ForEach(this.tiers, (t: TierSetting) => {
+                Button((this.taskTier === t.tier ? '✓ ' : '') +
+                  (t.tier === 'basic' ? '基础' : t.tier === 'advanced' ? '进阶' : '高阶') +
+                  ' · ' + t.targetMinutes + ' 分钟 · ' + t.questionCount + ' 次互动')
+                  .enabled(!this.busy).backgroundColor(TINT).fontColor(ACCENT)
+                  .onClick(() => { this.taskTier = t.tier; })
+              }, (t: TierSetting) => t.tier + ':' + (this.taskTier === t.tier).toString())
+            }
             Text('完成条件 · 所选页段全部读完').fontSize(13).fontColor(MUTED)
           }
           Button('确认提交').borderRadius(22).backgroundColor(ACCENT).fontColor(Color.White).width('100%').enabled(!this.busy).onClick(() => { this.submit(); })
@@ -754,6 +850,36 @@ export struct FormalDashboard {
         }, (r: Recent) => r.id + ':' + r.finished.toString() + ':' + r.effectiveMs.toString())
       }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 })
     }
+  }
+  @Builder
+  TierSettings() {
+    Column({ space: 10 }) {
+      this.Title('分层任务配置')
+      if (!this.data.classes[this.selected]) { Text('请选择任教班级').fontColor(MUTED) }
+      else if (this.tierLoadedClass !== this.data.classes[this.selected].id) {
+        Button('加载档位').enabled(!this.busy).onClick(() => { this.loadTiers(); })
+      } else {
+        Row({ space: 6 }) {
+          ForEach(['基础', '进阶', '高阶'], (label: string, index: number) => {
+            Button(label).layoutWeight(1).backgroundColor(index === this.tierIndex ? ACCENT : MUTED)
+              .enabled(!this.busy).onClick(() => { this.selectTier(index); })
+          }, (label: string, index: number) => label + ':' + (index === this.tierIndex).toString())
+        }
+        Text('难度（1 至 5）').fontColor(MUTED)
+        TextInput({ text: this.tierDifficulty }).type(InputType.Number).enabled(!this.busy)
+          .onChange((v: string) => { this.tierDifficulty = v.trim(); })
+        Text('目标篇幅（分钟，1 至 120）').fontColor(MUTED)
+        TextInput({ text: this.tierMinutes }).type(InputType.Number).enabled(!this.busy)
+          .onChange((v: string) => { this.tierMinutes = v.trim(); })
+        Text('互动提问次数（0 至 20）').fontColor(MUTED)
+        TextInput({ text: this.tierQuestions }).type(InputType.Number).enabled(!this.busy)
+          .onChange((v: string) => { this.tierQuestions = v.trim(); })
+        Button('保存当前档位').backgroundColor(ACCENT).enabled(!this.busy && this.validTier())
+          .onClick(() => { this.saveTier(); })
+        Button('重新加载').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+          .onClick(() => { this.loadTiers(); })
+      }
+    }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22)
   }
   @Builder
   TeacherBoard() {
@@ -857,12 +983,15 @@ export struct FormalDashboard {
                   .onClick(() => { this.tab = 4; this.loadDiscussionNotifications(); })
                 Button('待答').backgroundColor(this.tab === 3 ? TINT : '#F3F6FA').fontColor(ACCENT)
                   .onClick(() => { this.tab = 3; this.loadQuestions(); })
+                Button('分层配置').backgroundColor(this.tab === 5 ? TINT : '#F3F6FA').fontColor(ACCENT)
+                  .enabled(!this.busy).onClick(() => { this.tab = 5; this.loadTiers(); })
               }
             }
             if (this.tab === 1) { this.Catalog() }
             else if (this.tab === 2 && this.role === 'teacher') { this.ClassManagement() }
             else if (this.tab === 3 && this.role === 'teacher') { this.QuestionInbox() }
             else if (this.tab === 4 && this.role === 'teacher') { this.DiscussionNotifications() }
+            else if (this.tab === 5 && this.role === 'teacher') { this.TierSettings() }
             else if (this.role === 'parent') { this.ParentReport() }
             else { this.TeacherBoard() }
           }
