@@ -1,6 +1,7 @@
 """Pull one authenticated device change page and commit it atomically."""
 
 import json
+import re
 
 from . import https_client as https
 
@@ -51,3 +52,23 @@ class ChangePullClient:
             raise https.ResponseValidationError("invalid snapshot acknowledgement") from error
         if result != {"cursor": cursor}:
             raise https.ResponseValidationError("invalid snapshot acknowledgement")
+
+    def acknowledge_reminder(self, reminder_id, outcome):
+        if (not isinstance(reminder_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", reminder_id)
+                or outcome not in ("played", "interrupted")):
+            raise ValueError("invalid reminder receipt")
+        headers = {"Authorization": "Bearer " + self.http._obtain_token(),
+                   "Accept": "application/json", "Content-Type": "application/json"}
+        endpoint = self.http.endpoint_url
+        try:
+            self.http.endpoint_url = endpoint.rsplit("/", 1)[0] + "/reminders/" + reminder_id + "/ack"
+            body = self.http._send(headers, json.dumps({"outcome": outcome}).encode("utf-8"))
+        finally:
+            self.http.endpoint_url = endpoint
+        try:
+            result = json.loads(body.decode("utf-8"), object_pairs_hook=https._unique_object)
+        except (ValueError, UnicodeError, RecursionError) as error:
+            raise https.ResponseValidationError("invalid reminder acknowledgement") from error
+        if result != {"id": reminder_id, "outcome": outcome}:
+            raise https.ResponseValidationError("invalid reminder acknowledgement")
+        return True

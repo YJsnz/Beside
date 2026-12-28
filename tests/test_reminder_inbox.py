@@ -13,7 +13,7 @@ class ReminderTests(unittest.TestCase):
         root = Path(self.tmp.name)
         self.replica = SyncReplica(root / "replica.db", scope="device")
         self.inbox = ReminderInbox(root / "receipts.db", self.replica, clock_ms=lambda: 100)
-        self.item = {"profileId": "child", "status": "pending", "dueAtMs": 50,
+        self.item = {"profileId": "child", "assignmentId": "assignment", "status": "pending", "dueAtMs": 50,
                      "expiresAtMs": 150, "audioId": "approved"}
         self.order = []
         self.acks = []
@@ -30,7 +30,7 @@ class ReminderTests(unittest.TestCase):
 
     def cycle(self, **overrides):
         callbacks = dict(reconcile=lambda: self.order.append("reconcile"),
-            sync_progress=lambda: self.order.append("progress"), authorize=lambda p, a: a == "approved",
+            sync_progress=lambda: self.order.append("progress"), authorize=lambda p, a, assignment: a == "approved",
             play=lambda audio: self.order.append(audio) or True,
             acknowledge=lambda key, outcome: self.acks.append((key, outcome)) or True)
         callbacks.update(overrides)

@@ -853,7 +853,7 @@
 | 2026-12-28 | R11-02 | Windows、K1 Mini Ubuntu 24.04.5、模拟发送端 | test_voice_share_queue.py 4 项通过，验证确认丢失后的同键去重、撤权和换人停止重试。队列仅在内存保留，服务端需独立鉴权与去重。 |
 | 2026-12-28 | READ-12 | Windows、K1 Mini Ubuntu 24.04.5、安装样包与模拟音频 | test_reader_runtime.py 3 项通过，验证全文、续读、换书保存、撤权停止及采集期间撤权不播放。宿主音频和权限服务仍需接入。 |
 | 2026-12-28 | R25-06 | Windows、K1 Mini Ubuntu 24.04.5、进程禁网与模拟 PCM | test_offline_cold_start.py 通过，三个独立进程验证开读、跳段保存、续读和重开，Python socket 调用为零。通过 SSH 测试，未拔网线或实播。 |
-| 2026-12-28 | R14-09 | Windows、K1 Mini Ubuntu 24.04.5、SQLite 与模拟播放 | test_reminder_inbox.py 4 项通过，验证同步失败、过期、完成、撤权不播放，回执重试与中断不重复播。服务端协议待联调。 |
+| 2026-12-28 | R14-09 | Windows、K1 Mini Ubuntu 24.04.5、SQLite 与模拟播放 | test_reminder_inbox.py 4 项通过，验证同步失败、过期、完成、撤权不播放，回执重试与中断不重复播。服务端协议待联调。 2026-12-29 补测 Windows、K1 Mini Ubuntu、隔离 PostgreSQL、HTTPS、ALSA null。补接设备运行循环，先同步授权及进度，空闲时核对孩子和分配。K1 经 SSH 隧道拉取快照、输出测试 PCM、回执并复拉去重通过。3 项门控及 4 项收件箱测试通过。实际本地 TTS 和扬声器未测。 |
 | 2026-12-28 | R21-02 | Windows、K1 Mini Ubuntu 24.04.5 | test_remaining_schedule.py 4 项通过，验证漏读重排、完成区间去重、每日容量和超额单列。分配结果为源时间区间。 |
 | 2026-12-28 | R22-02 | Windows、K1 Mini Ubuntu 24.04.5、模拟播放 | test_rest_advisory.py 2 项通过，验证达到上限、无许可不播、每日去重及音频失败后继续可用。有效时长由调用方提供。 |
 | 2026-12-28 | R12-03 | Windows、K1 Mini Ubuntu 24.04.5、模拟读取器 | test_voice_access.py 3 项通过，验证在线许可、过期、撤销和错声音拒绝。撤销后从普通声音同段继续，实际授权资源尚需接入。 |

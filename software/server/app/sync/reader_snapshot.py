@@ -138,7 +138,7 @@ def reader_snapshot(connection, token, cursor=None):
         for id_, assignment_id, profile_id, due, expiry, audio in reminders:
             if (assignment_id, profile_id) not in authorized_assignments:
                 continue
-            changes.append({"kind": "reminder", "id": id_, "value": {"profileId": profile_id,
+            changes.append({"kind": "reminder", "id": id_, "value": {"profileId": profile_id, "assignmentId": assignment_id,
                 "status": "pending", "dueAtMs": int(due.timestamp() * 1000),
                 "expiresAtMs": int(expiry.timestamp() * 1000), "audioId": audio}})
         if len(changes) > MAX_GRANTS:

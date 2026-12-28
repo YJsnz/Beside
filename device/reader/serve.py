@@ -46,6 +46,8 @@ from .sync.host_worker import HostSyncWorker
 from .sync.journaled_reader import JournaledReader
 from .sync.reading_journal import ReadingJournal
 from .sync.replica import SyncReplica
+from .sync.reminders import ReminderInbox
+from .sync.idle_reminders import IdleReminders
 
 
 def device_token():
@@ -256,6 +258,7 @@ def prepare_authorized_packs(settings, token_provider):
 
 def run_session(runtime, nfc, recognizer, monitor_factory, stop, *, child_id=None,
                 dynamic_client=None, follow_microphone=None, commands=None, speak_source=None,
+                idle_reminders=None,
                 on_status=lambda *_: None):
     """Own the reader loop. Only status codes, never questions or UIDs, leave it."""
     def announce_source(label, *, initial=False):
@@ -335,6 +338,9 @@ def run_session(runtime, nfc, recognizer, monitor_factory, stop, *, child_id=Non
                     raise
                 on_status("access", "revoked")
                 continue
+            if idle_reminders is not None and runtime.modes is None and runtime.source_label is None:
+                if idle_reminders.tick(runtime.child_id, idle=True):
+                    on_status("reminder", "processed")
             if not count:
                 stop.wait(.01)
     finally:
@@ -401,11 +407,48 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
             resolve_access=access.resolve_access, reader_factory=open_reader, pending_store=pending,
             answer_player_factory=answer_player, source_access=access)
         nfc = RetryingNfc(Pn532Reader(device=settings.i2c_device, addr=settings.i2c_address), on_status=on_status)
+        reminders = None
+        receipt_path = settings.state_dir / "reminder-receipts.sqlite3"
+        if settings.sync_interval_seconds is not None and tts is not None:
+            inbox = ReminderInbox(receipt_path, replica)
+            stack.callback(inbox.close)
+
+            def play_reminder(audio_id):
+                if audio_id != "task-unread":
+                    return False
+                play_source_prompt(tts, "有一项阅读任务还没有开始。", device=settings.audio_output,
+                                   output_factory=output_factory)
+                return True
+
+            reminders = IdleReminders(inbox, access,
+                lambda: bool(AuthorizedJournalView(journal, access).pending(1)), play_reminder)
+
         if settings.sync_interval_seconds is not None:
             sync_stop = threading.Event()
-            worker = HostSyncWorker(lambda: upload_reading_batch(settings,
-                device_token),
-                interval=settings.sync_interval_seconds, on_status=on_status)
+
+            def sync_once():
+                if reminders is not None:
+                    reminders.begin_sync()
+                result = upload_reading_batch(settings, device_token)
+                if receipt_path.exists():
+                    receipt_inbox = ReminderInbox(receipt_path, replica)
+                    try:
+                        client = ChangePullClient(settings.api_url, device_token)
+
+                        def acknowledge(id_, outcome):
+                            try:
+                                return client.acknowledge_reminder(id_, outcome)
+                            except Exception:
+                                return False
+
+                        receipt_inbox.flush(acknowledge)
+                    finally:
+                        receipt_inbox.close()
+                if reminders is not None and result[1] == 0:
+                    reminders.sync_completed()
+                return result
+
+            worker = HostSyncWorker(sync_once, interval=settings.sync_interval_seconds, on_status=on_status)
             thread = threading.Thread(target=worker.run, args=(sync_stop,), name="reader-sync", daemon=True)
             thread.start()
             def stop_sync():
@@ -414,6 +457,7 @@ def run(settings, replica, stop, *, commands=None, on_status=lambda *_: None):
             stack.callback(stop_sync)
         run_session(runtime, nfc, recognizer, monitor_factory, stop, child_id=settings.child_id,
             dynamic_client=dynamic, follow_microphone=AlsaStreamingInput(settings.audio_input),
+            idle_reminders=reminders,
             speak_source=(lambda text: play_source_prompt(tts, text, device=settings.audio_output,
                            output_factory=output_factory)) if tts is not None else None,
             commands=commands, on_status=on_status)
