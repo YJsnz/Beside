@@ -49,13 +49,13 @@ def grants(conn, token, child):
     _id(child)
     with conn.transaction(), conn.cursor() as cur:
         guardian, family = _guardian(conn, cur, token, child)
-        cur.execute("""SELECT m.id,a.role FROM family_members m JOIN child_access a
+        cur.execute("""SELECT m.id,a.role,m.account_id FROM family_members m JOIN child_access a
             ON a.member_id=m.id AND a.family_id=m.family_id JOIN accounts u ON u.id=m.account_id
             WHERE a.child_id=%s AND m.family_id=%s AND m.ended_at IS NULL AND u.disabled_at IS NULL
             ORDER BY m.id""", (child, family))
         members = cur.fetchall()
         items = []
-        for member, role in members:
+        for member, role, account in members:
             for purpose in PURPOSES:
                 cur.execute("""SELECT id FROM family_voice_grants WHERE child_id=%s AND recipient_id=%s
                     AND purpose=%s AND revoked_at IS NULL""", (child, member, purpose))
@@ -67,7 +67,7 @@ def grants(conn, token, child):
                         gid = row[0]
                     except PermissionError:
                         pass
-                items.append({"memberId": member, "role": role, "purpose": purpose, "grantId": gid})
+                items.append({"memberId": member, "accountId": account, "role": role, "purpose": purpose, "grantId": gid})
         return {"items": items}
 
 
@@ -157,6 +157,25 @@ def inbox(conn, token, child):
                 continue
             items.append({"id": sid, "sessionId": session, "purpose": purpose, "createdAt": created.isoformat()})
         return {"items": items}
+
+
+def receiving_children(conn, token):
+    """List only children for whom this member has a live receiving grant."""
+    with conn.transaction(), conn.cursor() as cur:
+        account = _principal(conn, cur, "parent", token)
+        cur.execute("""SELECT g.child_id,c.nickname,g.id FROM family_voice_grants g
+            JOIN children c ON c.id=g.child_id JOIN family_members m ON m.id=g.recipient_id
+            WHERE m.account_id=%s AND m.ended_at IS NULL AND g.revoked_at IS NULL
+            ORDER BY g.child_id,g.id""", (account,))
+        rows = cur.fetchall()
+        result = {}
+        for child, nickname, grant in rows:
+            try:
+                _valid(cur, child, grant)
+            except PermissionError:
+                continue
+            result[child] = {"id": child, "nickname": nickname}
+        return {"items": list(result.values())}
 
 
 def audio(conn, token, child, sid):

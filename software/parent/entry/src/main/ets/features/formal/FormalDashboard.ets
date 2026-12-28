@@ -192,6 +192,13 @@ class PracticeReport {
 class PracticeReports { items: PracticeReport[] = []; }
 class ClipConsentBody { segmentId: string = ''; }
 class ClipConsentResult { id: string = ''; maxSeconds: number = 10; }
+class FamilyVoiceGrant { memberId: string = ''; accountId: string = ''; role: string = ''; purpose: string = ''; grantId: string | null = null; }
+class FamilyVoiceGrants { items: FamilyVoiceGrant[] = []; }
+class FamilyVoiceShare { id: string = ''; sessionId: string = ''; purpose: string = ''; createdAt: string = ''; }
+class FamilyVoiceShares { items: FamilyVoiceShare[] = []; }
+class FamilyVoicePermission { enabled: boolean = false; }
+class VoiceChild { id: string = ''; nickname: string = ''; }
+class VoiceChildren { items: VoiceChild[] = []; }
 class Dashboard {
   application: string = ''; weekStart: string = ''; accountId: string = ''; children: Child[] = [];
   classes: Classroom[] = []; packs: Pack[] = [];
@@ -483,6 +490,13 @@ export struct FormalDashboard {
   private voiceRequest: string = '';
   private voiceGeneration: number = 0;
   private practiceAudio: PracticeAudio = new PracticeAudio();
+  @State familyVoiceGrants: FamilyVoiceGrant[] = [];
+  @State familyVoiceShares: FamilyVoiceShare[] = [];
+  @State familyVoiceManage: boolean = false;
+  @State familyVoiceChildren: VoiceChild[] = [];
+  @State familyVoiceChild: string = '';
+  private familyVoiceGeneration: number = 0;
+  private familyVoicePlaying: boolean = false;
   @State recommendationBooks: RecommendationBook[] = [];
   @State suggestions: Suggestion[] = [];
   @State recommendationStart: string = '';
@@ -522,6 +536,7 @@ export struct FormalDashboard {
       if (this.foreground && this.signedIn && !this.busy && !this.confirm && !this.cancelPlanId && !this.editPlanId && !this.weeklyRecordId && !this.practiceId && !this.voiceTarget) {
         if (this.tab === 11) { this.loadPractice(); }
         else if (this.tab === 12) { this.loadPracticeReports(); }
+        else if (this.tab === 13) { if (!this.familyVoicePlaying) { this.loadFamilyVoice(); } }
         else { this.reload(); }
       }
     }, 15000);
@@ -1086,6 +1101,87 @@ export struct FormalDashboard {
   clearPractice(): void {
     this.practiceGeneration++; this.practices = []; this.practiceId = ''; this.practiceSegments = [];
     this.clearPracticeReports();
+    this.clearFamilyVoice();
+  }
+
+  clearFamilyVoice(): void {
+    this.familyVoiceGeneration++;
+    if (this.familyVoicePlaying) { this.practiceAudio.cancel(); }
+    this.familyVoicePlaying = false; this.familyVoiceGrants = []; this.familyVoiceShares = []; this.familyVoiceManage = false;
+    this.familyVoiceChildren = []; this.familyVoiceChild = '';
+  }
+
+  familyVoicePath(child: string): string {
+    return '/v1/children/' + encodeURIComponent(child) + '/family-voice';
+  }
+
+  async loadFamilyVoice(): Promise<void> {
+    const child = this.data.children[this.selected];
+    if (this.busy || this.familyVoicePlaying) { return; }
+    const generation = this.familyVoiceGeneration;
+    this.busy = true; this.message = '';
+    try {
+      const childrenRaw = await this.request('/v1/app/parent/family-voice/children', http.RequestMethod.GET);
+      const children = (JSON.parse(childrenRaw) as VoiceChildren).items;
+      if (!this.foreground || generation !== this.familyVoiceGeneration) { return; }
+      this.familyVoiceChildren = children;
+      if (!this.familyVoiceChild || (this.familyVoiceChild !== child?.id &&
+        !children.some((c: VoiceChild) => c.id === this.familyVoiceChild))) {
+        this.familyVoiceChild = child ? child.id : (children.length ? children[0].id : '');
+      }
+      if (!this.familyVoiceChild) {
+        this.familyVoiceShares = []; this.familyVoiceGrants = []; this.familyVoiceManage = false; return;
+      }
+      const base = this.familyVoicePath(this.familyVoiceChild);
+      const raw = await this.request(base + '/shares', http.RequestMethod.GET);
+      const shares = JSON.parse(raw) as FamilyVoiceShares;
+      let grants = new FamilyVoiceGrants();
+      let manage = false;
+      try {
+        grants = JSON.parse(await this.request(base + '/grants', http.RequestMethod.GET)) as FamilyVoiceGrants;
+        manage = true;
+      } catch (e) { /* 接收成员可以收听自己的消息，只有监护人可管理许可。 */ }
+      if (!this.foreground || generation !== this.familyVoiceGeneration) { return; }
+      this.familyVoiceShares = shares.items; this.familyVoiceGrants = grants.items; this.familyVoiceManage = manage;
+    } catch (e) {
+      if (generation === this.familyVoiceGeneration) { this.familyVoiceShares = []; this.familyVoiceGrants = [];
+        this.familyVoiceManage = false; this.message = '家庭语音加载失败或授权已变更'; }
+    } finally { this.busy = false; }
+  }
+
+  async setFamilyVoiceGrant(item: FamilyVoiceGrant): Promise<void> {
+    const child = this.familyVoiceChild;
+    if (!child || this.busy || !this.familyVoiceManage) { return; }
+    const body = new FamilyVoicePermission(); body.enabled = !item.grantId;
+    this.busy = true; this.message = '';
+    try {
+      await this.request(this.familyVoicePath(child) + '/grants/' + encodeURIComponent(item.memberId) +
+        '/' + encodeURIComponent(item.purpose), http.RequestMethod.PUT, JSON.stringify(body));
+      this.message = body.enabled ? '已单独授权' : '已撤回并清除对应语音';
+    } catch (e) { this.message = '授权更新失败'; }
+    finally { this.busy = false; }
+    await this.loadFamilyVoice();
+  }
+
+  async playFamilyVoice(item: FamilyVoiceShare): Promise<void> {
+    const child = this.familyVoiceChild;
+    if (!child || this.busy || this.familyVoicePlaying) { return; }
+    const generation = this.familyVoiceGeneration;
+    this.busy = true; this.familyVoicePlaying = true;
+    try {
+      const data = await this.practiceBinary(this.familyVoicePath(child) + '/shares/' +
+        encodeURIComponent(item.id) + '/audio', http.RequestMethod.GET);
+      if (data && this.foreground && generation === this.familyVoiceGeneration && this.tab === 13) {
+        await this.practiceAudio.play(data);
+      }
+    } catch (e) {
+      if (generation === this.familyVoiceGeneration) { this.message = '语音不可播放或授权已撤回'; }
+    } finally { this.busy = false; this.familyVoicePlaying = false; }
+  }
+
+  selectVoiceChild(id: string): void {
+    if (this.busy || this.familyVoiceChild === id) { return; }
+    this.clearFamilyVoice(); this.familyVoiceChild = id; this.loadFamilyVoice();
   }
 
   clearPracticeReports(): void {
@@ -2186,6 +2282,48 @@ export struct FormalDashboard {
     }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(22).shadow({ radius: 10, color: '#12649847', offsetY: 4 })
   }
   @Builder
+  FamilyVoiceView() {
+    Column({ space: 10 }) {
+      this.Title('家庭语音分享')
+      Button('刷新家庭语音').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+        .onClick(() => { this.loadFamilyVoice(); })
+      if (this.data.children[this.selected]) {
+        Button('当前档案 · ' + this.data.children[this.selected].nickname).enabled(!this.busy)
+          .backgroundColor(this.familyVoiceChild === this.data.children[this.selected].id ? TINT : '#F3F6FA')
+          .fontColor(ACCENT).onClick(() => { this.selectVoiceChild(this.data.children[this.selected].id); })
+      }
+      ForEach(this.familyVoiceChildren, (child: VoiceChild) => {
+        if (child.id !== this.data.children[this.selected]?.id) {
+          Button('获准档案 · ' + child.nickname).enabled(!this.busy)
+            .backgroundColor(this.familyVoiceChild === child.id ? TINT : '#F3F6FA').fontColor(ACCENT)
+            .onClick(() => { this.selectVoiceChild(child.id); });
+        }
+      }, (child: VoiceChild) => child.id + ':' + (this.familyVoiceChild === child.id).toString())
+      Text('仅显示当前账号获准接收的语音。阅读感受与问题分别授权。').fontColor(MUTED)
+      if (this.familyVoiceShares.length === 0) { Text('暂无获准的家庭语音').fontColor(MUTED) }
+      ForEach(this.familyVoiceShares, (item: FamilyVoiceShare) => {
+        Column({ space: 8 }) {
+          Text(item.purpose === 'family_voice' ? '阅读感受' : '阅读问题').fontWeight(FontWeight.Bold).fontColor(INK)
+          Text(item.createdAt).fontColor(MUTED)
+          Button('播放家庭语音').backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy)
+            .onClick(() => { this.playFamilyVoice(item); })
+        }.width('100%').padding(12).backgroundColor('#F3F6FA').borderRadius(16)
+      }, (item: FamilyVoiceShare) => item.id)
+      if (this.familyVoiceManage) {
+        this.Title('接收许可')
+        ForEach(this.familyVoiceGrants, (item: FamilyVoiceGrant) => {
+          Column({ space: 8 }) {
+            Text((item.role === 'guardian' ? '监护人' : '陪伴成员') + ' · ' +
+              item.accountId + ' · ' + (item.purpose === 'family_voice' ? '阅读感受' : '阅读问题'))
+              .fontColor(INK)
+            Button(item.grantId ? '撤回此项许可' : '单独允许接收').backgroundColor(TINT).fontColor(ACCENT)
+              .enabled(!this.busy).onClick(() => { this.setFamilyVoiceGrant(item); })
+          }.width('100%').padding(10).backgroundColor('#F3F6FA').borderRadius(12)
+        }, (item: FamilyVoiceGrant) => item.memberId + ':' + item.purpose + ':' + (item.grantId || ''))
+      }
+    }.width('100%').padding(16).backgroundColor(Color.White).borderRadius(22)
+  }
+  @Builder
   PracticeReportsView() {
     Column({ space: 10 }) {
       this.Title('朗读摘要与语音鼓励')
@@ -2967,6 +3105,8 @@ export struct FormalDashboard {
                 .enabled(!this.busy).onClick(() => { this.tab = 11; this.loadPractice(); })
               Button('朗读摘要与语音鼓励').backgroundColor(this.tab === 12 ? TINT : '#F3F6FA').fontColor(ACCENT)
                 .enabled(!this.busy && !this.voiceTarget).onClick(() => { this.tab = 12; this.loadPracticeReports(); })
+              Button('家庭语音分享').backgroundColor(this.tab === 13 ? TINT : '#F3F6FA').fontColor(ACCENT)
+                .enabled(!this.busy && !this.voiceTarget).onClick(() => { this.tab = 13; this.loadFamilyVoice(); })
             }
             if (this.tab === 1) { this.Catalog() }
             else if (this.tab === 2 && this.role === 'parent') { this.DevicePairing() }
@@ -2980,6 +3120,7 @@ export struct FormalDashboard {
             else if (this.tab === 10) { this.NotificationInbox() }
             else if (this.tab === 11 && this.role === 'parent') { this.TaskPracticeView() }
             else if (this.tab === 12 && this.role === 'parent') { this.PracticeReportsView() }
+            else if (this.tab === 13 && this.role === 'parent') { this.FamilyVoiceView() }
             else if (this.role === 'parent') { this.ParentReport() }
             else { this.TeacherBoard() }
           }

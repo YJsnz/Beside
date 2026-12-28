@@ -11,6 +11,14 @@ from ..questions.answer_routes import _token, _error, HEADERS
 router = APIRouter()
 
 
+@router.get("/v1/app/parent/family-voice/children")
+async def receiving_children(request: Request):
+    try:
+        return JSONResponse(await run_in_threadpool(_run, voice.receiving_children, _token(request)), headers=HEADERS)
+    except Exception as exc:
+        return _error(exc)
+
+
 @router.get("/v1/children/{child}/family-voice/grants")
 async def grants(child: str, request: Request):
     try:

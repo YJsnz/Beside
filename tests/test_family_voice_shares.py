@@ -72,6 +72,10 @@ class VoiceShareTests(unittest.TestCase):
                     grant = client.put(root+"/grants/n/family_voice", headers=auth("A"), json={"enabled":True})
                     self.assertEqual(grant.status_code, 200, grant.text)
                     gid = grant.json()["grantId"]
+                    children_path = "/v1/app/parent/family-voice/children"
+                    self.assertEqual(client.get(children_path, headers=auth("B")).json()["items"],
+                                     [{"id":"child","nickname":"孩子"}])
+                    self.assertEqual(client.get(children_path, headers=auth("C")).json()["items"], [])
                     self.assertEqual(client.get(path+"/grants", headers=dev).json()["items"],
                                      [{"id":gid,"purpose":"family_voice"}])
                     upload = path+"/grants/"+gid+"/sessions/session/shares/action"
