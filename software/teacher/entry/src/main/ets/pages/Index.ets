@@ -1,8 +1,10 @@
 import { DemoAction, DemoState, TeacherService } from '../services/TeacherService';
+import { FormalDashboard } from '../features/formal/FormalDashboard';
 
 @Entry
 @Component
 struct Index {
+  @State formal: boolean = false;
   @State snapshot: DemoState = new DemoState();
   @State selected: string = '池塘纸船';
   @State screen: string = 'board';
@@ -292,6 +294,9 @@ struct Index {
   }
 
   build() {
+    if (this.formal) {
+      FormalDashboard({ role: 'teacher', onClose: () => { this.formal = false; } })
+    } else {
     Stack() {
       Column() {
         Row() {
@@ -300,6 +305,8 @@ struct Index {
             Text(this.local ? '本地模拟 · 教师工作台' : (this.connected ? '班级通道已连接' : '班级通道未连接'))
               .fontSize(12).fontColor('#697688')
           }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+          Button('正式账号').fontSize(14).backgroundColor('#F3ECFD').fontColor('#7044B9')
+            .onClick(() => { this.formal = true; })
           Button('设置').fontSize(14).backgroundColor('#F3ECFD').fontColor('#7044B9')
             .onClick(() => { this.screen = this.screen === 'settings' ? 'board' : 'settings'; })
         }.width('100%').padding(16).backgroundColor('#F3ECFD').borderRadius(16)
@@ -342,5 +349,6 @@ struct Index {
         }.width('86%').constraintSize({ maxWidth: 420 }).padding(20).backgroundColor('#FFFFFF').borderRadius(20)
       }
     }.width('100%').height('100%').backgroundColor('#F1F3F5')
+    }
   }
 }

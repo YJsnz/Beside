@@ -1,0 +1,296 @@
+import { http } from '@kit.NetworkKit';
+function validEndpoint(url: string): boolean {
+  return /^https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?$/.test(url) ||
+    /^http:\/\/(127\.0\.0\.1|localhost)(:[0-9]+)?$/.test(url);
+}
+
+class LoginBody { auth_subject: string = ''; password: string = ''; }
+class LoginResult { token: string = ''; }
+class Recent { id: string = ''; bookId: string = ''; startedAt: string = ''; finished: boolean = false; effectiveMs: number = 0; }
+class Plan { id: string = ''; packId: string = ''; startDate: string = ''; endDate: string = ''; }
+class Child {
+  id: string = ''; nickname: string = ''; daysMs: number[] = []; questions: number = 0;
+  recent: Recent[] = []; plans: Plan[] = [];
+}
+class Task { id: string = ''; revision: number = 0; total: number = 0; completed: number = 0; reading: number = 0; }
+class Classroom { id: string = ''; name: string = ''; tasks: Task[] = []; }
+class Pack { id: string = ''; title: string = ''; segmentIds: string[] = []; }
+class Dashboard {
+  application: string = ''; weekStart: string = ''; children: Child[] = [];
+  classes: Classroom[] = []; packs: Pack[] = [];
+}
+class PublishBody { classId: string = ''; packId: string = ''; requestKey: string = ''; }
+class PlanBody { pack_id: string = ''; segment_ids: string[] = []; start_date: string = ''; end_date: string = ''; }
+
+@Component
+export struct FormalDashboard {
+  @Prop role: string = 'parent';
+  onClose: () => void = () => {};
+  @State address: string = 'http://127.0.0.1:8000';
+  @State username: string = '';
+  @State password: string = '';
+  @State signedIn: boolean = false;
+  @State busy: boolean = false;
+  @State message: string = '';
+  @State data: Dashboard = new Dashboard();
+  @State selected: number = 0;
+  @State packIndex: number = 0;
+  @State tab: number = 0;
+  @State confirm: boolean = false;
+  private token: string = '';
+  private endpoint: string = '';
+  private requestKey: string = '';
+  private active: boolean = true;
+  private timer: number = -1;
+
+  aboutToAppear(): void {
+    this.active = true;
+    this.timer = setInterval(() => { if (this.signedIn && !this.busy && !this.confirm) { this.reload(); } }, 15000);
+  }
+  aboutToDisappear(): void {
+    this.active = false; clearInterval(this.timer); this.token = ''; this.password = '';
+  }
+
+  async request(path: string, method: http.RequestMethod, body: string = '', key: string = ''): Promise<string> {
+    const client = http.createHttp();
+    try {
+      const options: http.HttpRequestOptions = {
+        method: method, connectTimeout: 5000, readTimeout: 10000,
+        header: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + this.token, 'Idempotency-Key': key },
+        extraData: body
+      };
+      const result = await client.request(this.endpoint + path, options);
+      if (result.responseCode !== 200 && result.responseCode !== 201) {
+        if (result.responseCode === 401) { this.token = ''; this.signedIn = false; this.data = new Dashboard(); }
+        if (result.responseCode === 403) { throw new Error('当前账号没有操作权限'); }
+        if (result.responseCode === 409) { throw new Error('请求冲突，请刷新后重试'); }
+        throw new Error(result.responseCode === 401 ? '登录失效或账号密码错误' : '服务请求失败，请检查网络与服务');
+      }
+      if (typeof result.result !== 'string') { throw new Error('服务响应格式错误'); }
+      return result.result;
+    } finally { client.destroy(); }
+  }
+  async refresh(): Promise<void> {
+    const raw = await this.request('/v1/app/' + this.role + '/dashboard', http.RequestMethod.GET);
+    const next = JSON.parse(raw) as Dashboard;
+    if (next.application !== this.role || !Array.isArray(next.children) ||
+      !Array.isArray(next.classes) || !Array.isArray(next.packs)) { throw new Error('看板数据格式错误'); }
+    if (!this.active) { return; }
+    const oldId = this.role === 'parent' ? this.data.children[this.selected]?.id : this.data.classes[this.selected]?.id;
+    this.data = next;
+    this.selected = 0;
+    if (oldId) {
+      if (this.role === 'parent') {
+        const i = next.children.findIndex((c: Child) => c.id === oldId);
+        if (i >= 0) { this.selected = i; }
+      } else {
+        const i = next.classes.findIndex((c: Classroom) => c.id === oldId);
+        if (i >= 0) { this.selected = i; }
+      }
+    }
+    this.packIndex = 0;
+  }
+  async login(): Promise<void> {
+    if (this.busy) { return; }
+    if (!validEndpoint(this.address) || !this.username.trim() || !this.password) {
+      this.message = '请输入 HTTPS 或本机地址、账号和密码'; return;
+    }
+    this.busy = true; this.message = ''; this.endpoint = this.address; this.token = '';
+    const body = new LoginBody();
+    body.auth_subject = this.username.trim(); body.password = this.password;
+    try {
+      const raw = await this.request('/v1/auth/' + this.role + '/login', http.RequestMethod.POST, JSON.stringify(body));
+      const result = JSON.parse(raw) as LoginResult;
+      if (!result.token) { throw new Error('登录响应格式错误'); }
+      this.token = result.token;
+      await this.refresh();
+      if (this.active) { this.signedIn = true; }
+    } catch (e) { this.token = ''; this.message = e instanceof Error ? e.message : '登录失败'; }
+    finally { this.password = ''; this.busy = false; }
+  }
+  async reload(): Promise<void> {
+    if (this.busy) { return; }
+    this.busy = true; this.message = '';
+    try { await this.refresh(); }
+    catch (e) { this.message = e instanceof Error ? e.message : '刷新失败'; }
+    finally { this.busy = false; }
+  }
+  async logout(): Promise<void> {
+    if (this.busy) { return; }
+    this.busy = true;
+    try { await this.request('/v1/auth/' + this.role + '/logout', http.RequestMethod.POST); this.message = '已退出'; }
+    catch (e) { this.message = '本机已退出，服务端注销未确认'; }
+    finally {
+      this.token = ''; this.password = ''; this.signedIn = false; this.data = new Dashboard();
+      this.selected = 0; this.tab = 0; this.confirm = false; this.requestKey = ''; this.busy = false;
+    }
+  }
+  prepare(): void {
+    if (!this.data.packs[this.packIndex]) { this.message = '请选择已发布的绘本'; return; }
+    if (this.role === 'parent' && !this.data.children[this.selected]) { return; }
+    if (this.role === 'teacher' && !this.data.classes[this.selected]) { return; }
+    this.requestKey = Date.now().toString() + '-' + Math.floor(Math.random() * 1000000).toString();
+    this.confirm = true;
+  }
+  async submit(): Promise<void> {
+    if (this.busy || !this.confirm) { return; }
+    this.busy = true; this.message = '';
+    const pack = this.data.packs[this.packIndex];
+    try {
+      if (this.role === 'teacher') {
+        const body = new PublishBody();
+        body.classId = this.data.classes[this.selected].id; body.packId = pack.id; body.requestKey = this.requestKey;
+        await this.request('/v1/teacher/tasks', http.RequestMethod.POST, JSON.stringify(body));
+      } else {
+        const body = new PlanBody();
+        body.pack_id = pack.id; body.segment_ids = pack.segmentIds;
+        body.start_date = new Date().toISOString().slice(0, 10); body.end_date = body.start_date;
+        await this.request('/v1/children/' + this.data.children[this.selected].id + '/family-plans',
+          http.RequestMethod.POST, JSON.stringify(body), this.requestKey);
+      }
+      this.confirm = false; this.requestKey = '';
+      this.tab = 0;
+      const success = this.role === 'teacher' ? '任务已发布' : '今日家庭计划已创建';
+      try { await this.refresh(); this.message = success; }
+      catch (e) { this.message = success + '，看板刷新失败，请稍后刷新'; }
+    } catch (e) { this.message = e instanceof Error ? e.message : '操作失败，可重试同一请求'; }
+    finally { this.busy = false; }
+  }
+  @Builder
+  Title(text: string) {
+    Text(text).fontSize(19).fontWeight(FontWeight.Bold).fontColor('#182431').width('100%')
+  }
+  @Builder
+  Login() {
+    Column({ space: 12 }) {
+      this.Title(this.role === 'parent' ? '家长账号登录' : '教师账号登录')
+      Text('连接正式服务后查看授权数据。密码和令牌仅在本次运行期间使用。')
+        .fontSize(14).fontColor('#667587')
+      TextInput({ text: this.address, placeholder: '服务地址' }).onChange((v: string) => { this.address = v.trim(); })
+      TextInput({ text: this.username, placeholder: '账号' }).onChange((v: string) => { this.username = v; })
+      TextInput({ text: this.password, placeholder: '密码' }).type(InputType.Password)
+        .onChange((v: string) => { this.password = v; })
+      Button('登录').width('100%').enabled(!this.busy).onClick(() => { this.login(); })
+    }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(16)
+  }
+  @Builder
+  Selector() {
+    Column({ space: 8 }) {
+      this.Title(this.role === 'parent' ? '选择孩子' : '选择班级')
+      if (this.role === 'parent') {
+        ForEach(this.data.children, (c: Child, i: number) => {
+          Button(c.nickname).width('100%').backgroundColor(i === this.selected ? '#ED6F21' : '#667587')
+            .enabled(!this.busy).onClick(() => { this.selected = i; this.confirm = false; })
+        }, (c: Child) => c.id)
+        if (this.data.children.length === 0) { Text('暂无授权孩子') }
+      } else {
+        ForEach(this.data.classes, (c: Classroom, i: number) => {
+          Button(c.name).width('100%').backgroundColor(i === this.selected ? '#7A4FD4' : '#667587')
+            .enabled(!this.busy).onClick(() => { this.selected = i; this.confirm = false; })
+        }, (c: Classroom) => c.id)
+        if (this.data.classes.length === 0) { Text('暂无任教班级') }
+      }
+    }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(16)
+  }
+  @Builder
+  Catalog() {
+    Column({ space: 10 }) {
+      this.Title('已发布绘本')
+      if (this.data.packs.length === 0) { Text('暂无可用的公开绘本') }
+      ForEach(this.data.packs, (p: Pack, i: number) => {
+        Button((i === this.packIndex ? '✓ ' : '') + p.title).width('100%')
+          .backgroundColor(i === this.packIndex ? '#7A4FD4' : '#667587')
+          .enabled(!this.busy).onClick(() => { this.packIndex = i; this.confirm = false; })
+      }, (p: Pack) => p.id)
+      if (this.data.packs.length > 0) {
+        if (!this.confirm) {
+          Button(this.role === 'parent' ? '创建今日家庭计划' : '发布班级任务').width('100%')
+            .enabled(this.role === 'parent' ? this.data.children.length > 0 : this.data.classes.length > 0)
+            .onClick(() => { this.prepare(); })
+        } else {
+          Text(this.role === 'parent' ? '为所选孩子创建今日全书计划？' : '向所选班级的有效授权成员发布全书任务？')
+          Button('确认提交').width('100%').enabled(!this.busy).onClick(() => { this.submit(); })
+          Button('取消').width('100%').enabled(!this.busy).onClick(() => { this.confirm = false; })
+        }
+      }
+    }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(16)
+  }
+  @Builder
+  ParentReport() {
+    if (this.data.children[this.selected]) {
+      Column({ space: 10 }) {
+        this.Title('本周阅读报告')
+        Text('周起始 ' + this.data.weekStart).fontSize(13).fontColor('#667587')
+        Row() {
+          ForEach(this.data.children[this.selected].daysMs, (ms: number, i: number) => {
+            Column({ space: 4 }) {
+              Text(Math.floor(ms / 60000) + '分').fontSize(10)
+              Text(['一','二','三','四','五','六','日'][i]).fontSize(12)
+            }.layoutWeight(1)
+          }, (ms: number, i: number) => i.toString())
+        }
+        Text('提问 ' + this.data.children[this.selected].questions + ' 次')
+        this.Title('家庭计划')
+        ForEach(this.data.children[this.selected].plans, (p: Plan) => {
+          Text(p.packId + ' · ' + p.startDate + ' 至 ' + p.endDate).fontSize(14)
+        }, (p: Plan) => p.id)
+        this.Title('最近阅读')
+        ForEach(this.data.children[this.selected].recent, (r: Recent) => {
+          Text(r.bookId + ' · ' + Math.floor(r.effectiveMs / 1000) + ' 秒 · ' +
+            (r.finished ? '已完成' : '未完成')).fontSize(14)
+        }, (r: Recent) => r.id)
+      }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(16)
+    }
+  }
+  @Builder
+  TeacherBoard() {
+    if (this.data.classes[this.selected]) {
+      Column({ space: 10 }) {
+        this.Title('班级任务看板')
+        ForEach(this.data.classes[this.selected].tasks, (t: Task) => {
+          Column({ space: 5 }) {
+            Text('任务 ' + t.id + ' · 第 ' + t.revision + ' 版').fontSize(12)
+            Text('已完成 ' + t.completed + ' / ' + t.total + ' · 阅读中 ' + t.reading)
+            Progress({ value: t.completed, total: Math.max(1, t.total) }).color('#7A4FD4')
+          }.width('100%').padding(10).backgroundColor('#F3ECFD').borderRadius(10)
+        }, (t: Task) => t.id + ':' + t.revision)
+        if (this.data.classes[this.selected].tasks.length === 0) { Text('暂无已授权的任务统计') }
+      }.padding(16).width('100%').backgroundColor(Color.White).borderRadius(16)
+    }
+  }
+  build() {
+    Column() {
+      Row() {
+        Text(this.role === 'parent' ? '家长 · 正式服务' : '教师 · 正式服务')
+          .fontSize(20).fontWeight(FontWeight.Bold).layoutWeight(1)
+        Button('返回').enabled(!this.busy).onClick(async () => {
+          if (this.signedIn) { await this.logout(); }
+          this.onClose();
+        })
+      }.padding(16).width('100%').backgroundColor(Color.White)
+      Scroll() {
+        Column({ space: 12 }) {
+          if (this.message) { Text(this.message).fontSize(14).fontColor('#9C5018').width('100%') }
+          if (!this.signedIn) { this.Login() }
+          else {
+            Row({ space: 8 }) {
+              Button('刷新').enabled(!this.busy).onClick(() => { this.reload(); })
+              Button('退出登录').enabled(!this.busy).onClick(() => { this.logout(); })
+            }
+            this.Selector()
+            Row({ space: 8 }) {
+              Button('阅读看板').backgroundColor(this.tab === 0 ? '#7A4FD4' : '#667587')
+                .onClick(() => { this.tab = 0; this.confirm = false; })
+              Button(this.role === 'parent' ? '绘本库' : '发布任务')
+                .backgroundColor(this.tab === 1 ? '#7A4FD4' : '#667587')
+                .onClick(() => { this.tab = 1; })
+            }
+            if (this.tab === 1) { this.Catalog() }
+            else if (this.role === 'parent') { this.ParentReport() }
+            else { this.TeacherBoard() }
+          }
+        }.width('100%').padding(14)
+      }.layoutWeight(1).align(Alignment.TopStart)
+    }.width('100%').height('100%').backgroundColor('#F1F3F5')
+  }
+}

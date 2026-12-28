@@ -1,5 +1,6 @@
 import { DemoState, initialState, simulate, BOOKS, VERSIONS, validEndpoint, copyState } from '../features/demo/DemoState';
 import { requestState } from '../features/demo/DemoService';
+import { FormalDashboard } from '../features/formal/FormalDashboard';
 
 const ORANGE: string = '#ED6F21';
 const INK: string = '#182431';
@@ -9,6 +10,7 @@ const BG: string = '#F1F3F5';
 @Entry
 @Component
 struct Index {
+  @State formal: boolean = false;
   @State page: number = 0;
   @State state: DemoState = initialState();
   @State remote: boolean = false;
@@ -131,6 +133,8 @@ struct Index {
         Text(this.remote ? '联调数据' : '模拟数据').fontSize(12).fontColor('#B25E09')
           .backgroundColor('#FFF3E0').borderRadius(12).padding(6)
         Blank()
+        Button('正式账号').fontSize(13).backgroundColor('#FDF1E7').fontColor(ORANGE)
+          .onClick(() => { this.formal = true; })
         Button('连接设置').fontSize(13).fontColor(ORANGE).backgroundColor('#FDF1E7')
           .onClick(() => { this.settings = true; this.message = ''; })
       }.width('100%')
@@ -278,6 +282,9 @@ struct Index {
     }.width('100%').padding(16).backgroundColor(Color.White).borderRadius(16)
   }
   build() {
+    if (this.formal) {
+      FormalDashboard({ role: 'parent', onClose: () => { this.formal = false; } })
+    } else {
     Column() {
       Row() {
         Text('Beside · 家长端').fontSize(20).fontWeight(FontWeight.Bold).fontColor(INK).layoutWeight(1)
@@ -304,5 +311,6 @@ struct Index {
         }, (label: string) => label)
       }.width('100%').backgroundColor(Color.White)
     }.width('100%').height('100%').backgroundColor(BG)
+    }
   }
 }

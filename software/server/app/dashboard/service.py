@@ -71,8 +71,18 @@ def dashboard(conn, application, token, now=None):
                 recent = [{"id": i, "bookId": b, "startedAt": t.isoformat(),
                            "finished": bool(end), "effectiveMs": int(ms or 0)}
                           for i, b, t, end, ms in cur.fetchall()]
+                cur.execute("""
+                    SELECT p.id,r.pack_id,r.start_date,r.end_date
+                    FROM family_plans p JOIN family_plan_revisions r ON r.family_plan_id=p.id
+                    WHERE p.child_id=%s AND p.status='active'
+                      AND r.revision=(SELECT max(v.revision) FROM family_plan_revisions v
+                                      WHERE v.family_plan_id=p.id)
+                    ORDER BY r.created_at DESC LIMIT 20
+                """, (child_id,))
+                plans = [{"id": i, "packId": p, "startDate": a.isoformat(), "endDate": b.isoformat()}
+                         for i, p, a, b in cur.fetchall()]
                 result["children"].append({"id": child_id, "nickname": nickname,
-                    "daysMs": days, "questions": questions, "recent": recent})
+                    "daysMs": days, "questions": questions, "recent": recent, "plans": plans})
         else:
             cur.execute("""
                 SELECT c.id,c.name FROM classrooms c JOIN teaching t ON t.class_id=c.id
