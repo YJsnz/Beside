@@ -24,12 +24,18 @@ class Task {
   id: string = ''; packId: string = ''; revision: number = 0; total: number = 0; completed: number = 0;
   reading: number = 0; segmentIds: string[] = []; dueDate: string = ''; cancelled: boolean = false; students: StudentProgress[] = [];
 }
-class Classroom { id: string = ''; name: string = ''; tasks: Task[] = []; enrollments: Enrollment[] = []; }
+class Teaching { id: string = ''; accountId: string = ''; role: string = ''; }
+class TeacherInvitation { id: string = ''; className: string = ''; }
+class TeacherInviteBody { accountId: string = ''; }
+class Classroom {
+  id: string = ''; name: string = ''; tasks: Task[] = []; enrollments: Enrollment[] = [];
+  isLead: boolean = false; teachers: Teaching[] = [];
+}
 class Segment { id: string = ''; page: number = 0; text: string = ''; }
 class Pack { id: string = ''; title: string = ''; segmentIds: string[] = []; segments: Segment[] = []; }
 class Dashboard {
-  application: string = ''; weekStart: string = ''; children: Child[] = [];
-  classes: Classroom[] = []; packs: Pack[] = [];
+  application: string = ''; weekStart: string = ''; accountId: string = ''; children: Child[] = [];
+  classes: Classroom[] = []; packs: Pack[] = []; teacherInvitations: TeacherInvitation[] = [];
 }
 class PublishBody {
   classId: string = ''; packId: string = ''; requestKey: string = '';
@@ -56,6 +62,8 @@ export struct FormalDashboard {
   @State detailId: string = '';
   @State cancelId: string = '';
   @State className: string = '';
+  @State teacherAccount: string = '';
+  @State endTeachingId: string = '';
   @State inviteCode: string = '';
   @State inviteClassId: string = '';
   @State taskSegments: string[] = [];
@@ -130,6 +138,30 @@ export struct FormalDashboard {
       this.inviteClassId = classroom.id;
       this.message = '班码有效期 ' + result.validHours + ' 小时，旧班码已停用';
     } catch (e) { this.message = e instanceof Error ? e.message : '生成班码失败'; }
+    finally { this.busy = false; }
+  }
+
+  async teachingAction(action: string, id: string = ''): Promise<void> {
+    const classroom = this.data.classes[this.selected];
+    if (this.busy || (action !== 'accept' && !classroom)) { return; }
+    if (action === 'invite' && !this.teacherAccount.trim()) { this.message = '请输入教师账号编号'; return; }
+    this.busy = true; this.message = '';
+    try {
+      if (action === 'accept') {
+        await this.request('/v1/teacher/invitations/' + encodeURIComponent(id) + '/accept', http.RequestMethod.POST);
+      } else if (action === 'invite') {
+        const body = new TeacherInviteBody(); body.accountId = this.teacherAccount.trim();
+        await this.request('/v1/teacher/classes/' + encodeURIComponent(classroom.id) + '/teachers/invite',
+          http.RequestMethod.POST, JSON.stringify(body));
+        this.teacherAccount = '';
+      } else if (action === 'end' && this.endTeachingId === id) {
+        await this.request('/v1/teacher/classes/' + encodeURIComponent(classroom.id) + '/teachers/' +
+          encodeURIComponent(id) + '/end', http.RequestMethod.POST);
+        this.endTeachingId = '';
+      } else { return; }
+      try { await this.refresh(); this.message = action === 'invite' ? '邀请已发送' : '任教关系已更新'; }
+      catch (e) { this.message = '操作已完成，请刷新'; }
+    } catch (e) { this.message = e instanceof Error ? e.message : '操作失败'; }
     finally { this.busy = false; }
   }
 
@@ -308,16 +340,38 @@ export struct FormalDashboard {
   ClassManagement() {
     Column({ space: 10 }) {
       this.Title('班级管理')
+      Text('我的教师账号编号 · ' + this.data.accountId).fontSize(13).fontColor(MUTED)
       TextInput({ text: this.className, placeholder: '班级名称' }).enabled(!this.busy)
         .onChange((v: string) => { if (v !== this.className) { this.className = v; this.classRequestKey = ''; } })
       Button('创建班级').backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy)
         .onClick(() => { this.createClassroom(); })
+      ForEach(this.data.teacherInvitations || [], (invite: TeacherInvitation) => {
+        Text('任课邀请 · ' + invite.className)
+        Button('接受邀请').enabled(!this.busy).onClick(() => { this.teachingAction('accept', invite.id); })
+      }, (invite: TeacherInvitation) => invite.id)
       if (this.data.classes[this.selected]) {
         Text('当前班级 · ' + this.data.classes[this.selected].name).fontSize(15)
         Button('生成 24 小时班码').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
           .onClick(() => { this.createInvite(); })
         if (this.inviteCode && this.inviteClassId === this.data.classes[this.selected].id) {
           Text('班码 ' + this.inviteCode).fontSize(22).fontWeight(FontWeight.Bold)
+        }
+        if (this.data.classes[this.selected].isLead) {
+          this.Title('任课教师')
+          TextInput({ text: this.teacherAccount, placeholder: '教师账号编号' })
+            .onChange((v: string) => { this.teacherAccount = v; })
+          Button('邀请任课教师').enabled(!this.busy).onClick(() => { this.teachingAction('invite'); })
+          ForEach(this.data.classes[this.selected].teachers, (t: Teaching) => {
+            Text(t.accountId + (t.role === 'lead' ? ' · 班主任' : ' · 任课教师'))
+            if (t.role === 'teacher') {
+              if (this.endTeachingId === t.id) {
+                Button('确认结束任教').enabled(!this.busy).onClick(() => { this.teachingAction('end', t.id); })
+                Button('取消').onClick(() => { this.endTeachingId = ''; })
+              } else {
+                Button('结束任教').enabled(!this.busy).onClick(() => { this.endTeachingId = t.id; })
+              }
+            }
+          }, (t: Teaching) => t.id + ':' + this.endTeachingId)
         }
         this.Title('入班申请与名册')
         ForEach(this.data.classes[this.selected].enrollments, (e: Enrollment) => {

@@ -170,3 +170,83 @@ def leave_class(conn, token, enrollment_id):
         cur.execute("UPDATE class_grants SET revoked_at=now() WHERE enrollment_id=%s AND revoked_at IS NULL",
                     (enrollment_id,))
         return "ended"
+
+
+def _lead(cur, account, class_id):
+    cur.execute("SELECT id FROM classrooms WHERE id=%s FOR UPDATE", (class_id,))
+    if not cur.fetchone():
+        raise ClassDenied()
+    cur.execute("""SELECT id FROM teaching WHERE class_id=%s AND account_id=%s
+                   AND role='lead' AND ended_at IS NULL FOR SHARE""", (class_id, account))
+    row = cur.fetchone()
+    if not row:
+        raise ClassDenied()
+    return row[0]
+
+
+def invite_teacher(conn, token, class_id, recipient):
+    if not isinstance(recipient, str) or not 1 <= len(recipient) <= 128:
+        raise ValueError("invalid recipient")
+    with conn.transaction(), conn.cursor() as cur:
+        account = _principal(conn, cur, "teacher", token)
+        issuer = _lead(cur, account, class_id)
+        require_teacher_qualification(cur, recipient, ClassDenied)
+        cur.execute("SELECT 1 FROM teaching WHERE class_id=%s AND account_id=%s AND ended_at IS NULL",
+                    (class_id, recipient))
+        if cur.fetchone():
+            raise ClassConflict()
+        cur.execute("""UPDATE class_teacher_invitations SET revoked_at=now()
+                       WHERE class_id=%s AND recipient_id=%s AND accepted_at IS NULL
+                         AND revoked_at IS NULL AND expires_at<=now()""", (class_id, recipient))
+        cur.execute("""SELECT id FROM class_teacher_invitations WHERE class_id=%s AND recipient_id=%s
+                       AND accepted_at IS NULL AND revoked_at IS NULL""", (class_id, recipient))
+        existing = cur.fetchone()
+        if existing:
+            return existing[0]
+        invitation = uuid.uuid4().hex
+        cur.execute("""INSERT INTO class_teacher_invitations(id,class_id,issuer_id,recipient_id)
+                       VALUES (%s,%s,%s,%s)""", (invitation, class_id, issuer, recipient))
+        return invitation
+
+
+def accept_teacher(conn, token, invitation):
+    with conn.transaction(), conn.cursor() as cur:
+        account = _principal(conn, cur, "teacher", token)
+        require_teacher_qualification(cur, account, ClassDenied)
+        cur.execute("SELECT class_id FROM class_teacher_invitations WHERE id=%s AND recipient_id=%s",
+                    (invitation, account))
+        row = cur.fetchone()
+        if not row:
+            raise ClassDenied()
+        class_id = row[0]
+        cur.execute("SELECT id FROM classrooms WHERE id=%s FOR UPDATE", (class_id,))
+        cur.execute("""SELECT i.accepted_at,i.revoked_at,i.expires_at>now(),t.ended_at
+                       FROM class_teacher_invitations i JOIN teaching t ON t.id=i.issuer_id
+                       WHERE i.id=%s AND i.recipient_id=%s FOR UPDATE OF i FOR SHARE OF t""",
+                    (invitation, account))
+        accepted, revoked, valid, issuer_ended = cur.fetchone()
+        cur.execute("""SELECT id FROM teaching WHERE class_id=%s AND account_id=%s AND ended_at IS NULL""",
+                    (class_id, account))
+        current = cur.fetchone()
+        if accepted and current:
+            return class_id
+        if accepted or revoked or not valid or issuer_ended or current:
+            raise ClassConflict()
+        cur.execute("""INSERT INTO teaching(id,account_id,class_id,role) VALUES (%s,%s,%s,'teacher')""",
+                    (uuid.uuid4().hex, account, class_id))
+        cur.execute("UPDATE class_teacher_invitations SET accepted_at=now() WHERE id=%s", (invitation,))
+        return class_id
+
+
+def end_teaching(conn, token, class_id, teaching_id):
+    with conn.transaction(), conn.cursor() as cur:
+        account = _principal(conn, cur, "teacher", token)
+        _lead(cur, account, class_id)
+        cur.execute("""SELECT role,ended_at FROM teaching WHERE id=%s AND class_id=%s FOR UPDATE""",
+                    (teaching_id, class_id))
+        row = cur.fetchone()
+        if not row or row[0] != 'teacher':
+            raise ClassDenied()
+        if row[1] is None:
+            cur.execute("UPDATE teaching SET ended_at=now() WHERE id=%s", (teaching_id,))
+        return "ended"

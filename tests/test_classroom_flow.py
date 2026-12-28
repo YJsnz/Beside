@@ -396,3 +396,35 @@ class ClassroomFlowTests(unittest.TestCase):
         self.assertTrue(board.json()["classes"][0]["tasks"][0]["cancelled"])
         self.assertEqual(self.f.conn.execute("SELECT count(*) FROM assignments WHERE task_id=%s",
                                               (task_id,)).fetchone()[0], 1)
+
+    def test_teacher_invitation_and_departure(self):
+        lead = self.account("lead", "teacher")
+        teacher = self.account("assistant", "teacher")
+        stranger = self.account("stranger", "teacher")
+        self.f.conn.execute("INSERT INTO teacher_qualifications(account_id) VALUES ('lead'),('assistant')")
+        classroom = self.f.client.post("/v1/teacher/classes",
+            headers=dict(lead, **{"Idempotency-Key": "classinvite"}), json={"name": "测试班"}).json()["classId"]
+        path = "/v1/teacher/classes/" + classroom + "/teachers/invite"
+        self.assertEqual(self.f.client.post(path, headers=stranger, json={"accountId": "assistant"}).status_code, 403)
+        self.assertEqual(self.f.client.post(path, headers=lead, json={"accountId": "stranger"}).status_code, 403)
+        invite = self.f.client.post(path, headers=lead, json={"accountId": "assistant"})
+        self.assertEqual(invite.status_code, 200, invite.text)
+        invitation = invite.json()["invitationId"]
+        self.assertEqual(self.f.client.post(path, headers=lead, json={"accountId": "assistant"}).json(), invite.json())
+        dashboard = lambda h: self.f.client.get("/v1/app/teacher/dashboard", headers=h).json()
+        self.assertEqual(dashboard(teacher)["classes"], [])
+        self.assertEqual(dashboard(teacher)["teacherInvitations"][0]["id"], invitation)
+        accept = "/v1/teacher/invitations/" + invitation + "/accept"
+        self.assertEqual(self.f.client.post(accept, headers=stranger).status_code, 403)
+        self.assertEqual(self.f.client.post(accept, headers=teacher).status_code, 200)
+        self.assertEqual(self.f.client.post(accept, headers=teacher).status_code, 200)
+        self.assertEqual(dashboard(teacher)["classes"][0]["id"], classroom)
+        self.assertFalse(dashboard(teacher)["classes"][0]["isLead"])
+        roster = dashboard(lead)["classes"][0]["teachers"]
+        teaching = next(t["id"] for t in roster if t["accountId"] == "assistant")
+        end = "/v1/teacher/classes/" + classroom + "/teachers/" + teaching + "/end"
+        self.assertEqual(self.f.client.post(end, headers=teacher).status_code, 403)
+        self.assertEqual(self.f.client.post(end, headers=lead).status_code, 200)
+        self.assertEqual(dashboard(teacher)["classes"], [])
+        self.assertEqual(self.f.client.post(accept, headers=teacher).status_code, 409)
+        self.assertEqual(self.f.client.post(end, headers=lead).status_code, 200)

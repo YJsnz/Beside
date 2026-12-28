@@ -153,7 +153,22 @@ def dashboard(conn, application, token, now=None):
                 WHERE t.account_id=%s AND t.ended_at IS NULL ORDER BY c.id LIMIT 100
             """, (principal.account_id,))
             classes = cur.fetchall()
+            cur.execute("""SELECT i.id,c.name FROM class_teacher_invitations i
+                JOIN classrooms c ON c.id=i.class_id JOIN teaching t ON t.id=i.issuer_id
+                JOIN teacher_qualifications q ON q.account_id=i.recipient_id AND q.revoked_at IS NULL
+                WHERE i.recipient_id=%s AND i.accepted_at IS NULL AND i.revoked_at IS NULL
+                  AND i.expires_at>now() AND t.ended_at IS NULL ORDER BY i.id LIMIT 100""", (principal.account_id,))
+            result["accountId"] = principal.account_id
+            result["teacherInvitations"] = [{"id": i, "className": name} for i, name in cur.fetchall()]
             for class_id, name in classes:
+                cur.execute("""SELECT role='lead' FROM teaching WHERE class_id=%s AND account_id=%s
+                    AND ended_at IS NULL""", (class_id, principal.account_id))
+                is_lead = cur.fetchone()[0]
+                teachers = []
+                if is_lead:
+                    cur.execute("""SELECT id,account_id,role FROM teaching WHERE class_id=%s
+                        AND ended_at IS NULL ORDER BY role,id""", (class_id,))
+                    teachers = [{"id": i, "accountId": a, "role": r} for i, a, r in cur.fetchall()]
                 cur.execute("""
                     SELECT v.task_id,v.revision,r.pack_id,r.rules,count(*),count(*) FILTER (WHERE v.status='completed'),
                            count(*) FILTER (WHERE v.status='reading')
@@ -211,5 +226,6 @@ def dashboard(conn, application, token, now=None):
                         AND t.account_id=%s AND t.ended_at IS NULL AND (e.status='active' OR t.role='lead'))
                     ORDER BY e.id""", (class_id, principal.account_id))
                 enrollments = [{"id": i, "nickname": n, "status": s, "childId": child} for i, n, s, child in cur.fetchall()]
-                result["classes"].append({"id": class_id, "name": name, "tasks": tasks, "enrollments": enrollments})
+                result["classes"].append({"id": class_id, "name": name, "tasks": tasks, "enrollments": enrollments,
+                                          "isLead": is_lead, "teachers": teachers})
         return result

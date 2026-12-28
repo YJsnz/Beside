@@ -14,3 +14,5 @@
 `POST /v1/parent/enrollments` 提交孩子、班码和授权用途。班主任通过
 `POST /v1/teacher/enrollments/{id}/decision` 审批。家长通过
 `POST /v1/parent/enrollments/{id}/leave` 退出并撤销本次授权。再次申请生成新的关系和授权。
+
+班主任可通过 `POST /v1/teacher/classes/{id}/teachers/invite` 邀请已核验教师账号。受邀教师通过 `POST /v1/teacher/invitations/{id}/accept` 接受后获得本班权限。邀请七天有效。班主任通过 `POST /v1/teacher/classes/{id}/teachers/{teaching_id}/end` 结束任教，旧邀请不能恢复权限。

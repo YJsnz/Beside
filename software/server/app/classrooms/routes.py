@@ -89,3 +89,32 @@ async def leave_class(enrollment_id: str, authorization: str | None = Header(def
         return {"status": service.leave_class(conn, token, enrollment_id)}
     status, content = await run_in_threadpool(_run, authorization, operation)
     return JSONResponse(content, status, headers={"Cache-Control": "no-store"})
+
+
+class TeacherInviteBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    accountId: str
+
+
+@router.post("/v1/teacher/classes/{class_id}/teachers/invite")
+async def invite_teacher(class_id: str, body: TeacherInviteBody, authorization: str | None = Header(default=None)):
+    def operation(conn, token):
+        return {"invitationId": service.invite_teacher(conn, token, class_id, body.accountId)}
+    status, content = await run_in_threadpool(_run, authorization, operation)
+    return JSONResponse(content, status, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/v1/teacher/invitations/{invitation_id}/accept")
+async def accept_teacher(invitation_id: str, authorization: str | None = Header(default=None)):
+    def operation(conn, token):
+        return {"classId": service.accept_teacher(conn, token, invitation_id)}
+    status, content = await run_in_threadpool(_run, authorization, operation)
+    return JSONResponse(content, status, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/v1/teacher/classes/{class_id}/teachers/{teaching_id}/end")
+async def end_teacher(class_id: str, teaching_id: str, authorization: str | None = Header(default=None)):
+    def operation(conn, token):
+        return {"status": service.end_teaching(conn, token, class_id, teaching_id)}
+    status, content = await run_in_threadpool(_run, authorization, operation)
+    return JSONResponse(content, status, headers={"Cache-Control": "no-store"})
