@@ -1540,6 +1540,10 @@ export struct FormalDashboard {
               if (this.role === 'teacher') {
                 Button('班级管理').backgroundColor(this.tab === 2 ? TINT : '#F3F6FA').fontColor(ACCENT)
                   .onClick(() => { this.tab = 2; this.clearGrouping(); this.confirm = false; this.editTaskId = ''; this.editRevision = 0; })
+              }
+            }
+            if (this.role === 'teacher') {
+              Row({ space: 8 }) {
                 Button('留言通知 ' + this.unreadCount.toString()).backgroundColor(this.tab === 4 ? TINT : '#F3F6FA').fontColor(ACCENT)
                   .onClick(() => { this.clearGrouping(); this.tab = 4; this.loadDiscussionNotifications(); })
                 Button('待答').backgroundColor(this.tab === 3 ? TINT : '#F3F6FA').fontColor(ACCENT)

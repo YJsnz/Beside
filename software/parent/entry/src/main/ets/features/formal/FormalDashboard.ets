@@ -3302,10 +3302,10 @@ export struct FormalDashboard {
               if (this.role === 'parent') {
                 Button('家庭设备').backgroundColor(this.tab === 2 ? TINT : '#F3F6FA').fontColor(ACCENT)
                   .onClick(() => { this.tab = 2; })
-                Button('待答').backgroundColor(this.tab === 3 ? TINT : '#F3F6FA').fontColor(ACCENT)
-                  .onClick(() => { this.tab = 3; this.loadQuestions(); })
               }
             }
+            Button('待答').backgroundColor(this.tab === 3 ? TINT : '#F3F6FA').fontColor(ACCENT)
+              .onClick(() => { this.tab = 3; this.loadQuestions(); })
             Button('家校留言').backgroundColor(this.tab === 4 ? TINT : '#F3F6FA').fontColor(ACCENT)
               .onClick(() => { this.tab = 4; this.loadDiscussions(); })
             if (this.role === 'parent') {
