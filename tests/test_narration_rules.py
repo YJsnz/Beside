@@ -52,7 +52,7 @@ class NarrationRulesTests(unittest.TestCase):
                 c.execute("INSERT INTO enrollments VALUES ('en','child','class','active')")
                 c.execute("INSERT INTO class_grants(id,enrollment_id,child_id,class_id,purpose,given_by) VALUES ('g','en','child','class','task_feedback','teacher')")
                 c.execute("INSERT INTO tasks(id,class_id) VALUES ('task','class')")
-                c.execute("INSERT INTO task_revisions(task_id,revision,class_id,author_teaching_id,pack_id,rules) VALUES ('task',1,'class','teach','basic','{}')")
+                c.execute("INSERT INTO task_revisions(task_id,revision,class_id,author_teaching_id,pack_id,rules) VALUES ('task',1,'class','teach','basic','{\"segmentIds\":[\"s1\"]}')")
                 c.execute("""INSERT INTO assignments(id,task_id,revision,pack_id,class_id,child_id,enrollment_id,feedback_grant_id)
                     VALUES ('a','task',1,'basic','class','child','en','g')""")
                 import sys
@@ -109,6 +109,24 @@ class NarrationRulesTests(unittest.TestCase):
         c.execute("UPDATE assignments SET status='reading' WHERE id='a'")
         self.assertFalse(permits_pack(c, "profile", "detail"))
         self.assertEqual(client.get("/v1/packs/detail/manifest?profile_id=profile", headers=headers).status_code, 404)
+        c.execute("INSERT INTO family_members(id,family_id,account_id) VALUES ('guardian','f','teacher')")
+        c.execute("INSERT INTO child_access VALUES ('guardian','child','f','guardian')")
+        c.execute("""INSERT INTO class_grants(id,enrollment_id,child_id,class_id,purpose,given_by)
+            VALUES ('old-share','en','child','class','question_text','teacher')""")
+        snapshot = reader_snapshot(c, token)
+        grant = next(x["value"] for x in snapshot["changes"] if x["kind"] == "grant" and x["id"] == "a")
+        self.assertEqual(grant["teacherGrantId"], "old-share")
+        c.execute("UPDATE class_grants SET revoked_at=now() WHERE id='old-share'")
+        c.execute("""INSERT INTO class_grants(id,enrollment_id,child_id,class_id,purpose,given_by)
+            VALUES ('new-share','en','child','class','question_text','teacher')""")
+        for event, consent, shared in (("old-question", "old-share", False), ("new-question", "new-share", True)):
+            response = client.post("/v1/questions", headers=headers, json={"source_event_id": event,
+                "profile_id": "profile", "pack_id": "basic", "segment_id": "s1", "question_text": "为什么？",
+                "assignment_id": "a", "teacher_grant_id": consent})
+            self.assertEqual(response.status_code, 200, response.text)
+            count = c.execute("""SELECT count(*) FROM question_teacher_deliveries d JOIN question_requests q
+                ON q.id=d.question_id WHERE q.source_event_id=%s""", (event,)).fetchone()[0]
+            self.assertEqual(count, int(shared))
         c.execute("UPDATE assignments SET status='completed' WHERE id='a'")
         self.assertTrue(permits_pack(c, "profile", "detail"))
         self.assertFalse(permits_pack(c, "profile", "thinking"))

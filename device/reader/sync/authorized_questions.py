@@ -19,6 +19,10 @@ def sync_authorized_questions(store, access, client, *, limit=100):
                 (context["edition_id"], context["profile_id"], context["pack_id"],
                  context.get("assignment_id"), context.get("family_delivery_id"))):
             return None
+        # A later grant must never deliver a question captured under an older grant.
+        context = dict(context)
+        if context.get("teacher_grant_id") != grant.teacher_grant_id:
+            context.pop("teacher_grant_id", None)
         return context
 
     class OneQuestion:

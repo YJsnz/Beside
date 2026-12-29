@@ -29,7 +29,7 @@ class ReplicaReaderAccess:
                 grants = {}
                 if self.replica.cursor is not None:
                     for grant_id, value in self.replica.items("grant"):
-                        if (set(value) - {"segmentIds", "narrationMode", "narrationBases"} != {"binding", "expiresAtMs", "knowledge"}
+                        if (set(value) - {"segmentIds", "narrationMode", "narrationBases", "teacherGrantId"} != {"binding", "expiresAtMs", "knowledge"}
                                 or type(value["expiresAtMs"]) is not int or value["expiresAtMs"] <= 0
                                 or not isinstance(value["knowledge"], list)
                                 or len(value["knowledge"]) > 1000
@@ -41,6 +41,10 @@ class ReplicaReaderAccess:
                                 or len(set(segments)) != len(segments)):
                             raise ValueError("invalid reading segments")
                         binding = UploadBinding(**value["binding"])
+                        teacher_grant = value.get("teacherGrantId")
+                        if teacher_grant is not None and (binding.assignment_id is None or not isinstance(teacher_grant, str)
+                                or not 1 <= len(teacher_grant) <= 128 or any(not 0x21 <= ord(c) <= 0x7e for c in teacher_grant)):
+                            raise ValueError("invalid teacher grant")
                         mode = value.get("narrationMode")
                         if mode is not None and (mode not in NARRATION_MODES or binding.assignment_id is not None
                                                  or binding.family_delivery_id is not None):
@@ -55,7 +59,8 @@ class ReplicaReaderAccess:
                                binding.assignment_id, binding.family_delivery_id)
                         if key in grants:
                             raise ValueError("duplicate reading source")
-                        grants[key] = (value["expiresAtMs"], BookAccess(binding, tuple(value["knowledge"]), grant_id, tuple(segments), mode, tuple(map(tuple, bases))))
+                        grants[key] = (value["expiresAtMs"], BookAccess(binding, tuple(value["knowledge"]), grant_id,
+                            tuple(segments), mode, tuple(map(tuple, bases)), teacher_grant))
                 self._grants, self._version = grants, version
             now_ms = self.clock() * 1000
             gate = EditionAccess(self.replica, clock=self.clock)

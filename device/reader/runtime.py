@@ -19,6 +19,7 @@ class BookAccess:
     segment_ids: tuple = ()
     narration_mode: str | None = None
     narration_bases: tuple = ()
+    teacher_grant_id: str | None = None
 
 
 class ReaderRuntime:
@@ -289,7 +290,7 @@ class ReaderRuntime:
 
         if not callable(play_answer):
             raise TypeError("synchronous answer player required")
-        pending = (GrantBoundPendingStore(self.pending_store, access.grant_id)
+        pending = (GrantBoundPendingStore(self.pending_store, access.grant_id, access.teacher_grant_id)
                    if access.grant_id is not None else self.pending_store)
         result = handle_spoken_question(modes, GuardedRecognizer(), microphone, event_id=event_id,
             pending_store=pending, upload_binding=self.access.binding,

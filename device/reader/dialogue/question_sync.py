@@ -78,6 +78,7 @@ class QuestionContext:
     pack_id: str
     assignment_id: Optional[str] = None
     family_delivery_id: Optional[str] = None
+    teacher_grant_id: Optional[str] = None
 
 
 # Descriptive aliases for the immutable context type.
@@ -178,6 +179,7 @@ def _coerce_context(value: Any) -> Optional[QuestionContext]:
         raw = {name: getattr(value, name) for name in _CONTEXT_FIELDS}
         assignment_id = value.assignment_id
         family_delivery_id = value.family_delivery_id
+        teacher_grant_id = value.teacher_grant_id
     elif isinstance(value, Mapping):
         raw = {}
         for name in _CONTEXT_FIELDS:
@@ -186,6 +188,7 @@ def _coerce_context(value: Any) -> Optional[QuestionContext]:
             raw[name] = value[name]
         assignment_id = value.get("assignment_id")
         family_delivery_id = value.get("family_delivery_id")
+        teacher_grant_id = value.get("teacher_grant_id")
     else:
         return None
 
@@ -196,6 +199,8 @@ def _coerce_context(value: Any) -> Optional[QuestionContext]:
         return None
     if family_delivery_id is not None and (not _is_nonempty_text(family_delivery_id) or assignment_id is not None):
         return None
+    if teacher_grant_id is not None and (assignment_id is None or not _is_nonempty_text(teacher_grant_id)):
+        return None
     return QuestionContext(
         child_id=raw["child_id"],
         book_id=raw["book_id"],
@@ -205,6 +210,7 @@ def _coerce_context(value: Any) -> Optional[QuestionContext]:
         pack_id=raw["pack_id"],
         assignment_id=assignment_id,
         family_delivery_id=family_delivery_id,
+        teacher_grant_id=teacher_grant_id,
     )
 
 
@@ -285,6 +291,8 @@ def _serialize_question(
     }
     if context.assignment_id is not None:
         payload["assignment_id"] = context.assignment_id
+        if context.teacher_grant_id is not None:
+            payload["teacher_grant_id"] = context.teacher_grant_id
     if context.family_delivery_id is not None:
         payload["delivery_id"] = context.family_delivery_id
     try:

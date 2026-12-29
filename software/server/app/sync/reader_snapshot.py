@@ -115,6 +115,17 @@ def reader_snapshot(connection, token, cursor=None, *, include_book_tags=False):
                     raise ValueError("invalid assigned segments")
                 if selected != order:
                     value["segmentIds"] = [s for s in order if s in selected]
+            if assignment_id is not None:
+                with connection.cursor() as cur:
+                    cur.execute("""SELECT g.id FROM assignments a JOIN class_grants g ON g.enrollment_id=a.enrollment_id
+                        JOIN family_members m ON m.account_id=g.given_by AND m.ended_at IS NULL
+                        JOIN child_access ca ON ca.member_id=m.id AND ca.child_id=a.child_id AND ca.role='guardian'
+                        JOIN accounts u ON u.id=m.account_id AND u.disabled_at IS NULL
+                        WHERE a.id=%s AND g.purpose='question_text' AND g.revoked_at IS NULL
+                          AND g.granted_at<=now() AND (g.expires_at IS NULL OR g.expires_at>now())""", (assignment_id,))
+                    sharing = cur.fetchone()
+                if sharing:
+                    value["teacherGrantId"] = sharing[0]
             if delivery_id is not None:
                 value["binding"]["family_delivery_id"] = delivery_id
             if assignment_id is not None:

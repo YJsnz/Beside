@@ -363,7 +363,7 @@
 
 - [x] R31-01 家长 · 按用途选择接收人和范围 → 家庭语音、教学答疑、匿名共读与回放可分别开关。
 - [x] R31-02 设备 · 尊重孩子拒绝分享 → 即使监护人已授权，本次拒绝后也不发送。
-- [ ] R31-03 服务 · 撤回许可并使旧授权失效 → 重连先处理撤销，再检查待发数据和缓存。
+- [x] R31-03 服务 · 撤回许可并使旧授权失效 → 重连先处理撤销，再检查待发数据和缓存。
 
 ### E2E 家庭联调
 
@@ -1036,6 +1036,7 @@
 | 2026-12-29 | R16-02 | Windows、DevEco、鸿蒙模拟器、FastAPI、隔离 PostgreSQL | 教师 HAP 构建安装，实选三种资源并保存前置条件，数据库核对规则。服务测试验证同书锚点、权限、版本冲突、完成条件与停用；设备授权联动另列 R16-04。 |
 | 2026-12-29 | R16-04 | Windows、隔离 PostgreSQL、K1 Mini Ubuntu 24.04 HTTPS | 验证任务完成前拒绝、完整覆盖后逐级授权、撤权后同步失效。K1 经 HTTPS 同步、选择同书听法并核对离线许可。版次断点回归通过。未做扬声器听感验收。 |
 | 2026-12-29 | R31-01 | Windows、DevEco、鸿蒙模拟器、FastAPI、隔离 PostgreSQL | 家长实点班级用途授权及撤回，核对数据库。独立许可、越权拒绝、旧编号冲突与重新授权新编号测试通过。家庭语音按接收成员另行管理。 |
+| 2026-12-29 | R31-03 | Windows、隔离 PostgreSQL、设备模拟 | 问题采集绑定当时分享许可，撤回再授权后旧问题保持私有。运行 test_narration_rules、test_question_intake、test_authorized_questions、test_question_sync、test_pending_questions、test_question_routes、test_question_answers、test_published_manifest_access、test_family_voice_shares、test_voice_share_queue 共 103 项，修正测试样本后复测通过。 |
 | 2026-12-29 | R03-03 | Windows、隔离 PostgreSQL、DevEco | test_question_answers 通过，验证家长授权、书页原文、版本冲突、草稿不发布和撤权。家长 HAP 构建成功，未进行鸿蒙真机点击。 |
 | 2026-12-29 | SYNC-07 | Windows、隔离 PostgreSQL、FastAPI、DevEco、鸿蒙模拟器 | `python -m unittest discover -s tests -p test_notification_worker.py -v` 5 项通过；双端 HAP 构建安装，家长打开任务、教师打开留言均经 POST 200，权限撤回测试通过。仅验证前台刷新和收件箱，未验证原生推送。 |
 | 2026-12-29 | SYS-04 | Windows、隔离 PostgreSQL | 037 迁移后启动独立消费者进程，收件箱正常生成。注入写入后进程中断，事务回滚，重启仅一份。四个并行消费者、失败重试及撤权丢弃共 4 项测试通过。外部推送未接入。 |

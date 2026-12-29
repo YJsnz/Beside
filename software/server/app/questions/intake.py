@@ -301,6 +301,7 @@ def record_question(
     question_text,
     assignment_id=None,
     delivery_id=None,
+    teacher_grant_id=None,
 ) -> QuestionIntakeResult:
     """Persist one trusted child question and route teacher consent if valid.
 
@@ -323,6 +324,10 @@ def record_question(
         delivery_id = _require_id(delivery_id, "delivery_id")
     if assignment_id is not None and delivery_id is not None:
         raise InvalidQuestionInput("reading sources are mutually exclusive")
+    if teacher_grant_id is not None:
+        teacher_grant_id = _require_id(teacher_grant_id, "teacher_grant_id")
+        if assignment_id is None:
+            raise InvalidQuestionInput("teacher grant requires an assignment")
 
     with conn.transaction():
         # One shared transaction: this nested transaction is a savepoint,
@@ -454,7 +459,7 @@ def record_question(
                 )
 
             teacher_delivery_id = None
-            if assignment is not None:
+            if assignment is not None and teacher_grant_id is not None:
                 grant = _lock_guardian_question_text_grant(
                     cur,
                     child_id=child_id,
@@ -462,7 +467,7 @@ def record_question(
                     enrollment_id=assignment["enrollment_id"],
                     class_id=assignment["class_id"],
                 )
-                if grant is not None:
+                if grant is not None and grant["grant_id"] == teacher_grant_id:
                     cur.execute("SELECT clock_timestamp() AS db_now")
                     db_now = cur.fetchone()["db_now"]
                     if _grant_is_currently_active(grant, db_now):

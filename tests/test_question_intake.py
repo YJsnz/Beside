@@ -81,6 +81,7 @@ MIGRATIONS = (
     "013_family_plans.sql",
     "014_family_plan_requests.sql",
     "015_question_family_delivery.sql",
+    "048_class_narration_rules.sql",
 )
 
 
@@ -698,6 +699,7 @@ class QuestionIntakeIntegrationTests(unittest.TestCase):
         segment_id="seg-1",
         question_text="Why is the sky blue?",
         assignment_id=None,
+        teacher_grant_id="auto",
         principal=None,
         conn=None,
     ):
@@ -705,6 +707,11 @@ class QuestionIntakeIntegrationTests(unittest.TestCase):
             principal = context["principal"]
         if conn is None:
             conn = self.conn
+        if teacher_grant_id == "auto":
+            row = self._query_one("""SELECT g.id FROM assignments a JOIN class_grants g
+                ON g.enrollment_id=a.enrollment_id AND g.purpose='question_text' AND g.revoked_at IS NULL
+                WHERE a.id=%s""", (assignment_id,)) if assignment_id else None
+            teacher_grant_id = row["id"] if row else None
         return intake.record_question(
             conn,
             principal,
@@ -714,6 +721,7 @@ class QuestionIntakeIntegrationTests(unittest.TestCase):
             segment_id=segment_id,
             question_text=question_text,
             assignment_id=assignment_id,
+            teacher_grant_id=teacher_grant_id,
         )
 
     def _question_count(self, device_id, source_event_id):
@@ -1356,6 +1364,24 @@ class QuestionIntakeIntegrationTests(unittest.TestCase):
         self.assertTrue(fresh.created)
         self.assertIsNotNone(fresh.teacher_delivery_id)
         self.assertEqual(self._delivery_count(), 1)
+
+    def test_revoked_capture_grant_cannot_share_after_reauthorization(self):
+        context, pack_id, assignment = self._setup_assignment_pack()
+        def grant():
+            return self._insert_class_grant(assignment["enrollment_id"], context["child_id"],
+                assignment["class_id"], "question_text", given_by=context["guardian_account_id"])
+        old = grant()
+        self.conn.execute("UPDATE class_grants SET revoked_at=now() WHERE id=%s", (old,))
+        new = grant()
+        stale = self._record(context, pack_id, source_event_id="stale-capture",
+            assignment_id=assignment["assignment_id"], teacher_grant_id=old)
+        self.assertIsNone(stale.teacher_delivery_id)
+        private = self._record(context, pack_id, source_event_id="private-capture",
+            assignment_id=assignment["assignment_id"], teacher_grant_id=None)
+        self.assertIsNone(private.teacher_delivery_id)
+        fresh = self._record(context, pack_id, source_event_id="fresh-capture",
+            assignment_id=assignment["assignment_id"], teacher_grant_id=new)
+        self.assertIsNotNone(fresh.teacher_delivery_id)
 
     def test_concurrent_duplicate_requests_create_one_question_and_delivery(self):
         context, pack_id, assignment = self._setup_assignment_pack()
