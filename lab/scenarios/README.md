@@ -2,6 +2,29 @@
 
 [返回实验目录](../README.md) · [跨端协议](../../contracts/README.md) · [正式验收计划](../../tests/README.md)
 
+## 双端与 K1 隔离演示
+
+运行 `live_demo.py` 可在本机启动真实 FastAPI 和独立 PostgreSQL schema。演示使用虚构家庭、教师、孩子与书包，退出时删除该 schema。设备通过 SSH 回环隧道访问临时 HTTPS 服务。K1 运行正式授权、下载、阅读与上传代码，NFC、语音识别和音频输出由测试探针模拟。真实音频和实体贴卡需另行验收。
+
+先按[后端说明](../../software/server/README.md)安装 Python 依赖和 contracts，准备本机隔离 PostgreSQL。设置 `BESIDE_TEST_DATABASE_URL` 为该数据库的连接串。连接串只保存在当前终端环境中。先核对 SSH 别名对应 K1 Mini，并启动鸿蒙模拟器。
+
+```powershell
+ssh k1 'cat /proc/device-tree/model'
+& 'D:/DevEco Studio/sdk/default/openharmony/toolchains/hdc.exe' list targets
+& 'D:/DevEco Studio/sdk/default/openharmony/toolchains/hdc.exe' rport tcp:8000 tcp:18766
+python -B lab/scenarios/live_demo.py --k1 k1
+```
+
+若 8000 已有转发，先用 `hdc fport ls` 核对，按列出的任务字符串移除旧的本次联调映射。不要移除其他应用的映射。双端 HAP 的构建命令见[家长工程](../../software/parent/README.md)和[教师工程](../../software/teacher/README.md)。
+
+1. 终端显示临时密码。教师端进入正式账号，用 `demo-teacher` 登录，服务地址使用 `http://127.0.0.1:8000`。
+2. 选择《池塘纸船》，发布给演示孩子。家长端用 `demo-parent` 和同一临时密码登录。
+3. 在启动服务的终端输入 `read`。探针在 K1 上校验授权和书包，模拟阅读、提问和续读，先上传获准待答问题，再上传阅读事件。
+4. 双端刷新。教师看板应显示完成 1/1，教师和家长的待答入口应显示同一问题及书页依据。输入 `status` 可查看隔离库计数。
+5. 输入 `quit` 退出并清理演示数据。核对映射后可用 `hdc fport rm tcp:8000 tcp:18766` 清理本次转发。再次演示需重新启动并使用新密码。
+
+演示默认使用审核过的本地问答，未调用在线模型。生产证书、真实童声音色和现场语音效果需按实物条件单独验证。
+
 ## 先走一遍「小舟为什么停下了」
 
 [打开三页离线样书](../storypack/boat/preview.html) · [从纸书制作知识包](../../content/workflow.md) · [查看样包结构](../../content/README.md)
