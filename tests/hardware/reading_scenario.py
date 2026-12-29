@@ -11,9 +11,12 @@ from device.reader.sync.journaled_reader import JournaledReader
 
 
 class TestRecognizer:
+    def __init__(self, question="纸船落在哪里"):
+        self.question = question
+
     def start(self): pass
     def feed(self, pcm): return "candidate"
-    def finish(self): return "纸船落在哪里"
+    def finish(self): return self.question
     def cancel(self): pass
 
 
@@ -27,7 +30,7 @@ def endpoint():
         min_voice_ms=60, silence_ms=80, wait_ms=400, max_speech_ms=400))
 
 
-def read_assignment(root, binding, grant, access, journal):
+def read_assignment(root, binding, grant, access, journal, *, include_pending=False):
     registry = CardRegistry()
     uid = b"test"
     registry.register(uid, "book", binding.book_id)
@@ -56,6 +59,10 @@ def read_assignment(root, binding, grant, access, journal):
             endpoint_factory=endpoint, play_answer=lambda flow: answers.append(flow.answer))
         assert result.flow.is_answered and result.playback_status == "played"
         assert answers == ["纸船落在水面上。"]
+        if include_pending:
+            result = runtime.ask(TestRecognizer("纸船是谁做的"), TestMicrophone(),
+                event_id="p0-pending-question", endpoint_factory=endpoint, play_answer=lambda flow: None)
+            assert result.flow.is_pending
         for _ in range(100000):
             if runtime.modes.finished:
                 break

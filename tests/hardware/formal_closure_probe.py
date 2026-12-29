@@ -12,6 +12,9 @@ from device.reader.library.asset_download import AssetDownloader
 from device.reader.library.free_prepare import FreePackPreparer
 from device.reader.library.installer import PackInstaller
 from device.reader.library.pack_client import PackManifestClient
+from device.reader.dialogue.pending_questions import PendingQuestionStore
+from device.reader.dialogue.question_sync import QuestionSyncClient
+from device.reader.sync.authorized_questions import sync_authorized_questions
 from device.reader.sync.authorized_journal import AuthorizedJournalView
 from device.reader.sync.change_pull import ChangePullClient
 from device.reader.sync.https_client import ReadingHttpsClient
@@ -39,7 +42,15 @@ with TemporaryDirectory(prefix="beside-probe-") as directory:
             voice_id=data["voice"], temp_dir=root,
         ).prepare(binding)
         print("授权和书包校验通过", flush=True)
-        read_assignment(root, binding, grants[0], access, journal)
+        read_assignment(root, binding, grants[0], access, journal, include_pending=data.get("share_question", False))
+        if data.get("share_question", False):
+            pending = PendingQuestionStore(root / "pending.sqlite")
+            try:
+                count, remaining = sync_authorized_questions(pending, access, QuestionSyncClient(base, token))
+                assert count == 1 and remaining == 0
+                print("获准待答问题上传通过", flush=True)
+            finally:
+                pending.close()
         view = AuthorizedJournalView(journal, access)
         uploader = ReadingHttpsClient(base, token)
         while view.pending():

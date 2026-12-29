@@ -239,18 +239,20 @@ def upload_reading_batch(settings, token_provider):
         stack.callback(replica.close)
         access = ReplicaReaderAccess(replica)
         acknowledged = preserved = 0
-        if journal_path.exists():
-            journal = ReadingJournal(journal_path)
-            stack.callback(journal.close)
-            result = ReadingHttpsClient(settings.api_url, token_provider).sync_once(AuthorizedJournalView(journal, access))
-            acknowledged += len(result.acknowledged)
-            preserved += len(result.preserved)
+        # Completion can close the assignment's upload grant. Send questions
+        # before the reading events that can complete that assignment.
         if pending_path.exists():
             pending = PendingQuestionStore(pending_path)
             stack.callback(pending.close)
             count, remaining = sync_authorized_questions(pending, access, QuestionSyncClient(settings.api_url, token_provider))
             acknowledged += count
             preserved += remaining
+        if journal_path.exists():
+            journal = ReadingJournal(journal_path)
+            stack.callback(journal.close)
+            result = ReadingHttpsClient(settings.api_url, token_provider).sync_once(AuthorizedJournalView(journal, access))
+            acknowledged += len(result.acknowledged)
+            preserved += len(result.preserved)
         practice_path = settings.state_dir / "practice-outbox.sqlite3"
         if practice_path.exists():
             outbox = PracticeOutbox(practice_path, settings.scope)

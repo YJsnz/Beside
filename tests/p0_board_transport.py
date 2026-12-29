@@ -10,7 +10,7 @@ import threading
 import time
 
 
-def run_board_probe(host, root, context, manifest, *, family=False):
+def run_board_probe(host, root, context, manifest, *, family=False, share_question=False):
     import uvicorn
     from app.main import app
     from cryptography import x509
@@ -85,7 +85,7 @@ def run_board_probe(host, root, context, manifest, *, family=False):
                 "cd " + remote + " && SSL_CERT_FILE=" + remote +
                 "/cert.pem python3 -B probe.py --isolated-test",
                 input=json.dumps({"token": context["token"], "scope": context["binding_id"],
-                                  "voice": manifest["narrationId"]}),
+                                  "voice": manifest["narrationId"], "share_question": share_question}),
                 capture_output=True, text=True, encoding="utf-8", timeout=90)
         except subprocess.CalledProcessError as exc:
             detail = (exc.stderr or "").replace(context["token"], "[redacted]")

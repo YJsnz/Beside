@@ -291,9 +291,33 @@ class ServeTests(unittest.TestCase):
             return FakeResponse(body=json.dumps({"question_id": "q", "created": True}))
         client = QuestionSyncClient("https://example.invalid", lambda: "token", transport=transport)
         with patch("device.reader.serve.sync_authorizations", side_effect=lambda *_: events.append("refresh")), \
-             patch("device.reader.serve.QuestionSyncClient", return_value=client):
+             patch("device.reader.serve.QuestionSyncClient", return_value=client), \
+             patch("device.reader.serve.refresh_daily_limits"), patch("device.reader.serve.report_unread_observations"):
             self.assertEqual(upload_reading_batch(settings, lambda: "token"), (1, 0))
         self.assertEqual(events, ["refresh", "send"])
+
+    def test_questions_upload_before_completion_events(self):
+        from types import SimpleNamespace
+        settings = replace(Settings.load(self.config), api_url="https://example.invalid")
+        settings.state_dir.mkdir()
+        (settings.state_dir / "pending.sqlite3").touch()
+        (settings.state_dir / "reading-journal.sqlite3").touch()
+        calls = []
+        def questions(*args):
+            calls.append("questions")
+            return 1, 0
+        def reading(*args):
+            calls.append("reading")
+            return SimpleNamespace(acknowledged=["event"], preserved=[])
+        with patch("device.reader.serve.sync_authorizations", side_effect=lambda *_: calls.append("refresh")), \
+             patch("device.reader.serve.SyncReplica"), patch("device.reader.serve.ReplicaReaderAccess"), \
+             patch("device.reader.serve.PendingQuestionStore"), patch("device.reader.serve.ReadingJournal"), \
+             patch("device.reader.serve.sync_authorized_questions", side_effect=questions), \
+             patch("device.reader.serve.ReadingHttpsClient") as client, \
+             patch("device.reader.serve.refresh_daily_limits"), patch("device.reader.serve.report_unread_observations"):
+            client.return_value.sync_once.side_effect = reading
+            self.assertEqual(upload_reading_batch(settings, lambda: "token"), (2, 0))
+        self.assertEqual(calls, ["refresh", "questions", "reading"])
 
     def test_background_sync_runs_off_reading_thread_and_stops(self):
         self.data.update(api_url="https://example.invalid", sync_interval_seconds=30)
