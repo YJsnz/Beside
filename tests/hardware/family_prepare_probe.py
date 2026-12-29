@@ -21,7 +21,7 @@ with TemporaryDirectory(prefix="beside-family-probe-") as directory:
     root = Path(directory)
     settings = SimpleNamespace(api_url="https://127.0.0.1:18767", state_dir=root,
         replica_path=root / "replica.sqlite", library_root=root / "library",
-        scope=data["scope"], voice_id=data["voice"])
+        scope=data["scope"], voice_id=data["voice"], sync_book_tags=False)
     assert prepare_authorized_packs(settings, token) == 1
     assert prepare_authorized_packs(settings, token) == 1
     replica = SyncReplica(settings.replica_path, scope=settings.scope)

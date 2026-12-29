@@ -194,6 +194,7 @@
 
 - [x] APP-13 联调 · 六页原型覆盖核对 → 逐项记录实现边界、实测证据与缺口。
 - [x] APP-19 双端 · 修复无正文 POST 请求 → 鸿蒙家长和教师退出登录均撤销服务端会话。
+- [x] APP-20 联调 · 修复 K1 家庭计划探针 → 使用正式配置完成书包就绪、重试和开读上传，失败时输出脱敏诊断。
 - [ ] APP-14 联调 · 新版双端与 K1 实测 → 教师发布、贴卡开读、提问续读和两端统计一致。
 - [x] APP-15 联调 · 正式阅读与双端统计闭环 → 验证教师发布、设备领包和阅读问答、上传及双端统计。
 - [x] APP-16 教师 · 修复本地重复发布任务编号冲突 → 同一毫秒内两次合法发布生成不同编号。
@@ -1037,6 +1038,7 @@
 | 2026-12-29 | R16-04 | Windows、隔离 PostgreSQL、K1 Mini Ubuntu 24.04 HTTPS | 验证任务完成前拒绝、完整覆盖后逐级授权、撤权后同步失效。K1 经 HTTPS 同步、选择同书听法并核对离线许可。版次断点回归通过。未做扬声器听感验收。 |
 | 2026-12-29 | R31-01 | Windows、DevEco、鸿蒙模拟器、FastAPI、隔离 PostgreSQL | 家长实点班级用途授权及撤回，核对数据库。独立许可、越权拒绝、旧编号冲突与重新授权新编号测试通过。家庭语音按接收成员另行管理。 |
 | 2026-12-29 | R31-03 | Windows、隔离 PostgreSQL、设备模拟 | 问题采集绑定当时分享许可，撤回再授权后旧问题保持私有。运行 test_narration_rules、test_question_intake、test_authorized_questions、test_question_sync、test_pending_questions、test_question_routes、test_question_answers、test_published_manifest_access、test_family_voice_shares、test_voice_share_queue 共 103 项，修正测试样本后复测通过。 |
+| 2026-12-29 | APP-20 | Windows、K1 Mini、隔离 PostgreSQL、HTTPS | test_p0_formal_closure 共 4 项通过。K1 家庭计划就绪、重复准备及开读上传，班级授权、书包校验与合成阅读事件上传均通过。NFC、麦克风和扬声器使用模拟输入输出。 |
 | 2026-12-29 | R03-03 | Windows、隔离 PostgreSQL、DevEco | test_question_answers 通过，验证家长授权、书页原文、版本冲突、草稿不发布和撤权。家长 HAP 构建成功，未进行鸿蒙真机点击。 |
 | 2026-12-29 | SYNC-07 | Windows、隔离 PostgreSQL、FastAPI、DevEco、鸿蒙模拟器 | `python -m unittest discover -s tests -p test_notification_worker.py -v` 5 项通过；双端 HAP 构建安装，家长打开任务、教师打开留言均经 POST 200，权限撤回测试通过。仅验证前台刷新和收件箱，未验证原生推送。 |
 | 2026-12-29 | SYS-04 | Windows、隔离 PostgreSQL | 037 迁移后启动独立消费者进程，收件箱正常生成。注入写入后进程中断，事务回滚，重启仅一份。四个并行消费者、失败重试及撤权丢弃共 4 项测试通过。外部推送未接入。 |

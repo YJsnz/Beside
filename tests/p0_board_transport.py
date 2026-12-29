@@ -80,12 +80,16 @@ def run_board_probe(host, root, context, manifest, *, family=False):
         time.sleep(1)
         if tunnel.poll() is not None:
             raise RuntimeError("SSH 回环转发失败")
-        result = ssh(
-            "cd " + remote + " && SSL_CERT_FILE=" + remote +
-            "/cert.pem python3 -B probe.py --isolated-test",
-            input=json.dumps({"token": context["token"], "scope": context["binding_id"],
-                              "voice": manifest["narrationId"]}),
-            capture_output=True, text=True, encoding="utf-8", timeout=90)
+        try:
+            result = ssh(
+                "cd " + remote + " && SSL_CERT_FILE=" + remote +
+                "/cert.pem python3 -B probe.py --isolated-test",
+                input=json.dumps({"token": context["token"], "scope": context["binding_id"],
+                                  "voice": manifest["narrationId"]}),
+                capture_output=True, text=True, encoding="utf-8", timeout=90)
+        except subprocess.CalledProcessError as exc:
+            detail = (exc.stderr or "").replace(context["token"], "[redacted]")
+            raise RuntimeError("板端探针失败：" + detail) from None
         print(result.stdout, end="")
     finally:
         if tunnel is not None:
