@@ -20,7 +20,9 @@ class ShareReview:
     topic: str
 
 
-def _active_intent(cur, intent_id):
+def _active_intent(cur, intent_id, _seen=()):
+    if intent_id in _seen or len(_seen) >= 32:
+        raise PermissionError("share dependency unavailable")
     _id(intent_id)
     cur.execute("""SELECT i.id,i.child_id,i.family_id,i.class_id,i.pack_id,i.segment_id,i.kind,
         i.idea_text,q.question_text,c.nickname,f.label,cl.name,g.granted_at,g.expires_at
@@ -44,6 +46,16 @@ def _active_intent(cur, intent_id):
     now = cur.fetchone()["now"]
     if not row or row["granted_at"] > now or (row["expires_at"] and row["expires_at"] <= now):
         raise PermissionError("share permission unavailable")
+    cur.execute("""SELECT p.intent_id FROM community_memory_links l
+        JOIN community_material_publications p ON p.id=l.parent_publication_id AND p.revoked_at IS NULL
+        WHERE l.child_intent_id=%s FOR SHARE OF l,p""", (intent_id,))
+    parent = cur.fetchone()
+    if parent:
+        _active_intent(cur, parent["intent_id"], (*_seen, intent_id))
+    else:
+        cur.execute("SELECT 1 FROM community_memory_links WHERE child_intent_id=%s", (intent_id,))
+        if cur.fetchone():
+            raise PermissionError("share dependency unavailable")
     return row
 
 

@@ -28,7 +28,7 @@ class CommunityReplayTests(unittest.TestCase):
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
         self.conn = self.fixture.conn
-        for name in ("049_story_pack_segment_mappings.sql", "050_community_share_intents.sql", "051_community_material_publications.sql"):
+        for name in ("049_story_pack_segment_mappings.sql", "050_community_share_intents.sql", "051_community_material_publications.sql", "055_community_memory_links.sql"):
             self.conn.execute((Path("software/server/db") / name).read_text(encoding="utf8"), prepare=False)
         self.source, self.pack, self.assignment = self.fixture._setup_assignment_pack(segment_ids=("seg-1", "seg-2"))
         a = self.assignment
