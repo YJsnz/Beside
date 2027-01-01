@@ -135,19 +135,25 @@ def dashboard(conn, application, token, now=None):
                 result["families"].append({"id": family_id, "label": label, "devices": devices,
                                            "children": family_children})
         cur.execute("""
-            SELECT s.id,s.manifest_key,p.manifest_bytes,p.manifest_sha256
+            SELECT s.id,s.manifest_key,p.manifest_bytes,p.manifest_sha256,p.family_id
             FROM story_packs s JOIN story_pack_publications p ON p.pack_id=s.id
-            WHERE p.visibility='public' AND p.expires_at>now()
-            ORDER BY s.id LIMIT 100
-        """)
-        for pack_id, key, raw, digest in cur.fetchall():
+            WHERE p.published_at<=now() AND p.expires_at>now() AND (p.visibility='public' OR
+                (%s='parent' AND p.visibility='family' AND EXISTS (
+                    SELECT 1 FROM family_members m JOIN child_access a ON a.member_id=m.id AND a.family_id=m.family_id
+                    WHERE m.family_id=p.family_id AND m.account_id=%s AND m.ended_at IS NULL AND a.role='guardian')))
+            ORDER BY (p.visibility='family') DESC, s.id LIMIT 100
+        """, (application, principal.account_id))
+        for pack_id, key, raw, digest, family_id in cur.fetchall():
             publication = {"manifest_key": key, "manifest_bytes": raw, "manifest_sha256": digest}
             segments = _verify_publication_manifest(publication)
             manifest = json.loads(bytes(raw))
-            result["packs"].append({"id": pack_id, "title": str(manifest.get("title") or manifest.get("bookId") or pack_id),
+            item = {"id": pack_id, "title": str(manifest.get("title") or manifest.get("bookId") or pack_id),
                                     "segmentIds": list(segments), "segments": [
                                         {"id": s["segmentId"], "page": s.get("page", 1), "text": s.get("text", "")}
-                                        for s in manifest["segments"]]})
+                                        for s in manifest["segments"]]}
+            if family_id is not None:
+                item["familyId"] = family_id
+            result["packs"].append(item)
         if application == "parent":
             cur.execute("""
                 SELECT c.id, c.nickname, bool_or(a.role='guardian') FROM children c

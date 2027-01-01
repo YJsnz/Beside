@@ -3,6 +3,7 @@ import { ACCENT, INK, MUTED, PAPER, TINT, LINE, WARM } from '../design/Design';
 import { http } from '@kit.NetworkKit';
 import { common } from '@kit.AbilityKit';
 import { PracticeAudio } from './PracticeAudio';
+import { selectPrivatePack } from './PrivatePackFile';
 import { NarratorConsent } from './NarratorConsent';
 import { SimulationItem, SimulationResult, validSimulationResult } from './SimulationState';
 import { StoredSession, readSession, saveSession, clearSession } from '../../services/SessionStore';
@@ -175,7 +176,7 @@ class Child {
 }
 class Task { id: string = ''; revision: number = 0; total: number = 0; completed: number = 0; reading: number = 0; }
 class Classroom { id: string = ''; name: string = ''; tasks: Task[] = []; }
-class Pack { id: string = ''; title: string = ''; segmentIds: string[] = []; }
+class Pack { id: string = ''; title: string = ''; segmentIds: string[] = []; familyId: string = ''; }
 class SimulationBody { packId: string = ''; segmentId: string = ''; }
 class PracticeSegment { id: string = ''; page: number = 0; text: string = ''; }
 class TaskPractice {
@@ -223,6 +224,47 @@ class PublishBody { classId: string = ''; packId: string = ''; requestKey: strin
 
 @Component
 export struct FormalDashboard {
+  @State privateFamily: string = '';
+  @State privateSelected: boolean = false;
+  private privateBundle: ArrayBuffer | null = null;
+  private privatePicking: boolean = false;
+  private privateGeneration: number = 0;
+
+  clearPrivatePack(): void {
+    this.privateGeneration++; this.privateBundle = null; this.privateFamily = ''; this.privateSelected = false;
+  }
+
+  async pickPrivatePack(family: Family): Promise<void> {
+    if (this.busy || !this.foreground || this.role !== 'parent') { return; }
+    this.clearPrivatePack();
+    const generation = this.privateGeneration;
+    this.privatePicking = true; this.busy = true; this.message = '';
+    try {
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const bundle = await selectPrivatePack(context);
+      if (!this.active || !this.foreground || generation !== this.privateGeneration || !bundle) { return; }
+      this.privateBundle = bundle; this.privateFamily = family.id; this.privateSelected = true;
+      this.message = '已选择书包，请确认使用权后导入家庭私有书库';
+    } catch (e) { this.message = '无法读取书包，请选择不超过 16 MB 的 ZIP 文件'; }
+    finally { this.privatePicking = false; this.busy = false; }
+  }
+
+  async importPrivatePack(): Promise<void> {
+    const bundle = this.privateBundle; const family = this.privateFamily;
+    if (this.busy || !this.foreground || !bundle || !family || this.role !== 'parent') { return; }
+    this.busy = true; this.message = '';
+    const client = http.createHttp();
+    try {
+      const options: http.HttpRequestOptions = { method: http.RequestMethod.POST, connectTimeout: 5000, readTimeout: 30000,
+        header: { 'Content-Type': 'application/zip', 'Authorization': 'Bearer ' + this.token, 'X-Private-Use-Confirmed': 'true' },
+        extraData: bundle };
+      const result = await client.request(this.endpoint + '/v1/families/' + encodeURIComponent(family) + '/private-packs', options);
+      if (result.responseCode !== 200) { throw new Error('导入失败'); }
+      if (this.active && this.foreground) { await this.refresh(); this.message = '家庭私有绘本已导入'; }
+    } catch (e) { this.message = '导入未完成，请核对授权、书包格式和网络后重试'; }
+    finally { client.destroy(); this.clearPrivatePack(); this.busy = false; }
+  }
+
   @State tagUid: string = '';
   @State tagPack: string = '';
   @State tagPreview: BookTagPreview | null = null;
@@ -553,6 +595,7 @@ export struct FormalDashboard {
 
   onVisibilityChanged(): void {
     if (!this.foreground) {
+      if (!this.privatePicking) { this.clearPrivatePack(); }
       this.clearSharing();
       this.clearTag();
       this.clearHistory();
@@ -563,6 +606,7 @@ export struct FormalDashboard {
   }
 
   onTabChanged(): void {
+    if (this.tab !== 1) { this.clearPrivatePack(); }
     if (this.tab !== 12 && this.voiceTarget) { this.discardVoice(); }
   }
 
@@ -595,6 +639,7 @@ export struct FormalDashboard {
   }
   aboutToDisappear(): void {
     this.active = false; clearInterval(this.timer); this.token = ''; this.password = '';
+    this.clearPrivatePack();
     this.clearHistory();
     this.clearInvitation(); this.clearAssistant(); this.clearPractice(); this.clearCategory(); this.clearWeekly(); this.clearRecommendations();
     this.clearDiscussionCache(); this.questionItems = [];
@@ -2646,9 +2691,23 @@ export struct FormalDashboard {
   Catalog() {
     Column({ space: 10 }) {
       this.Title('已发布绘本')
-      if (this.data.packs.length === 0) { Text('暂无可用的公开绘本') }
+      if (this.data.packs.length === 0) { Text('暂无可用绘本') }
+      if (this.role === 'parent') {
+        Text('导入家庭私有绘本').fontSize(16).fontWeight(FontWeight.Bold).fontColor(INK)
+        Text('选择已校对的 StoryPack ZIP，仅供所选家庭使用。').fontSize(13).fontColor(MUTED)
+        ForEach(this.data.families, (f: Family) => {
+          Button('为「' + f.label + '」选择书包').width('100%').backgroundColor(TINT).fontColor(ACCENT)
+            .enabled(!this.busy).onClick(() => { this.pickPrivatePack(f); })
+        }, (f: Family) => f.id)
+        if (this.privateSelected) {
+          Text('请确认你有权在此家庭使用书稿和配音。').fontSize(13).fontColor(MUTED)
+          Button('确认使用权并导入私有书库').width('100%').backgroundColor(ACCENT)
+            .enabled(!this.busy).onClick(() => { this.importPrivatePack(); })
+          Button('取消导入').width('100%').enabled(!this.busy).onClick(() => { this.clearPrivatePack(); })
+        }
+      }
       ForEach(this.data.packs, (p: Pack, i: number) => {
-        Button((i === this.packIndex ? '✓ ' : '') + p.title).width('100%')
+        Button((i === this.packIndex ? '✓ ' : '') + p.title + (p.familyId ? ' · 家庭私有' : '')).width('100%')
           .backgroundColor(i === this.packIndex ? TINT : '#F3F6FA').fontColor(i === this.packIndex ? ACCENT : MUTED).border({ width: 1, color: i === this.packIndex ? '#76DA84' : '#F3F6FA' })
           .enabled(!this.busy).onClick(() => { this.packIndex = i; this.confirm = false; })
       }, (p: Pack, i: number) => p.id + ':' + (i === this.packIndex).toString())
