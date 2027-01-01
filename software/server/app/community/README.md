@@ -44,6 +44,8 @@
 
 `GET /v1/teacher/classes/{class_id}/community-materials` 使用教师应用会话。仅当前任教班级可查询公开书包中仍获许可且审核有效的匿名内容。返回文本、主题、类型、书包和段落编号，不返回孩子或家庭身份。退任、撤销来源许可或发布后，重新查询即失效。响应禁止缓存。
 
+`GET /v1/teacher/classes/{class_id}/community-topics` 按书包、段落和主题聚合当前可见素材。扫描达到 1001 条时标记 `truncated`，最多返回 1000 条可见素材。
+
 ## 教师编排草稿
 
 `GET /v1/teacher/classes/{class_id}/community-draft` 读取当前教师在本班的草稿。`PUT` 提交 `expected_revision`、`introduction` 和有序 `items`，每项包含 `id` 和 `guidance`。修订冲突返回 409。读取时重新核对每项许可，失效项的 `material` 为空，保存时必须移除或替换。草稿尚未发布，教师之间互相隔离。

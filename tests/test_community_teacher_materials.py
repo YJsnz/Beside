@@ -15,7 +15,7 @@ import test_community_replay_materials as fixture_module
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "software/server"))
 from app.auth import passwords, sessions
 from app.dashboard.service import DashboardUnauthorized
-from app.community.teacher_materials import teacher_materials
+from app.community.teacher_materials import aggregate_teacher_materials, teacher_materials
 from app.community.teacher_routes import router
 from app.community.materials import ShareReview, publish_material
 from app.community.privacy import PrivacyReview
@@ -79,3 +79,14 @@ class TeacherMaterialTests(unittest.TestCase):
         self.assertEqual(next(item for item in items if item["id"] == publication)["kind"], "suggestion")
         self.conn.execute("UPDATE class_grants SET revoked_at=now() WHERE id=%s", (self.fixture.source_grant,))
         self.assertEqual(teacher_materials(self.conn, self.token, self.class_id), [])
+
+    def test_aggregate_only_live_material_by_position_and_topic(self):
+        result = aggregate_teacher_materials(self.conn, self.token, self.class_id)
+        self.assertFalse(result["truncated"])
+        self.assertEqual(len(result["groups"]), 1)
+        group = result["groups"][0]
+        self.assertEqual((group["packId"], group["segmentId"], group["topic"]), (self.fixture.pack, "seg-1", "故事情节"))
+        with self.assertRaises(PermissionError):
+            aggregate_teacher_materials(self.conn, self.token, "other-class")
+        self.conn.execute("UPDATE class_grants SET revoked_at=now() WHERE id=%s", (self.fixture.source_grant,))
+        self.assertEqual(aggregate_teacher_materials(self.conn, self.token, self.class_id)["groups"], [])

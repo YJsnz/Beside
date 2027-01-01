@@ -26,7 +26,9 @@ def authorize_teacher(conn, cur, token, class_id):
     return principal.account_id
 
 
-def teacher_materials(conn, token, class_id):
+def teacher_materials(conn, token, class_id, *, limit=100, with_scan=False):
+    if type(limit) is not int or not 1 <= limit <= 1001:
+        raise ValueError("invalid limit")
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         authorize_teacher(conn, cur, token, class_id)
         cur.execute("""SELECT p.id,p.intent_id,p.text_body,p.text_sha256,p.topic,p.review_reference,
@@ -35,7 +37,7 @@ def teacher_materials(conn, token, class_id):
             JOIN story_pack_publications s ON s.pack_id=i.pack_id AND s.visibility='public'
             WHERE i.class_id=%s AND p.revoked_at IS NULL
               AND s.published_at<=clock_timestamp() AND s.expires_at>clock_timestamp()
-            ORDER BY p.published_at DESC,p.id LIMIT 100 FOR SHARE OF p,i,s""", (class_id,))
+            ORDER BY p.published_at DESC,p.id LIMIT %s FOR SHARE OF p,i,s""", (class_id, limit))
         candidates = cur.fetchall()
         result = []
         for item in candidates:
@@ -48,4 +50,16 @@ def teacher_materials(conn, token, class_id):
             if view:
                 result.append({"id": item["id"], "kind": item["kind"], "packId": item["pack_id"],
                                "segmentId": item["segment_id"], **view})
-        return result
+        return (result, len(candidates)) if with_scan else result
+
+
+def aggregate_teacher_materials(conn, token, class_id):
+    """Group only currently visible material; report the bounded result explicitly."""
+    materials, scanned = teacher_materials(conn, token, class_id, limit=1001, with_scan=True)
+    groups = {}
+    for item in materials[:1000]:
+        key = (item["packId"], item["segmentId"], item["topic"])
+        groups.setdefault(key, []).append(item)
+    return {"truncated": scanned >= 1001, "groups": [
+        {"packId": pack, "segmentId": segment, "topic": topic, "materials": groups[(pack, segment, topic)]}
+        for pack, segment, topic in sorted(groups)]}

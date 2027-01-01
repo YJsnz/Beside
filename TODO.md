@@ -618,7 +618,7 @@
 ### R30 主题素材
 
 - [x] R30-03 设备 · 单独征求分享想法的意愿 → 未确认不上传，模拟样本排除在外。
-- [ ] R30-04 服务 · 根据主题和页段聚合 → 仅选用当前获准的内容。
+- [x] R30-04 服务 · 根据主题和页段聚合 → 仅选用当前获准的内容。
 
 ### R31 撤回联动
 
@@ -1118,6 +1118,7 @@
 | 2027-01-01 | R35-04 | Windows，隔离 PostgreSQL 17、FastAPI | `test_community_class_publications.py` 2 项通过，验证版本冲突、重复发布、不可改写、展示撤权隐藏和发布前复核。教师预览及展示界面待 R35-02。 |
 | 2027-01-01 | R35-02 | Windows，DevEco SDK、Node、隔离 PostgreSQL 17 | 教师 HAP 构建成功，`community.test.cjs` 5 项和 `test_community_class_publications.py` 2 项通过。预览、确认发布、全班展示及失效提示已接入，未签名、未在鸿蒙设备实点。 |
 | 2027-01-01 | R34-02 | Windows，DevEco SDK、Node | 教师 HAP 构建成功，`community.test.cjs` 验证展示拒绝姓名、私信、档位、排名和工单等额外字段。全班模式隐藏其他业务导航；未签名、未在鸿蒙设备实点。 |
+| 2027-01-01 | R30-04 | Windows，隔离 PostgreSQL 17 | `test_community_teacher_materials.py` 验证按书包、段落和主题分组，跨班拒绝，撤权后分组消失。超过扫描上限时返回截断标记。 |
 
 ## 首次推送的提交编号对照
 
