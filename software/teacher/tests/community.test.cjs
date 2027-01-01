@@ -10,7 +10,8 @@ const source = fs.readFileSync(path.join(__dirname, '../entry/src/main/ets/servi
 const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
 const mod = { exports: {} };
 vm.runInNewContext(js, { module: mod, exports: mod.exports });
-const { validCommunityPage, communitySegmentKey, communitySegments, filterCommunity } = mod.exports;
+const { validCommunityPage, validCommunityDraft, communitySegmentKey, communitySegments, filterCommunity,
+  moveCommunityDraft, editCommunityDraft } = mod.exports;
 const item = { id: 'pub-1', kind: 'question', packId: 'pack-1', segmentId: 'seg-1', text: '纸船为什么漂走？', topic: '故事情节' };
 
 test('accepts only usable anonymous content fields', () => {
@@ -32,4 +33,26 @@ test('filters by exact book segment and topic, including suggestions', () => {
   assert.equal(filterCommunity(items, communitySegmentKey(item), '').length, 2);
   assert.equal(filterCommunity(items, communitySegmentKey(item), '表达想法').length, 0);
   assert.equal(filterCommunity(items, '', '表达想法')[0].id, 'pub-2');
+});
+
+test('validates draft order and permits revoked material placeholders', () => {
+  const draft = { revision: 2, introduction: '一起想一想', items: [
+    { id: item.id, guidance: '先读一读', material: item },
+    { id: 'revoked', guidance: '', material: null }
+  ] };
+  assert.equal(validCommunityDraft(draft), true);
+  assert.equal(validCommunityDraft({ ...draft, items: [draft.items[0], draft.items[0]] }), false);
+  assert.equal(validCommunityDraft({ ...draft, items: [{ id: 'other', guidance: '', material: item }] }), false);
+  assert.equal(validCommunityDraft({ ...draft, revision: -1 }), false);
+});
+
+test('reorders and edits draft guidance without mutating prior state', () => {
+  const items = [{ id: 'a', guidance: '先读' }, { id: 'b', guidance: '讨论' }];
+  const moved = moveCommunityDraft(items, 1, -1);
+  assert.equal(moved[0].id, 'b');
+  assert.equal(items[0].id, 'a');
+  const edited = editCommunityDraft(moved, 0, '一起讨论');
+  assert.equal(edited[0].guidance, '一起讨论');
+  assert.equal(moved[0].guidance, '讨论');
+  assert.equal(moveCommunityDraft(items, 0, -1), items);
 });

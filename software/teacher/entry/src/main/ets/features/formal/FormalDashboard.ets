@@ -3,7 +3,7 @@ import { ACCENT, INK, MUTED, PAPER, TINT, LINE, WARM } from '../design/Design';
 import { http } from '@kit.NetworkKit';
 import { StoredSession, readSession, saveSession, clearSession } from '../../services/SessionStore';
 import { InboxItem, InboxPage, InboxOpened, validInboxPage, notificationLabel } from '../../services/NotificationTypes';
-import { CommunityMaterial, CommunityPage, validCommunityPage, communityTopics, communitySegmentKey, communitySegments, filterCommunity } from '../../services/CommunityTypes';
+import { CommunityMaterial, CommunityPage, validCommunityPage, communityTopics, communitySegmentKey, communitySegments, filterCommunity, CommunityDraft, CommunityDraftInput, CommunityDraftBody, CommunityDraftResult, validCommunityDraft, moveCommunityDraft, editCommunityDraft } from '../../services/CommunityTypes';
 function validEndpoint(url: string): boolean {
   return /^https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?$/.test(url) ||
     /^http:\/\/(127\.0\.0\.1|localhost)(:[0-9]+)?$/.test(url);
@@ -247,6 +247,15 @@ export struct FormalDashboard {
   @State communityError: string = '';
   @State communityLoadedClass: string = '';
   private communityGeneration: number = 0;
+  @State communityDraftOpen: boolean = false;
+  @State communityDraftDirty: boolean = false;
+  @State communityDraftBusy: boolean = false;
+  @State communityDraftRevision: number = 0;
+  @State communityIntroduction: string = '';
+  @State communityDraftItems: CommunityDraftInput[] = [];
+  @State communityDraftMessage: string = '';
+  private communityDraftGeneration: number = 0;
+  private communityDraftClass: string = '';
   @State draftId: string = '';
   @State draftAnswer: string = '';
   @State draftQuote: string = '';
@@ -296,7 +305,7 @@ export struct FormalDashboard {
   private timer: number = -1;
 
   onVisibilityChanged(): void {
-    if (!this.foreground) { this.clearDiscussionCache(); this.clearTiers(); this.clearNarration(); this.clearEvidence(); this.clearGrouping(); this.clearCommunity(); }
+    if (!this.foreground) { this.clearDiscussionCache(); this.clearTiers(); this.clearNarration(); this.clearEvidence(); this.clearGrouping(); this.clearCommunity(); this.clearCommunityDraft(); }
     else if (this.signedIn && !this.busy) { this.reload(); }
   }
 
@@ -322,7 +331,7 @@ export struct FormalDashboard {
   }
   aboutToDisappear(): void {
     this.active = false; clearInterval(this.timer); this.token = ''; this.password = '';
-    this.clearDiscussionCache(); this.clearTiers(); this.clearNarration(); this.clearEvidence(); this.clearGrouping(); this.clearCommunity(); this.questionItems = [];
+    this.clearDiscussionCache(); this.clearTiers(); this.clearNarration(); this.clearEvidence(); this.clearGrouping(); this.clearCommunity(); this.clearCommunityDraft(); this.questionItems = [];
   }
 
   async request(path: string, method: http.RequestMethod, body: string = '', key: string = ''): Promise<string> {
@@ -336,7 +345,7 @@ export struct FormalDashboard {
       const result = await client.request(this.endpoint + path, options);
       if (result.responseCode !== 200 && result.responseCode !== 201) {
         if (result.responseCode === 401) {
-          this.token = ''; this.signedIn = false; this.data = new Dashboard(); this.clearDiscussionCache(); this.clearTiers(); this.clearNarration(); this.clearEvidence(); this.clearGrouping();
+          this.token = ''; this.signedIn = false; this.data = new Dashboard(); this.clearDiscussionCache(); this.clearTiers(); this.clearNarration(); this.clearEvidence(); this.clearGrouping(); this.clearCommunity(); this.clearCommunityDraft();
           try { await clearSession(this.role); } catch (e) { this.message = '安全存储清理失败'; }
         }
         if (result.responseCode === 403) { throw new Error('当前账号没有操作权限'); }
@@ -699,6 +708,9 @@ export struct FormalDashboard {
     if (this.role === 'teacher' && this.tierLoadedClass && this.data.classes[this.selected]?.id !== this.tierLoadedClass) {
       this.clearTiers();
     }
+    if (this.role === 'teacher' && this.communityDraftClass && this.data.classes[this.selected]?.id !== this.communityDraftClass) {
+      this.clearCommunityDraft();
+    }
     if (this.role === 'teacher' && this.communityLoadedClass && this.data.classes[this.selected]?.id !== this.communityLoadedClass) {
       this.clearCommunity();
     }
@@ -762,6 +774,75 @@ export struct FormalDashboard {
     this.communityGeneration++; this.communityItems = []; this.communityLoadedClass = ''; this.communityError = '';
   }
 
+  clearCommunityDraft(): void {
+    this.communityDraftGeneration++; this.communityDraftOpen = false; this.communityDraftDirty = false;
+    this.communityDraftBusy = false; this.communityDraftRevision = 0; this.communityIntroduction = '';
+    this.communityDraftItems = []; this.communityDraftMessage = ''; this.communityDraftClass = '';
+  }
+
+  async openCommunityDraft(): Promise<void> {
+    const classroom = this.data.classes[this.selected];
+    if (!classroom || !this.active || !this.foreground || this.communityDraftBusy || this.communityDraftDirty) { return; }
+    this.clearCommunityDraft(); this.communityDraftBusy = true;
+    const generation = this.communityDraftGeneration;
+    try {
+      const path = '/v1/teacher/classes/' + encodeURIComponent(classroom.id) + '/community-draft';
+      const draft = JSON.parse(await this.request(path, http.RequestMethod.GET)) as CommunityDraft;
+      if (!validCommunityDraft(draft)) { throw new Error('草稿格式错误'); }
+      if (!this.active || !this.foreground || generation !== this.communityDraftGeneration ||
+        this.data.classes[this.selected]?.id !== classroom.id) { return; }
+      this.communityDraftClass = classroom.id; this.communityDraftRevision = draft.revision; this.communityIntroduction = draft.introduction;
+      this.communityDraftItems = draft.items.map((item) => {
+        const entry = new CommunityDraftInput(); entry.id = item.id; entry.guidance = item.guidance; return entry;
+      });
+      this.communityDraftOpen = true;
+    } catch (e) {
+      if (generation === this.communityDraftGeneration) { this.communityDraftMessage = '草稿加载失败，请重试'; }
+    } finally { if (generation === this.communityDraftGeneration) { this.communityDraftBusy = false; } }
+  }
+
+  changeCommunityDraft(items: CommunityDraftInput[]): void {
+    this.communityDraftItems = items; this.communityDraftDirty = true; this.communityDraftMessage = '';
+  }
+
+  addCommunityDraft(item: CommunityMaterial): void {
+    if (!this.communityDraftOpen || this.communityDraftBusy || this.communityDraftItems.length >= 30 ||
+      this.communityDraftItems.some((entry: CommunityDraftInput) => entry.id === item.id)) { return; }
+    const entry = new CommunityDraftInput(); entry.id = item.id;
+    this.changeCommunityDraft(this.communityDraftItems.concat([entry]));
+  }
+
+  moveCommunityDraft(index: number, offset: number): void {
+    const target = index + offset;
+    if (this.communityDraftBusy || target < 0 || target >= this.communityDraftItems.length) { return; }
+    this.changeCommunityDraft(moveCommunityDraft(this.communityDraftItems, index, offset));
+  }
+
+  editCommunityGuidance(index: number, value: string): void {
+    if (this.communityDraftBusy || value.length > 500) { return; }
+    this.changeCommunityDraft(editCommunityDraft(this.communityDraftItems, index, value));
+  }
+
+  async saveCommunityDraft(): Promise<void> {
+    const classroom = this.data.classes[this.selected];
+    if (!classroom || !this.communityDraftOpen || this.communityDraftBusy) { return; }
+    const generation = this.communityDraftGeneration; this.communityDraftBusy = true; this.communityDraftMessage = '';
+    const body = new CommunityDraftBody(); body.expected_revision = this.communityDraftRevision;
+    body.introduction = this.communityIntroduction; body.items = this.communityDraftItems;
+    try {
+      const path = '/v1/teacher/classes/' + encodeURIComponent(classroom.id) + '/community-draft';
+      const result = JSON.parse(await this.request(path, http.RequestMethod.PUT, JSON.stringify(body))) as CommunityDraftResult;
+      if (!Number.isInteger(result.revision) || result.revision <= body.expected_revision) { throw new Error('草稿版本错误'); }
+      if (!this.active || !this.foreground || generation !== this.communityDraftGeneration ||
+        this.data.classes[this.selected]?.id !== classroom.id) { return; }
+      this.communityDraftRevision = result.revision; this.communityDraftDirty = false; this.communityDraftMessage = '草稿已保存';
+    } catch (e) {
+      if (generation === this.communityDraftGeneration) {
+        this.communityDraftMessage = e instanceof Error ? e.message : '保存失败，请重试';
+      }
+    } finally { if (generation === this.communityDraftGeneration) { this.communityDraftBusy = false; } }
+  }
+
   async loadCommunity(): Promise<void> {
     this.clearCommunity();
     const classroom = this.data.classes[this.selected];
@@ -778,6 +859,7 @@ export struct FormalDashboard {
         communitySegmentKey(item) === this.communitySegment)) { this.communitySegment = ''; }
     } catch (e) {
       if (generation === this.communityGeneration && this.active && this.foreground) {
+        if (e instanceof Error && e.message === '当前账号没有操作权限') { this.clearCommunityDraft(); }
         this.communityError = '素材已不可用，请刷新后重试';
       }
     }
@@ -923,12 +1005,49 @@ export struct FormalDashboard {
   }
 
   @Builder
+  CommunityDraftEditor() {
+    Column({ space: 8 }) {
+      this.Title('共读编排草稿')
+      TextInput({ text: this.communityIntroduction, placeholder: '输入开场引导语' }).maxLength(500)
+        .enabled(!this.communityDraftBusy).onChange((value: string) => {
+          this.communityIntroduction = value; this.communityDraftDirty = true; this.communityDraftMessage = '';
+        })
+      ForEach(this.communityDraftItems, (entry: CommunityDraftInput, index: number) => {
+        Column({ space: 6 }) {
+          Text((index + 1).toString() + ' · ' + (this.communityItems.find((item: CommunityMaterial) => item.id === entry.id)?.text || '素材暂不可用，请刷新或移除'))
+            .fontColor(INK)
+          TextInput({ text: entry.guidance, placeholder: '输入本段引导语' }).maxLength(500)
+            .enabled(!this.communityDraftBusy).onChange((value: string) => { this.editCommunityGuidance(index, value); })
+          Row({ space: 8 }) {
+            Button('上移').enabled(!this.communityDraftBusy && index > 0).onClick(() => { this.moveCommunityDraft(index, -1); })
+            Button('下移').enabled(!this.communityDraftBusy && index + 1 < this.communityDraftItems.length)
+              .onClick(() => { this.moveCommunityDraft(index, 1); })
+            Button('移除').enabled(!this.communityDraftBusy).onClick(() => {
+              this.changeCommunityDraft(this.communityDraftItems.filter((item: CommunityDraftInput) => item.id !== entry.id));
+            })
+          }
+        }.width('100%').padding(10).backgroundColor(Color.White).borderRadius(14)
+      }, (entry: CommunityDraftInput, index: number) => entry.id + ':' + index.toString())
+      Button('保存草稿').enabled(this.communityDraftDirty && !this.communityDraftBusy)
+        .onClick(() => { this.saveCommunityDraft(); })
+      Button(this.communityDraftDirty ? '放弃修改并关闭' : '关闭草稿').enabled(!this.communityDraftBusy)
+        .onClick(() => { this.clearCommunityDraft(); })
+    }.width('100%')
+  }
+
+  @Builder
   CommunityBoard() {
     Column({ space: 10 }) {
       this.Title('班级匿名共读素材')
       Text('仅展示已审核且当前获准的内容。').fontSize(14).fontColor(MUTED)
       Button('刷新素材').backgroundColor(TINT).fontColor(ACCENT).enabled(!!this.data.classes[this.selected])
         .onClick(() => { this.loadCommunity(); })
+      if (this.communityDraftMessage) { Text(this.communityDraftMessage).fontColor(ACCENT) }
+      if (this.communityDraftOpen) { this.CommunityDraftEditor() }
+      else {
+        Button('打开编排草稿').enabled(!this.communityDraftBusy && !!this.data.classes[this.selected])
+          .onClick(() => { this.openCommunityDraft(); })
+      }
       if (this.communityError) { Text(this.communityError).fontColor(MUTED) }
       else if (this.communityLoadedClass && this.communityItems.length === 0) {
         Text('暂无获准展示的素材').fontColor(MUTED)
@@ -958,6 +1077,11 @@ export struct FormalDashboard {
           Text((item.kind === 'question' ? '匿名问题' : item.kind === 'suggestion' ? '匿名建议' : '匿名想法') + ' · ' + item.topic).fontSize(14).fontColor(ACCENT)
           Text(item.text).fontSize(17).fontColor(INK)
           Text(this.packTitle(item.packId) + ' · 片段 ' + item.segmentId).fontSize(13).fontColor(MUTED)
+          if (this.communityDraftOpen) {
+            Button('加入编排').enabled(!this.communityDraftBusy && this.communityDraftItems.length < 30 &&
+              !this.communityDraftItems.some((entry: CommunityDraftInput) => entry.id === item.id))
+              .onClick(() => { this.addCommunityDraft(item); })
+          }
         }.width('100%').padding(12).backgroundColor(Color.White).borderRadius(16)
       }, (item: CommunityMaterial) => item.id)
     }.width('100%')
@@ -1002,7 +1126,7 @@ export struct FormalDashboard {
     catch (e) { this.message = '本机已退出，服务端注销未确认'; }
     finally {
       try { await clearSession(this.role); } catch (e) { this.message = '本机安全存储清理失败，请检查系统存储'; }
-      this.clearDiscussionCache(); this.clearTiers(); this.clearNarration(); this.clearEvidence(); this.clearGrouping(); this.clearCommunity(); this.questionItems = []; this.draftId = '';
+      this.clearDiscussionCache(); this.clearTiers(); this.clearNarration(); this.clearEvidence(); this.clearGrouping(); this.clearCommunity(); this.clearCommunityDraft(); this.questionItems = []; this.draftId = '';
       this.token = ''; this.password = ''; this.signedIn = false; this.data = new Dashboard();
       this.selected = 0; this.tab = 0; this.confirm = false; this.requestKey = ''; this.busy = false;
       this.className = ''; this.classRequestKey = ''; this.inviteCode = ''; this.inviteClassId = ''; this.editTaskId = ''; this.editRevision = 0;
@@ -1212,10 +1336,10 @@ export struct FormalDashboard {
       } else {
         ForEach(this.data.classes, (c: Classroom, i: number) => {
           Button(c.name).width('100%').backgroundColor(i === this.selected ? TINT : '#F3F6FA').fontColor(i === this.selected ? ACCENT : MUTED).border({ width: 1, color: i === this.selected ? '#76DA84' : '#F3F6FA' })
-            .enabled(!this.busy).onClick(() => {
+            .enabled(!this.busy && !this.communityDraftDirty && !this.communityDraftBusy).onClick(() => {
               this.selected = i; this.confirm = false; this.editTaskId = ''; this.editRevision = 0;
               this.detailId = ''; this.inviteCode = ''; this.clearTiers(); this.clearEvidence(); this.clearGrouping();
-              this.clearNarration(); this.clearCommunity(); this.communitySegment = ''; this.communityTopic = '';
+              this.clearNarration(); this.clearCommunity(); this.clearCommunityDraft(); this.communitySegment = ''; this.communityTopic = '';
               if (this.tab === 5) { this.loadTiers(); }
               if (this.tab === 7) { this.loadNarration(); }
               if (this.tab === 8) { this.loadCommunity(); }

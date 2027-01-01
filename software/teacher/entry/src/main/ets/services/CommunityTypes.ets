@@ -11,6 +11,64 @@ export class CommunityPage {
   materials: CommunityMaterial[] = [];
 }
 
+export class CommunityDraftItem {
+  id: string = '';
+  guidance: string = '';
+  material: CommunityMaterial | null = null;
+}
+
+export class CommunityDraft {
+  revision: number = 0;
+  introduction: string = '';
+  items: CommunityDraftItem[] = [];
+}
+
+export class CommunityDraftInput {
+  id: string = '';
+  guidance: string = '';
+}
+
+export class CommunityDraftBody {
+  expected_revision: number = 0;
+  introduction: string = '';
+  items: CommunityDraftInput[] = [];
+}
+
+export class CommunityDraftResult {
+  revision: number = 0;
+}
+
+export function moveCommunityDraft(items: CommunityDraftInput[], index: number, offset: number): CommunityDraftInput[] {
+  const target = index + offset;
+  if (index < 0 || index >= items.length || target < 0 || target >= items.length) { return items; }
+  const next = items.slice(); const entry = next[index]; next[index] = next[target]; next[target] = entry;
+  return next;
+}
+
+export function editCommunityDraft(items: CommunityDraftInput[], index: number, guidance: string): CommunityDraftInput[] {
+  if (index < 0 || index >= items.length || guidance.length > 500) { return items; }
+  const next = items.slice(); const entry = new CommunityDraftInput();
+  entry.id = next[index].id; entry.guidance = guidance; next[index] = entry;
+  return next;
+}
+
+export function validCommunityDraft(draft: CommunityDraft): boolean {
+  if (!draft || !Number.isInteger(draft.revision) || draft.revision < 0 || typeof draft.introduction !== 'string' ||
+    draft.introduction.length > 500 || !Array.isArray(draft.items) || draft.items.length > 30) { return false; }
+  const ids: string[] = [];
+  return draft.items.every((item: CommunityDraftItem) => {
+    if (!item || typeof item.id !== 'string' || !item.id || ids.includes(item.id) ||
+      typeof item.guidance !== 'string' || item.guidance.length > 500) { return false; }
+    if (item.material !== null) {
+      if (!item.material || item.material.id !== item.id) { return false; }
+      const page = new CommunityPage(); page.materials = [item.material];
+      if (!validCommunityPage(page)) { return false; }
+    }
+    ids.push(item.id);
+    return true;
+  });
+}
+
 export function communityTopics(): string[] {
   return ['故事情节', '角色行为', '自然现象', '词语理解', '表达想法'];
 }
