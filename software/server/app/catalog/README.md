@@ -19,3 +19,9 @@
 家长端可选择已校对的 StoryPack ZIP，确认家庭使用权后上传至 `POST /v1/families/{family_id}/private-packs`。请求使用家长 Bearer 凭据、`application/zip` 和 `X-Private-Use-Confirmed: true`。清单的 `rights.scope` 须为 `family_private`。压缩包上限 16 MB，解压总量上限 64 MB，拒绝路径穿越、链接及重复文件名。
 
 服务重新核对监护关系，为家庭生成独立书目和版次标识。相同账号重复导入相同内容返回原书包。家庭看板只返回当前监护关系下的私有书包，教师看板仅返回公共书包。使用权确认由家长作出，公开上架仍需独立审核。
+
+## 公共上架审核
+
+申请人通过 `POST /v1/app/{parent|teacher}/public-story-applications` 上传独立的 `public_library` 范围 StoryPack ZIP，使用 `X-Public-Submission-Confirmed: true` 确认申请。提交只保存待审清单和校验后的资源，不产生公开书包。申请人可通过同一路径追加申请编号查询状态。
+
+运维在数据库 `story_content_reviewers` 为独立审核账号授权。审核员以教师会话访问 `GET /v1/content-review/public-applications`，按申请编号查看清单及 `/assets/{sha256}` 资源，再向 `/decision` 提交 `decision`、`reference`、`reason`、`rightsVerified`、`privacyVerified`。批准要求已核验权利和隐私，审核人不能是申请人。拒绝不会发布。申请内容及终审记录不可修改。私有书包不会自动转为公共版本，审核员仍须检查文本、音频与来源中的私人信息。待审和拒绝资源保留在受控资源存储中，需按部署的数据保留规则管理。

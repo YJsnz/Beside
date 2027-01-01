@@ -52,6 +52,7 @@ from .reading.routes import router as reading_router
 from .safety_learning.routes import router as safety_learning_router
 from .narrator.routes import router as narrator_router
 from .catalog.private_pack_routes import router as private_pack_router
+from .catalog.public_review_routes import router as public_review_router
 from .sync.routes import router as sync_router
 from .sync.inbox_routes import router as inbox_router
 
@@ -85,6 +86,7 @@ app.include_router(assignments_router)
 app.include_router(asset_router)
 app.include_router(book_tags_router)
 app.include_router(private_pack_router)
+app.include_router(public_review_router)
 app.include_router(manifest_router)
 app.include_router(device_profiles_router)
 app.include_router(device_unbinding_router)

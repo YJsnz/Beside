@@ -459,7 +459,7 @@
 - [x] P03-08 内容 · 校对音频和引用 → 缺失资源或无效证据时阻止导出。
 - [x] P03-09 家长 · 创建家庭私有绘本 → 本家庭可用，另一家庭及教师看不到同名私有包。
 - [ ] P03-10 教师 · 提交教学绘本 → 审核通过后只能在许可范围内分配。
-- [ ] P03-11 服务 · 处理公共上架申请 → 另行核验权利和审核，公共版本不含私有记录。
+- [x] P03-11 服务 · 处理公共上架申请 → 另行核验权利和审核，公共版本不含私有记录。
 
 ### P04 多轮家长助手
 
@@ -1141,6 +1141,7 @@
 | 2027-01-01 | E2E-01 | Windows、隔离 PostgreSQL、正式 HTTP 路由、离线 PCM 接收器 | `python -B -m unittest test_p0_formal_closure.FormalClosureTests.test_unenrolled_parent_schedules_and_reopens_dated_plan -v` 通过。未入班计划就绪、离线暂停续读、重启后重复补传不增加统计，取消后授权失效。未测扬声器和鸿蒙点击。 |
 | 2027-01-01 | E2E-02 | Windows、隔离 PostgreSQL、正式 HTTP 路由、模拟设备 | `python -B -m unittest test_p0_formal_closure.FormalClosureTests.test_family_revision_and_two_profiles_do_not_share_progress -v` 通过。换人令牌失效，修订后旧授权事件被拒绝，第二档案独立完读。未测实体换卡。 |
 | 2027-01-01 | P03-09 | Windows、隔离 PostgreSQL、正式 HTTP、DevEco | `python -B -m unittest test_private_packs -v` 2 项通过，同名私有包分户，教师不可见，跨户计划拒绝；家长 HAP 构建成功。文件选择与上传的鸿蒙实机操作未测。 |
+| 2027-01-01 | P03-11 | Windows、隔离 PostgreSQL、正式 HTTP | `python -B -m unittest test_public_reviews -v` 2 项通过。独立审核权利与隐私后发布，拒绝、自审和未核验均不能发布；已终审记录不可修改。私密信息仍需人工核验。 |
 
 ## 首次推送的提交编号对照
 
