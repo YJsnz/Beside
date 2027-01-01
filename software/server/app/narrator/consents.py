@@ -109,13 +109,14 @@ def revoke_consent(conn, token, child, cid):
 def list_consents(conn, token, child):
     with conn.transaction(), conn.cursor() as cur:
         member, family = _guardian(conn, cur, token, child)
-        cur.execute("""SELECT id,owner_member_id,scope_sha256,confirmed_at,revoked_at FROM narrator_consents
+        cur.execute("""SELECT id,owner_member_id,scope_sha256,confirmed_at,revoked_at,
+            EXISTS (SELECT 1 FROM narrator_samples s WHERE s.consent_id=narrator_consents.id) FROM narrator_consents
             WHERE child_id=%s AND family_id=%s ORDER BY created_at DESC,id LIMIT 100""", (child, family))
         rows = cur.fetchall()
         items = []
-        for cid, owner, digest, confirmed, revoked in rows:
+        for cid, owner, digest, confirmed, revoked, sample_ready in rows:
             cur.execute("SELECT pack_id FROM narrator_consent_packs WHERE consent_id=%s ORDER BY pack_id", (cid,))
             items.append({"id": cid, "ownerMemberId": owner, "isOwner": member == owner, "purpose": PURPOSE,
                           "packIds": [r[0] for r in cur.fetchall()], "scopeSha256": digest,
-                          "status": "revoked" if revoked else "confirmed" if confirmed else "pending"})
+                          "sampleReady": sample_ready, "status": "revoked" if revoked else "confirmed" if confirmed else "pending"})
         return {"items": items}

@@ -25,7 +25,8 @@ class NarratorConsentTests(unittest.TestCase):
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
         self.conn = self.fixture.conn
-        self.conn.execute(Path("software/server/db/057_narrator_consents.sql").read_text(encoding="utf8"), prepare=False)
+        for name in ("057_narrator_consents.sql", "058_narrator_samples.sql"):
+            self.conn.execute((Path("software/server/db") / name).read_text(encoding="utf8"), prepare=False)
         self.child = self.fixture._setup_context()
         self.pack = self.fixture._publish_pack()
         self.owner_account, self.owner = self.fixture._add_guardian_account(self.child["family_id"], self.child["child_id"])

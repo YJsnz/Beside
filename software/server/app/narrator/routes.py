@@ -5,8 +5,9 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from ..family_interaction.practice_media_routes import _run, _json
+from ..family_interaction.practice_reply_routes import _audio
 from ..questions.answer_routes import _token, _error, HEADERS
-from . import consents
+from . import consents, samples
 
 router = APIRouter()
 
@@ -50,6 +51,17 @@ async def confirm(child: str, cid: str, request: Request):
 async def revoke(child: str, cid: str, request: Request):
     try:
         result = await run_in_threadpool(_run, consents.revoke_consent, _token(request), child, cid)
+        return JSONResponse(result, headers=HEADERS)
+    except Exception as exc:
+        return _error(exc)
+
+
+@router.put("/v1/children/{child}/narrator-consents/{cid}/sample")
+async def upload_sample(child: str, cid: str, request: Request):
+    try:
+        token = _token(request)
+        data = await _audio(request)
+        result = await run_in_threadpool(_run, samples.save_sample, token, child, cid, data)
         return JSONResponse(result, headers=HEADERS)
     except Exception as exc:
         return _error(exc)
