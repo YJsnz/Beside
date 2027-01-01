@@ -3,6 +3,7 @@ import { ACCENT, INK, MUTED, PAPER, TINT, LINE, WARM } from '../design/Design';
 import { http } from '@kit.NetworkKit';
 import { StoredSession, readSession, saveSession, clearSession } from '../../services/SessionStore';
 import { InboxItem, InboxPage, InboxOpened, validInboxPage, notificationLabel } from '../../services/NotificationTypes';
+import { CommunityMaterial, CommunityPage, validCommunityPage } from '../../services/CommunityTypes';
 function validEndpoint(url: string): boolean {
   return /^https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?$/.test(url) ||
     /^http:\/\/(127\.0\.0\.1|localhost)(:[0-9]+)?$/.test(url);
@@ -240,6 +241,10 @@ export struct FormalDashboard {
   private messageKey: string = '';
   private messageBody: string = '';
   @State questionItems: QuestionItem[] = [];
+  @State communityItems: CommunityMaterial[] = [];
+  @State communityError: string = '';
+  @State communityLoadedClass: string = '';
+  private communityGeneration: number = 0;
   @State draftId: string = '';
   @State draftAnswer: string = '';
   @State draftQuote: string = '';
@@ -289,7 +294,7 @@ export struct FormalDashboard {
   private timer: number = -1;
 
   onVisibilityChanged(): void {
-    if (!this.foreground) { this.clearDiscussionCache(); this.clearTiers(); this.clearNarration(); this.clearEvidence(); this.clearGrouping(); }
+    if (!this.foreground) { this.clearDiscussionCache(); this.clearTiers(); this.clearNarration(); this.clearEvidence(); this.clearGrouping(); this.clearCommunity(); }
     else if (this.signedIn && !this.busy) { this.reload(); }
   }
 
@@ -315,7 +320,7 @@ export struct FormalDashboard {
   }
   aboutToDisappear(): void {
     this.active = false; clearInterval(this.timer); this.token = ''; this.password = '';
-    this.clearDiscussionCache(); this.clearTiers(); this.clearNarration(); this.clearEvidence(); this.clearGrouping(); this.questionItems = [];
+    this.clearDiscussionCache(); this.clearTiers(); this.clearNarration(); this.clearEvidence(); this.clearGrouping(); this.clearCommunity(); this.questionItems = [];
   }
 
   async request(path: string, method: http.RequestMethod, body: string = '', key: string = ''): Promise<string> {
@@ -692,6 +697,9 @@ export struct FormalDashboard {
     if (this.role === 'teacher' && this.tierLoadedClass && this.data.classes[this.selected]?.id !== this.tierLoadedClass) {
       this.clearTiers();
     }
+    if (this.role === 'teacher' && this.communityLoadedClass && this.data.classes[this.selected]?.id !== this.communityLoadedClass) {
+      this.clearCommunity();
+    }
     this.packIndex = 0;
     if (oldPack) {
       const index = next.packs.findIndex((p: Pack) => p.id === oldPack);
@@ -726,8 +734,11 @@ export struct FormalDashboard {
     const previousAdvice = this.advice.taskId; const adviceRevision = this.advice.revision;
     this.clearEvidence();
     this.busy = true; this.message = '';
-    try { await this.refresh(); await this.refreshNotifications(); }
-    catch (e) { this.clearDiscussionCache(); this.message = e instanceof Error ? e.message : '刷新失败'; }
+    try {
+      await this.refresh(); await this.refreshNotifications();
+      if (this.role === 'teacher' && this.tab === 8) { await this.loadCommunity(); }
+    }
+    catch (e) { this.clearDiscussionCache(); this.clearCommunity(); this.message = e instanceof Error ? e.message : '刷新失败'; }
     finally { this.busy = false; }
     if (previousEvidence && this.foreground && this.signedIn) {
       const task = this.data.classes[this.selected]?.tasks.find((t: Task) => t.id === previousEvidence && t.revision === previousRevision);
@@ -743,6 +754,29 @@ export struct FormalDashboard {
     this.clearInbox();
     this.threads = []; this.messages = []; this.threadId = ''; this.discussionText = '';
     this.messageKey = ''; this.messageBody = ''; this.moreMessages = false; this.unreadCount = 0;
+  }
+
+  clearCommunity(): void {
+    this.communityGeneration++; this.communityItems = []; this.communityLoadedClass = ''; this.communityError = '';
+  }
+
+  async loadCommunity(): Promise<void> {
+    this.clearCommunity();
+    const classroom = this.data.classes[this.selected];
+    if (!classroom || !this.active || !this.foreground || this.role !== 'teacher') { return; }
+    const generation = this.communityGeneration;
+    try {
+      const path = '/v1/teacher/classes/' + encodeURIComponent(classroom.id) + '/community-materials';
+      const page = JSON.parse(await this.request(path, http.RequestMethod.GET)) as CommunityPage;
+      if (!validCommunityPage(page)) { throw new Error('素材格式错误'); }
+      if (!this.active || !this.foreground || this.tab !== 8 || generation !== this.communityGeneration ||
+        this.data.classes[this.selected]?.id !== classroom.id) { return; }
+      this.communityItems = page.materials; this.communityLoadedClass = classroom.id;
+    } catch (e) {
+      if (generation === this.communityGeneration && this.active && this.foreground) {
+        this.communityError = '素材已不可用，请刷新后重试';
+      }
+    }
   }
 
   async refreshNotifications(): Promise<void> {
@@ -885,6 +919,27 @@ export struct FormalDashboard {
   }
 
   @Builder
+  CommunityBoard() {
+    Column({ space: 10 }) {
+      this.Title('班级匿名共读素材')
+      Text('仅展示已审核且当前获准的内容。').fontSize(14).fontColor(MUTED)
+      Button('刷新素材').backgroundColor(TINT).fontColor(ACCENT).enabled(!!this.data.classes[this.selected])
+        .onClick(() => { this.loadCommunity(); })
+      if (this.communityError) { Text(this.communityError).fontColor(MUTED) }
+      else if (this.communityLoadedClass && this.communityItems.length === 0) {
+        Text('暂无获准展示的素材').fontColor(MUTED)
+      }
+      ForEach(this.communityItems, (item: CommunityMaterial) => {
+        Column({ space: 8 }) {
+          Text((item.kind === 'question' ? '匿名问题' : '匿名想法') + ' · ' + item.topic).fontSize(14).fontColor(ACCENT)
+          Text(item.text).fontSize(17).fontColor(INK)
+          Text(this.packTitle(item.packId) + ' · 片段 ' + item.segmentId).fontSize(13).fontColor(MUTED)
+        }.width('100%').padding(12).backgroundColor(Color.White).borderRadius(16)
+      }, (item: CommunityMaterial) => item.id)
+    }.width('100%')
+  }
+
+  @Builder
   QuestionInbox() {
     Column({ space: 10 }) {
       this.Title('获准查看的待答问题')
@@ -923,7 +978,7 @@ export struct FormalDashboard {
     catch (e) { this.message = '本机已退出，服务端注销未确认'; }
     finally {
       try { await clearSession(this.role); } catch (e) { this.message = '本机安全存储清理失败，请检查系统存储'; }
-      this.clearDiscussionCache(); this.clearTiers(); this.clearNarration(); this.clearEvidence(); this.clearGrouping(); this.questionItems = []; this.draftId = '';
+      this.clearDiscussionCache(); this.clearTiers(); this.clearNarration(); this.clearEvidence(); this.clearGrouping(); this.clearCommunity(); this.questionItems = []; this.draftId = '';
       this.token = ''; this.password = ''; this.signedIn = false; this.data = new Dashboard();
       this.selected = 0; this.tab = 0; this.confirm = false; this.requestKey = ''; this.busy = false;
       this.className = ''; this.classRequestKey = ''; this.inviteCode = ''; this.inviteClassId = ''; this.editTaskId = ''; this.editRevision = 0;
@@ -1136,9 +1191,10 @@ export struct FormalDashboard {
             .enabled(!this.busy).onClick(() => {
               this.selected = i; this.confirm = false; this.editTaskId = ''; this.editRevision = 0;
               this.detailId = ''; this.inviteCode = ''; this.clearTiers(); this.clearEvidence(); this.clearGrouping();
-              this.clearNarration();
+              this.clearNarration(); this.clearCommunity();
               if (this.tab === 5) { this.loadTiers(); }
               if (this.tab === 7) { this.loadNarration(); }
+              if (this.tab === 8) { this.loadCommunity(); }
             })
         }, (c: Classroom, i: number) => c.id + ':' + (i === this.selected).toString())
         if (this.data.classes.length === 0) { Text('暂无任教班级') }
@@ -1555,6 +1611,8 @@ export struct FormalDashboard {
             if (this.role === 'teacher') {
               Button('听法配置').backgroundColor(this.tab === 7 ? TINT : '#F3F6FA').fontColor(ACCENT)
                 .enabled(!this.busy).onClick(() => { this.tab = 7; this.loadNarration(); })
+              Button('匿名共读').backgroundColor(this.tab === 8 ? TINT : '#F3F6FA').fontColor(ACCENT)
+                .enabled(!this.busy).onClick(() => { this.tab = 8; this.loadCommunity(); })
             }
             if (this.tab === 1) { this.Catalog() }
             else if (this.tab === 2 && this.role === 'teacher') { this.ClassManagement() }
@@ -1563,6 +1621,7 @@ export struct FormalDashboard {
             else if (this.tab === 5 && this.role === 'teacher') { this.TierSettings() }
             else if (this.tab === 6) { this.NotificationInbox() }
             else if (this.tab === 7 && this.role === 'teacher') { this.NarrationSettings() }
+            else if (this.tab === 8 && this.role === 'teacher') { this.CommunityBoard() }
             else if (this.role === 'parent') { this.ParentReport() }
             else { this.TeacherBoard() }
           }
