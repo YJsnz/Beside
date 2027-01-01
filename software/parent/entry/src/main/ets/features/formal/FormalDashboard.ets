@@ -3,6 +3,7 @@ import { ACCENT, INK, MUTED, PAPER, TINT, LINE, WARM } from '../design/Design';
 import { http } from '@kit.NetworkKit';
 import { common } from '@kit.AbilityKit';
 import { PracticeAudio } from './PracticeAudio';
+import { NarratorConsent } from './NarratorConsent';
 import { SimulationItem, SimulationResult, validSimulationResult } from './SimulationState';
 import { StoredSession, readSession, saveSession, clearSession } from '../../services/SessionStore';
 import { InboxItem, InboxPage, InboxOpened, validInboxPage, notificationLabel } from '../../services/NotificationTypes';
@@ -2267,6 +2268,8 @@ export struct FormalDashboard {
     const pack = this.data.packs.find((p: Pack) => p.id === id);
     return pack ? pack.title : id;
   }
+  narratorBookIds(): string[] { return this.data.packs.map((p: Pack) => p.id); }
+  narratorBookTitles(): string[] { return this.data.packs.map((p: Pack) => p.title); }
 
   planStatus(status: string): string {
     if (status === 'completed') { return '已完成'; }
@@ -3398,6 +3401,8 @@ export struct FormalDashboard {
                 .enabled(!this.busy && !this.voiceTarget).onClick(() => { this.tab = 14; this.loadDailyLimit(); })
               Button('模拟孩子提问').backgroundColor(this.tab === 15 ? TINT : '#F3F6FA').fontColor(ACCENT)
                 .enabled(!this.busy && !this.voiceTarget).onClick(() => { this.tab = 15; this.clearSimulation(); })
+              Button('父母专属朗读').backgroundColor(this.tab === 16 ? TINT : '#F3F6FA').fontColor(ACCENT)
+                .enabled(!this.busy && !this.voiceTarget).onClick(() => { this.tab = 16; })
             }
             if (this.tab === 1) { this.Catalog() }
             else if (this.tab === 2 && this.role === 'parent') { this.DevicePairing() }
@@ -3414,6 +3419,10 @@ export struct FormalDashboard {
             else if (this.tab === 13 && this.role === 'parent') { this.FamilyVoiceView() }
             else if (this.tab === 14 && this.role === 'parent') { this.DailyLimitView() }
             else if (this.tab === 15 && this.role === 'parent') { this.SimulationView() }
+            else if (this.tab === 16 && this.role === 'parent' && this.data.children[this.selected]) {
+              NarratorConsent({ childId: this.data.children[this.selected].id, foreground: this.foreground,
+                endpoint: this.endpoint, token: this.token, bookIds: this.narratorBookIds(), bookTitles: this.narratorBookTitles() })
+            }
             else if (this.role === 'parent') { this.ParentReport() }
             else { this.TeacherBoard() }
           }
