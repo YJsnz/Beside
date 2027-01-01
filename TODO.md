@@ -638,7 +638,7 @@
 ### R34 班级看板
 
 - [x] R34-01 教师 · 按片段和主题浏览匿名问题、想法与建议 → 筛选后仅展示匹配主题。
-- [ ] R34-02 教师 · 打开全班展示模式 → 隐去私信、姓名、个人档位、工单和排名。
+- [x] R34-02 教师 · 打开全班展示模式 → 隐去私信、姓名、个人档位、工单和排名。
 
 ### R35 次日编排
 
@@ -1117,6 +1117,7 @@
 | 2027-01-01 | R35-01 | Windows，DevEco SDK、Node、隔离 PostgreSQL 17 | 教师 HAP 构建成功，`community.test.cjs` 4 项与 `test_community_drafts.py` 3 项通过，覆盖选择列表、排序、引导语和草稿重开。未签名、未在鸿蒙设备实点。 |
 | 2027-01-01 | R35-04 | Windows，隔离 PostgreSQL 17、FastAPI | `test_community_class_publications.py` 2 项通过，验证版本冲突、重复发布、不可改写、展示撤权隐藏和发布前复核。教师预览及展示界面待 R35-02。 |
 | 2027-01-01 | R35-02 | Windows，DevEco SDK、Node、隔离 PostgreSQL 17 | 教师 HAP 构建成功，`community.test.cjs` 5 项和 `test_community_class_publications.py` 2 项通过。预览、确认发布、全班展示及失效提示已接入，未签名、未在鸿蒙设备实点。 |
+| 2027-01-01 | R34-02 | Windows，DevEco SDK、Node | 教师 HAP 构建成功，`community.test.cjs` 验证展示拒绝姓名、私信、档位、排名和工单等额外字段。全班模式隐藏其他业务导航；未签名、未在鸿蒙设备实点。 |
 
 ## 首次推送的提交编号对照
 

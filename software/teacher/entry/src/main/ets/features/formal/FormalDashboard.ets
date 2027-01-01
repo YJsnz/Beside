@@ -1144,7 +1144,7 @@ export struct FormalDashboard {
           .onClick(() => { this.openCommunityDraft(); })
       }
       if (this.communityPresentationMode === 0) {
-        Button('查看已发布展示').enabled(!!this.data.classes[this.selected] && !this.communityDraftDirty && !this.communityDraftBusy)
+        Button('全班展示').enabled(!!this.data.classes[this.selected] && !this.communityDraftDirty && !this.communityDraftBusy)
           .onClick(() => { this.loadCommunityPresentation(2); })
       }
       if (this.communityPresentationMode === 0) {

@@ -62,4 +62,8 @@ test('display accepts revoked placeholders without guidance', () => {
   assert.equal(validCommunityDisplay(display), true);
   assert.equal(validCommunityDisplay({ ...display, items: [{ material: null, guidance: '旧引导' }] }), false);
   assert.equal(validCommunityDisplay({ ...display, version: -1 }), false);
+  assert.equal(validCommunityDisplay({ ...display, privateMessages: [] }), false);
+  for (const field of ['nickname', 'rank', 'tier', 'ticket', 'privateMessage']) {
+    assert.equal(validCommunityDisplay({ ...display, items: [{ material: { ...item, [field]: 'private' }, guidance: '' }] }), false);
+  }
 });

@@ -61,10 +61,13 @@ export class CommunityPublishResult {
 export function validCommunityDisplay(display: CommunityDisplay): boolean {
   if (!display || !Number.isInteger(display.version) || display.version < 0 || typeof display.introduction !== 'string' ||
     display.introduction.length > 500 || !Array.isArray(display.items) || display.items.length > 30) { return false; }
+  if (Object.keys(display).some((key: string) => !['version', 'introduction', 'items'].includes(key))) { return false; }
   return display.items.every((item: CommunityDisplayItem) => {
     if (!item || typeof item.guidance !== 'string' || item.guidance.length > 500) { return false; }
+    if (Object.keys(item).some((key: string) => !['material', 'guidance'].includes(key))) { return false; }
     if (item.material === null) { return item.guidance === ''; }
     if (!item.material) { return false; }
+    if (Object.keys(item.material).some((key: string) => !['id', 'kind', 'packId', 'segmentId', 'text', 'topic'].includes(key))) { return false; }
     const page = new CommunityPage(); page.materials = [item.material];
     return validCommunityPage(page);
   });
