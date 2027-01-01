@@ -12,9 +12,11 @@ from .privacy import AnonymousText
 from .public_material import public_material
 
 
-def select_replay_materials(conn, principal, *, profile_id, pack_id, segment_id, assignment_id, grant_id):
+def select_replay_materials(conn, principal, *, profile_id, pack_id, segment_id, assignment_id, grant_id, publication_id=None):
     for value in (profile_id, pack_id, segment_id, assignment_id, grant_id):
         _id(value)
+    if publication_id is not None:
+        _id(publication_id)
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         raw = manifest_access.read_published_manifest(conn, principal, profile_id=profile_id,
             pack_id=pack_id, assignment_id=assignment_id)
@@ -42,6 +44,7 @@ def select_replay_materials(conn, principal, *, profile_id, pack_id, segment_id,
             JOIN class_grants g ON g.id=i.grant_id AND g.revoked_at IS NULL
             JOIN enrollments e ON e.id=i.enrollment_id AND e.status='active'
             WHERE pub.revoked_at IS NULL AND i.class_id=%s AND i.child_id<>%s
+              AND (%s::text IS NULL OR pub.id=%s)
               AND g.granted_at<=clock_timestamp() AND (g.expires_at IS NULL OR g.expires_at>clock_timestamp())
               AND sp.published_at<=clock_timestamp() AND sp.expires_at>clock_timestamp()
               AND (sp.visibility='public' OR (sp.visibility='family' AND sp.family_id=%s))
@@ -50,7 +53,8 @@ def select_replay_materials(conn, principal, *, profile_id, pack_id, segment_id,
                   AND sm.source_segment_id=i.segment_id AND sm.target_pack_id=%s
                   AND sm.target_segment_id=%s AND sm.revoked_at IS NULL))
             ORDER BY pub.published_at DESC,pub.id LIMIT 100 FOR SHARE OF pub,i,sp""",
-            (target["class_id"], target["child_id"], target["family_id"], pack_id, segment_id, pack_id, segment_id))
+            (target["class_id"], target["child_id"], publication_id, publication_id, target["family_id"],
+             pack_id, segment_id, pack_id, segment_id))
         candidates = cur.fetchall()
         result = []
         for item in candidates:

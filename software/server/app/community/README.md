@@ -36,6 +36,8 @@
 
 记忆叠加使用不可改写的上游发布引用。读取和审核时递归核对上游许可及发布状态，任一上游失效即隐藏下游。循环或超过 32 层时拒绝读取。对外结果不返回上游原文或来源身份。
 
+`POST /v1/reader/community/memory-additions` 接收分享意愿字段及 `parent_publication_id`。仅允许明确确认的想法或建议，核对接收许可、同班位置与公开来源后登记。重试必须保持原内容和上游引用。新内容须独立审核发布。
+
 ## 接收者回放筛选
 
 `POST /v1/reader/community/replay-materials` 接收 `profile_id`、`pack_id`、`segment_id`、`assignment_id` 和接收者当次 `grant_id`。设备凭据、任务、接收者许可和书包访问权限均在事务中核对。服务只返回同班其他孩子经审核的文本、主题、类型和发布编号。跨版须有有效位置映射，来源许可和发布记录也须仍有效。

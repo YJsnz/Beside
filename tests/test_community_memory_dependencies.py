@@ -48,3 +48,13 @@ class MemoryDependencyTests(unittest.TestCase):
         self.conn.execute("UPDATE class_grants SET revoked_at=now() WHERE id=%s", (self.fixture.source_grant,))
         with self.assertRaises(PermissionError):
             review_source(self.conn, self.intent)
+
+    def test_wrong_position_link_is_never_visible(self):
+        target, fields = self.fixture.target, self.fixture.fields
+        intent, _ = record_share_intent(self.conn, target["principal"], source_event_id="wrong-position",
+            profile_id=target["profile_id"], pack_id=fields["pack_id"], segment_id="seg-2",
+            assignment_id=fields["assignment_id"], grant_id=fields["grant_id"], kind="idea",
+            child_confirmed=True, simulated=False, idea_text="另一页的想法。")
+        self.conn.execute("INSERT INTO community_memory_links VALUES (%s,%s)", (intent, self.fixture.publication))
+        with self.assertRaises(PermissionError):
+            review_source(self.conn, intent)

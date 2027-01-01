@@ -51,7 +51,10 @@ def _active_intent(cur, intent_id, _seen=()):
         WHERE l.child_intent_id=%s FOR SHARE OF l,p""", (intent_id,))
     parent = cur.fetchone()
     if parent:
-        _active_intent(cur, parent["intent_id"], (*_seen, intent_id))
+        from .position_mapping import resolve_position_mapping
+        source = _active_intent(cur, parent["intent_id"], (*_seen, intent_id))
+        if resolve_position_mapping(cur.connection, source["pack_id"], source["segment_id"], row["pack_id"]) != row["segment_id"]:
+            raise PermissionError("share position dependency unavailable")
     else:
         cur.execute("SELECT 1 FROM community_memory_links WHERE child_intent_id=%s", (intent_id,))
         if cur.fetchone():

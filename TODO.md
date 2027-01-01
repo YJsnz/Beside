@@ -612,7 +612,7 @@
 
 ### R29 记忆叠加
 
-- [ ] R29-01 服务 · 将新想法关联同位置的上一个节点 → 重试不重复，新内容单独授权和审核。
+- [x] R29-01 服务 · 将新想法关联同位置的上一个节点 → 重试不重复，新内容单独授权和审核。
 - [x] R29-02 服务 · 处理上游内容撤回 → 下游无法独立展示时一并隐藏，无法反查原文。
 
 ### R30 主题素材
@@ -1120,6 +1120,7 @@
 | 2027-01-01 | R34-02 | Windows，DevEco SDK、Node | 教师 HAP 构建成功，`community.test.cjs` 验证展示拒绝姓名、私信、档位、排名和工单等额外字段。全班模式隐藏其他业务导航；未签名、未在鸿蒙设备实点。 |
 | 2027-01-01 | R30-04 | Windows，隔离 PostgreSQL 17 | `test_community_teacher_materials.py` 验证按书包、段落和主题分组，跨班拒绝，撤权后分组消失。超过扫描上限时返回截断标记。 |
 | 2027-01-01 | R29-02 | Windows，隔离 PostgreSQL 17 | `test_community_memory_dependencies.py` 2 项通过，验证上游发布或许可撤回后下游不可审核或展示，关联不可删除。叠加接收接口待 R29-01。 |
+| 2027-01-01 | R29-01 | Windows，隔离 PostgreSQL 17、FastAPI | `test_community_memory_additions.py` 和 `test_community_memory_dependencies.py` 共 7 项通过，验证同位置授权、重试与冲突、上游绑定不可改写及错位隐藏。新增内容须独立审核。 |
 
 ## 首次推送的提交编号对照
 

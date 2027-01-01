@@ -17,6 +17,7 @@ from .community.replay_routes import router as community_replay_router
 from .community.teacher_routes import router as community_teacher_router
 from .community.draft_routes import router as community_draft_router
 from .community.publication_routes import router as community_publication_router
+from .community.memory_routes import router as community_memory_router
 from .ai.parent_assistant.routes import router as parent_assistant_router
 from .ai.recommendations.routes import router as recommendations_router
 from .ai.reader_qa.zipvoice_warmup import prewarm_zipvoice_phrases, warmup_zipvoice
@@ -72,6 +73,7 @@ app.include_router(community_replay_router)
 app.include_router(community_teacher_router)
 app.include_router(community_draft_router)
 app.include_router(community_publication_router)
+app.include_router(community_memory_router)
 app.include_router(parent_assistant_router)
 app.include_router(recommendations_router)
 app.include_router(auth_router)
