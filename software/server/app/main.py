@@ -50,6 +50,7 @@ from .questions.answer_routes import router as answer_drafts_router
 from .discussions.routes import router as discussions_router
 from .reading.routes import router as reading_router
 from .safety_learning.routes import router as safety_learning_router
+from .narrator.routes import router as narrator_router
 from .sync.routes import router as sync_router
 from .sync.inbox_routes import router as inbox_router
 
@@ -104,6 +105,7 @@ app.include_router(answer_drafts_router)
 app.include_router(discussions_router)
 app.include_router(reading_router)
 app.include_router(safety_learning_router)
+app.include_router(narrator_router)
 app.include_router(sync_router)
 app.include_router(inbox_router)
 
