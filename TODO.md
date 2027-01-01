@@ -623,7 +623,7 @@
 ### R31 撤回联动
 
 - [x] R31-04 服务 · 撤回共创用途授权 → 队列、回放、看板、编排中的引用一同失效。
-- [ ] R31-05 联调 · 两个家庭和两个班验证 M3-01 → 旧链接和重新登录都不能恢复已撤回的分享。
+- [x] R31-05 联调 · 两个家庭和两个班验证 M3-01 → 旧链接和重新登录都不能恢复已撤回的分享。
 
 ### R32 共读脱敏
 
@@ -1122,6 +1122,7 @@
 | 2027-01-01 | R29-02 | Windows，隔离 PostgreSQL 17 | `test_community_memory_dependencies.py` 2 项通过，验证上游发布或许可撤回后下游不可审核或展示，关联不可删除。叠加接收接口待 R29-01。 |
 | 2027-01-01 | R29-01 | Windows，隔离 PostgreSQL 17、FastAPI | `test_community_memory_additions.py` 和 `test_community_memory_dependencies.py` 共 7 项通过，验证同位置授权、重试与冲突、上游绑定不可改写及错位隐藏。新增内容须独立审核。 |
 | 2027-01-01 | R31-04 | Windows，隔离 PostgreSQL 17、FastAPI | `test_community*.py` 27 项通过，验证用途许可撤回后审核队列、看板和编排引用失效，重新授权不恢复旧引用；独立回放许可仍有效。 |
+| 2027-01-01 | R31-05 | Windows，隔离 PostgreSQL 17，模拟设备 | `test_community_withdrawal_scenario.py` 通过。两个班、多个家庭使用真实服务会话，撤回后旧分享、审核队列、回放及编排均失效；重新登录和重新授权不恢复旧内容，另一班不受影响。未进行实物播放。 |
 
 ## 首次推送的提交编号对照
 
