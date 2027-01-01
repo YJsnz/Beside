@@ -3,6 +3,7 @@ import { ACCENT, INK, MUTED, PAPER, TINT, LINE, WARM } from '../design/Design';
 import { http } from '@kit.NetworkKit';
 import { common } from '@kit.AbilityKit';
 import { PracticeAudio } from './PracticeAudio';
+import { SimulationItem, SimulationResult, validSimulationResult } from './SimulationState';
 import { StoredSession, readSession, saveSession, clearSession } from '../../services/SessionStore';
 import { InboxItem, InboxPage, InboxOpened, validInboxPage, notificationLabel } from '../../services/NotificationTypes';
 import { buildPlanBody, localPlanDate, validPlanRange } from './PlanDates';
@@ -174,6 +175,7 @@ class Child {
 class Task { id: string = ''; revision: number = 0; total: number = 0; completed: number = 0; reading: number = 0; }
 class Classroom { id: string = ''; name: string = ''; tasks: Task[] = []; }
 class Pack { id: string = ''; title: string = ''; segmentIds: string[] = []; }
+class SimulationBody { packId: string = ''; segmentId: string = ''; }
 class PracticeSegment { id: string = ''; page: number = 0; text: string = ''; }
 class TaskPractice {
   assignmentId: string = ''; packId: string = ''; title: string = ''; activityMode: string = 'reading';
@@ -482,6 +484,10 @@ export struct FormalDashboard {
   private assistantPendingBody: string = '';
   private assistantPendingPack: string = '';
   private assistantGeneration: number = 0;
+  @State simulationPack: string = '';
+  @State simulationSegment: string = '';
+  @State simulationItems: SimulationItem[] = [];
+  private simulationGeneration: number = 0;
   @State familyReadingList: FamilyReadingItem[] = [];
   @State familyReading: FamilyReadingState = new FamilyReadingState();
   @State familyPack: string = '';
@@ -598,7 +604,7 @@ export struct FormalDashboard {
     try {
       const options: http.HttpRequestOptions = {
         method: method, connectTimeout: 5000,
-        readTimeout: path.endsWith('/turns') || path.endsWith('/report-interpretation') ||
+        readTimeout: path.endsWith('/turns') || path.endsWith('/simulated-questions') || path.endsWith('/report-interpretation') ||
           path.endsWith('/recommendations/drafts') ? 25000 : 10000,
         header: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + this.token, 'Idempotency-Key': key },
         extraData: method === http.RequestMethod.POST && !body ? '{}' : body
@@ -635,6 +641,12 @@ export struct FormalDashboard {
       next.classes.map((c: Classroom) => c.id);
     this.selected = selectionIndex(ids, oldId || '');
     if (this.role === 'parent') {
+      if (this.simulationPack) {
+        const simulationPack = next.packs.find((p: Pack) => p.id === this.simulationPack);
+        if (!simulationPack || (this.simulationSegment && simulationPack.segmentIds.indexOf(this.simulationSegment) < 0)) {
+          this.clearSimulation();
+        }
+      }
       const child = next.children[this.selected];
       if ((child ? child.id : '') !== (oldId || '')) {
         this.clearSharing();
@@ -1112,12 +1124,36 @@ export struct FormalDashboard {
   }
 
   clearAssistant(): void {
+    this.clearSimulation();
     this.clearFamilyReading();
     this.assistantGeneration++;
     this.assistantSessions = []; this.assistantId = ''; this.assistantTurns = [];
     this.assistantDraft = ''; this.assistantPack = ''; this.assistantPending = ''; this.assistantChoosePack = false;
     this.assistantPendingBody = ''; this.assistantPendingPack = '';
     this.assistantDetail = 0; this.assistantPosition = null; this.assistantRestorePending = false;
+  }
+
+  clearSimulation(): void {
+    this.simulationGeneration++; this.simulationPack = ''; this.simulationSegment = ''; this.simulationItems = [];
+  }
+
+  async generateSimulation(): Promise<void> {
+    const child = this.data.children[this.selected];
+    const pack = this.data.packs.find((p: Pack) => p.id === this.simulationPack);
+    if (this.busy || !child || !pack || pack.segmentIds.indexOf(this.simulationSegment) < 0) { return; }
+    const generation = this.simulationGeneration;
+    const body = new SimulationBody(); body.packId = pack.id; body.segmentId = this.simulationSegment;
+    this.busy = true; this.message = ''; this.simulationItems = [];
+    try {
+      const raw = await this.request('/v1/children/' + encodeURIComponent(child.id) + '/simulated-questions',
+        http.RequestMethod.POST, JSON.stringify(body));
+      const result = JSON.parse(raw) as SimulationResult;
+      if (!this.foreground || generation !== this.simulationGeneration || this.data.children[this.selected]?.id !== child.id) { return; }
+      if (!validSimulationResult(result, body.segmentId)) { throw new Error('模拟结果格式错误'); }
+      this.simulationItems = result.items;
+    } catch (e) {
+      if (generation === this.simulationGeneration) { this.message = '模拟问法生成失败，请重试'; }
+    } finally { this.busy = false; }
   }
 
   clearFamilyReading(): void {
@@ -2795,6 +2831,39 @@ export struct FormalDashboard {
   }
 
   @Builder
+  SimulationView() {
+    Column({ space: 10 }) {
+      this.Title('模拟孩子提问')
+      Text('演示区 · 模拟内容不会进入真实问题、周报或教学分层。').fontColor(MUTED).fontSize(14)
+      if (!this.data.children[this.selected]) { Text('请先选择孩子档案').fontColor(MUTED) }
+      ForEach(this.data.packs, (p: Pack) => {
+        Button((this.simulationPack === p.id ? '✓ ' : '') + p.title)
+          .width('100%').backgroundColor(this.simulationPack === p.id ? TINT : '#F3F6FA').fontColor(ACCENT)
+          .enabled(!this.busy).onClick(() => {
+            this.simulationGeneration++; this.simulationPack = p.id; this.simulationSegment = ''; this.simulationItems = [];
+          })
+      }, (p: Pack) => p.id)
+      ForEach(this.data.packs.find((p: Pack) => p.id === this.simulationPack)?.segmentIds || [], (id: string, i: number) => {
+        Button((this.simulationSegment === id ? '✓ ' : '') + '段落 ' + (i + 1))
+          .backgroundColor(this.simulationSegment === id ? TINT : '#F3F6FA').fontColor(ACCENT)
+          .enabled(!this.busy).onClick(() => {
+            this.simulationGeneration++; this.simulationSegment = id; this.simulationItems = [];
+          })
+      }, (id: string) => id)
+      Button(this.simulationItems.length ? '重新生成模拟问法' : '生成模拟问法')
+        .backgroundColor(ACCENT).fontColor(Color.White)
+        .enabled(!this.busy && !!this.data.children[this.selected] && !!this.simulationSegment)
+        .onClick(() => { this.generateSimulation(); })
+      ForEach(this.simulationItems, (item: SimulationItem, i: number) => {
+        Column({ space: 4 }) {
+          Text('模拟提问 · ' + (i + 1)).fontColor(ACCENT).fontSize(13)
+          Text(item.question).fontWeight(FontWeight.Bold).fontColor(INK)
+          Text('参考回答 · ' + item.referenceAnswer).fontColor(MUTED)
+        }.alignItems(HorizontalAlign.Start).width('100%').padding(12).backgroundColor(TINT).borderRadius(12)
+      }, (item: SimulationItem, i: number) => i.toString() + item.question)
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+  @Builder
   ParentAssistant() {
     Column({ space: 10 }) {
       this.Title('家长阅读助手')
@@ -3327,6 +3396,8 @@ export struct FormalDashboard {
                 .enabled(!this.busy && !this.voiceTarget).onClick(() => { this.tab = 13; this.loadFamilyVoice(); })
               Button('每日阅读提醒').backgroundColor(this.tab === 14 ? TINT : '#F3F6FA').fontColor(ACCENT)
                 .enabled(!this.busy && !this.voiceTarget).onClick(() => { this.tab = 14; this.loadDailyLimit(); })
+              Button('模拟孩子提问').backgroundColor(this.tab === 15 ? TINT : '#F3F6FA').fontColor(ACCENT)
+                .enabled(!this.busy && !this.voiceTarget).onClick(() => { this.tab = 15; this.clearSimulation(); })
             }
             if (this.tab === 1) { this.Catalog() }
             else if (this.tab === 2 && this.role === 'parent') { this.DevicePairing() }
@@ -3342,6 +3413,7 @@ export struct FormalDashboard {
             else if (this.tab === 12 && this.role === 'parent') { this.PracticeReportsView() }
             else if (this.tab === 13 && this.role === 'parent') { this.FamilyVoiceView() }
             else if (this.tab === 14 && this.role === 'parent') { this.DailyLimitView() }
+            else if (this.tab === 15 && this.role === 'parent') { this.SimulationView() }
             else if (this.role === 'parent') { this.ParentReport() }
             else { this.TeacherBoard() }
           }
