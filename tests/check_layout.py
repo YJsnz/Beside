@@ -7,7 +7,7 @@ import json
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
-IGNORE = {".git", ".venv", "node_modules", "oh_modules", "build", "dist", ".hvigor"}
+IGNORE = {".git", ".venv", "node_modules", "oh_modules", "build", "dist", ".hvigor", "private"}
 
 
 def require(condition, message):
