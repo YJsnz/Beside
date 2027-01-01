@@ -376,7 +376,7 @@
 ### E2E 家庭联调
 
 - [x] E2E-01 联调 · 未入班家庭从配对到回看 → M1-01、M1-02 中计划就绪、离线阅读和重复补传均符合预期。
-- [ ] E2E-02 联调 · 家庭计划修订和多人使用 → M1-04、M1-05 中旧任务不复活，两个档案不串数据。
+- [x] E2E-02 联调 · 家庭计划修订和多人使用 → M1-04、M1-05 中旧任务不复活，两个档案不串数据。
 
 ## M1.2 教师和班级任务
 
@@ -1139,6 +1139,7 @@
 | 2027-01-01 | P03-06 | Windows、合成 WAV | `python -m unittest discover -s tests -p test_licensed_draft.py -v` 2 项通过。核对版次、许可字段及期限、音频校验和段落范围；输出私有草稿，授权真实性仍需人工核验。 |
 | 2027-01-01 | P03-07 | Windows、RapidOCR 本地模型、合成图片 | `python -m unittest discover -s tests -p test_ocr_draft.py -v` 3 项通过，含真实本地 OCR、原页校验和纠错后撤销审核。问题为待人工改写的模板，复杂排版需人工复核。 |
 | 2027-01-01 | E2E-01 | Windows、隔离 PostgreSQL、正式 HTTP 路由、离线 PCM 接收器 | `python -B -m unittest test_p0_formal_closure.FormalClosureTests.test_unenrolled_parent_schedules_and_reopens_dated_plan -v` 通过。未入班计划就绪、离线暂停续读、重启后重复补传不增加统计，取消后授权失效。未测扬声器和鸿蒙点击。 |
+| 2027-01-01 | E2E-02 | Windows、隔离 PostgreSQL、正式 HTTP 路由、模拟设备 | `python -B -m unittest test_p0_formal_closure.FormalClosureTests.test_family_revision_and_two_profiles_do_not_share_progress -v` 通过。换人令牌失效，修订后旧授权事件被拒绝，第二档案独立完读。未测实体换卡。 |
 
 ## 首次推送的提交编号对照
 

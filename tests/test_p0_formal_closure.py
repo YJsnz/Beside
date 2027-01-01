@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+from contextlib import ExitStack
 from pathlib import Path
 import tempfile
 import unittest
@@ -297,6 +298,109 @@ class FormalClosureTests(unittest.TestCase):
         self.assertTrue(journal.pending())
         self.assertEqual(f.client.get("/v1/app/parent/dashboard", headers=headers).json()
                          ["children"][0]["plans"], [])
+
+    def test_family_revision_and_two_profiles_do_not_share_progress(self):
+        from app.auth.passwords import hash_password
+        from device.reader.session.child_switch import ChildSessionSwitcher
+        f = self.f
+        ctx = f._setup_context()
+        second = f._create_child(ctx["family_id"])
+        second_profile = f._create_profile(ctx["binding_id"], second, ctx["family_id"])
+        password = hash_password("test-password")
+        f.conn.execute("INSERT INTO accounts(id,auth_subject) VALUES ('parent-test','parent-test')")
+        f.conn.execute("""INSERT INTO account_password_credentials
+            (id,account_id,algorithm,iterations,salt,password_digest)
+            VALUES ('credential','parent-test','pbkdf2_sha256',600000,%s,%s)""",
+            (password.salt, password.password_digest))
+        f.conn.execute("INSERT INTO family_members(id,family_id,account_id) VALUES ('member',%s,'parent-test')",
+                       (ctx["family_id"],))
+        for child in (ctx["child_id"], second):
+            f.conn.execute("INSERT INTO child_access VALUES ('member',%s,%s,'guardian')", (child, ctx["family_id"]))
+        login = f.client.post("/v1/auth/parent/login", json={"auth_subject": "parent-test", "password": "test-password"})
+        self.assertEqual(login.status_code, 200, login.text)
+        headers = {"Authorization": "Bearer " + login.json()["token"]}
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as resources:
+            root = Path(directory)
+            archive = root / "sample.zip"
+            build_sample(output_path=archive)
+            assets = root / "assets"
+            assets.mkdir()
+            with zipfile.ZipFile(archive) as z:
+                manifest = json.loads(z.read("manifest.json"))
+                for asset in manifest["assets"]:
+                    (assets / asset["sha256"]).write_bytes(z.read(asset["path"]))
+            with patch.dict(os.environ, {"BESIDE_ASSET_STORE": str(assets)}):
+                pack, _ = f._insert_pack(manifest=manifest)
+                segments = [s["segmentId"] for s in manifest["segments"]]
+                body = {"pack_id": pack, "segment_ids": segments, "start_date": "2028-02-29", "end_date": "2028-03-02"}
+                for child in (ctx["child_id"], second):
+                    r = f.client.post(f"/v1/children/{child}/family-plans",
+                                      headers=dict(headers, **{"Idempotency-Key": "plan-" + child}), json=body)
+                    self.assertIn(r.status_code, (200, 201), r.text)
+                def plans():
+                    children = f.client.get("/v1/app/parent/dashboard", headers=headers).json()["children"]
+                    return {c["id"]: c["plans"][0] for c in children}
+                initial = plans()
+                def transport(method, url, request_headers, payload, timeout):
+                    u = urlsplit(url)
+                    response = f.client.request(method, u.path + ("?" + u.query if u.query else ""),
+                                                headers=request_headers, content=payload)
+                    return FakeResponse(response.status_code, response.content, response.headers)
+                replica = SyncReplica(root / "replica.sqlite", scope=ctx["binding_id"])
+                resources.callback(replica.close)
+                pull = ChangePullClient("https://example.invalid", lambda: ctx["token"], transport=transport)
+                pull.pull_once(replica)
+                access = ReplicaReaderAccess(replica)
+                grants = {g.binding.child_id: g for g in access.grants()}
+                self.assertEqual(set(grants), {ctx["child_id"], second})
+                self.assertEqual(grants[second].binding.profile_id, second_profile)
+                from device.reader.library.delivery_ack import DeliveryAckClient
+                ack = DeliveryAckClient("https://example.invalid", lambda: ctx["token"], transport=transport)
+                for grant in grants.values():
+                    b = grant.binding
+                    ack.acknowledge_delivery(b.family_delivery_id, b.profile_id, b.pack_id)
+                journal = ReadingJournal(root / "journal.sqlite")
+                resources.callback(journal.close)
+                a = grants[ctx["child_id"]]
+                journal.started(ctx["profile_id"], "old-a", pack, family_delivery_id=a.binding.family_delivery_id,
+                                local_grant_id=a.grant_id)
+                switch_events = []
+                switcher = ChildSessionSwitcher(lambda child: switch_events.append(("save", child)),
+                                                lambda child: switch_events.append(("cancel", child)))
+                switcher.switch_to(ctx["child_id"])
+                old_token = switcher.issue_token()
+                switcher.switch_to(second)
+                self.assertFalse(switcher.is_token_valid(old_token))
+                self.assertEqual(switch_events, [("save", ctx["child_id"]), ("cancel", ctx["child_id"])])
+                plan = initial[ctx["child_id"]]
+                update = f.client.patch("/v1/family-plans/" + plan["id"], headers=headers,
+                    json=dict(body, expected_revision=plan["revision"], end_date="2028-03-04"))
+                self.assertEqual(update.status_code, 200, update.text)
+                view = AuthorizedJournalView(journal, access)
+                uploader = ReadingHttpsClient("https://example.invalid", lambda: ctx["token"], transport=transport)
+                stale = uploader.sync_once(view)
+                self.assertFalse(stale.acknowledged)
+                self.assertTrue(stale.preserved)
+                pull.pull_once(replica)
+                current = {g.binding.child_id: g for g in access.grants()}
+                self.assertNotEqual(current[ctx["child_id"]].grant_id, a.grant_id)
+                self.assertEqual(view.pending(), [])
+                b = current[second]
+                journal.started(second_profile, "new-b", pack, family_delivery_id=b.binding.family_delivery_id,
+                                local_grant_id=b.grant_id)
+                for segment in manifest["segments"]:
+                    audio = segment["audio"]
+                    journal.coverage("new-b", segment["segmentId"], 0, audio["endMs"] - audio["startMs"])
+                last = manifest["segments"][-1]
+                duration = last["audio"]["endMs"] - last["audio"]["startMs"]
+                journal.ended("new-b", last["segmentId"], duration, duration)
+                self.assertTrue(uploader.sync_once(view).acknowledged)
+                final = plans()
+                self.assertEqual(final[ctx["child_id"]]["readingStatus"], "pending")
+                self.assertEqual(final[second]["readingStatus"], "completed")
+                self.assertTrue(journal.pending())
+                self.assertEqual(f.conn.execute("SELECT count(*) FROM reading_sessions WHERE child_id=%s",
+                                                (ctx["child_id"],)).fetchone()[0], 0)
 
     def test_teacher_to_reader_to_dashboards(self):
         from app.auth.passwords import hash_password

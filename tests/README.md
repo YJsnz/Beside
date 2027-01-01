@@ -2,6 +2,8 @@
 
 ## P0 正式链路回归
 
+`test_family_revision_and_two_profiles_do_not_share_progress` 验证双档案切换使旧令牌失效，计划修订后旧事件不能恢复进度，第二个孩子的完成记录独立显示。资源就绪确认与阅读事件使用测试传输。
+
 `test_p0_formal_closure` 使用隔离 PostgreSQL schema、正式 HTTP 路由和合成书包。教师登录并发布后，设备领取授权和校验资源，通过正式阅读器处理模拟语音提问、续读并上传事件，再核对家长和教师看板。默认使用进程内 HTTP 传输。另测撤权后设备移除授权。
 
 其中 `test_unenrolled_parent_schedules_and_reopens_dated_plan` 验证未入班家庭创建与修订计划、设备下载授权资源、断网暂停续读和丢失确认后的重启补传。使用本地 PCM 接收器，核对服务端统计不重复增加。该用例不代替扬声器和鸿蒙页面实测。
