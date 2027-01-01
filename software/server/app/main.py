@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 import psycopg
 from fastapi import FastAPI
@@ -12,7 +13,7 @@ from fastapi.responses import JSONResponse
 from .ai.reader_qa.routes import router as reader_answer_router
 from .ai.parent_assistant.routes import router as parent_assistant_router
 from .ai.recommendations.routes import router as recommendations_router
-from .ai.reader_qa.zipvoice_warmup import warmup_zipvoice
+from .ai.reader_qa.zipvoice_warmup import prewarm_zipvoice_phrases, warmup_zipvoice
 
 from .auth.routes import router as auth_router
 from .classrooms.routes import router as classrooms_router
@@ -48,7 +49,13 @@ from .sync.inbox_routes import router as inbox_router
 @asynccontextmanager
 async def lifespan(app):
     await warmup_zipvoice()
-    yield
+    prewarm = asyncio.create_task(prewarm_zipvoice_phrases())
+    try:
+        yield
+    finally:
+        prewarm.cancel()
+        with suppress(asyncio.CancelledError):
+            await prewarm
 
 
 app = FastAPI(title="SYS-01", lifespan=lifespan)

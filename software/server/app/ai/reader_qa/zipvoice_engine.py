@@ -123,6 +123,8 @@ def _configured_phrases():
         return frozenset()
     if any(not isinstance(v, str) or not v.strip() or len(v) > 48 for v in values):
         return frozenset()
+    if any(list(_sentences(v)) != [v] for v in values):
+        return frozenset()
     return frozenset(values)
 
 

@@ -31,3 +31,25 @@ async def warmup_zipvoice():
         return False
     _log.info("ZipVoice warmup completed")
     return True
+
+
+async def prewarm_zipvoice_phrases():
+    """Populate only configured generic phrases without delaying application startup."""
+    if os.environ.get("BESIDE_TTS_BACKEND", "http").strip() != "zipvoice":
+        return
+    phrases = zipvoice_engine._configured_phrases()
+    if not phrases:
+        return
+    try:
+        settings = await asyncio.to_thread(zipvoice_engine._settings, os.environ.get("BESIDE_TTS_VOICE_ID"))
+        if settings is None:
+            return
+        for phrase in sorted(phrases):
+            try:
+                await asyncio.wait_for(asyncio.to_thread(zipvoice_engine._cached_synthesize, settings, phrase),
+                                       timeout=_WARMUP_TIMEOUT)
+            except Exception:
+                _log.warning("ZipVoice phrase prewarm unavailable")
+                return
+    except Exception:
+        _log.warning("ZipVoice phrase prewarm unavailable")
