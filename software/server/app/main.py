@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from .ai.reader_qa.routes import router as reader_answer_router
 from .ai.followup.simulation_routes import router as simulation_router
 from .community.share_routes import router as community_share_router
+from .community.replay_routes import router as community_replay_router
 from .ai.parent_assistant.routes import router as parent_assistant_router
 from .ai.recommendations.routes import router as recommendations_router
 from .ai.reader_qa.zipvoice_warmup import prewarm_zipvoice_phrases, warmup_zipvoice
@@ -64,6 +65,7 @@ app = FastAPI(title="SYS-01", lifespan=lifespan)
 app.include_router(reader_answer_router)
 app.include_router(simulation_router)
 app.include_router(community_share_router)
+app.include_router(community_replay_router)
 app.include_router(parent_assistant_router)
 app.include_router(recommendations_router)
 app.include_router(auth_router)
