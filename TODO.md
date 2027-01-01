@@ -641,6 +641,7 @@
 
 ### R35 次日编排
 
+- [x] R35-03 服务 · 保存教师共读编排草稿 → 按任教班级隔离，保留顺序和引导语，冲突与撤权后不可覆盖或展示旧素材。
 - [ ] R35-01 教师 · 选择素材并排序 → 重新打开草稿后顺序和引导语保留。
 - [ ] R35-02 教师 · 预览后发布 → 发布及展示时分别复核许可，失效项提示替换。
 
@@ -1109,6 +1110,7 @@
 | 2027-01-01 | R33-01 | Windows，隔离 PostgreSQL 17、FastAPI、模拟教师会话 | `test_community_teacher_materials.py` 2 项通过，验证当前任教、跨班拒绝、退任、来源撤权、家长令牌拒绝及无缓存匿名响应。 |
 | 2027-01-01 | R33-02 | Windows，DevEco SDK、Node | 教师 HAP 构建成功，`community.test.cjs` 1 项通过，验证匿名列表格式与重复编号拒绝。页面仅展示匿名内容与书段，切班和后台清理；未签名、未在鸿蒙设备实点。 |
 | 2027-01-01 | R34-01 | Windows，DevEco SDK、Node、隔离 PostgreSQL 17 | 教师 HAP 构建成功，`community.test.cjs` 2 项和 `test_community_teacher_materials.py` 3 项通过。验证书包片段与主题组合筛选、建议审核和撤权；未签名、未在鸿蒙设备实点。 |
+| 2027-01-01 | R35-03 | Windows，隔离 PostgreSQL 17、FastAPI | `test_community_drafts.py` 3 项通过，验证顺序与引导语重开、修订冲突、跨班拒绝、撤权隐藏和退任拒绝。教师页面编排待 R35-01。 |
 
 ## 首次推送的提交编号对照
 

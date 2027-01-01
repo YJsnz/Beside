@@ -10,20 +10,25 @@ from .privacy import AnonymousText
 from .public_material import public_material
 
 
-def teacher_materials(conn, token, class_id):
+def authorize_teacher(conn, cur, token, class_id):
     _id(class_id)
+    principal = authenticate_session(conn, "teacher", token)
+    if principal is None:
+        raise DashboardUnauthorized()
+    cur.execute("SELECT id FROM accounts WHERE id=%s FOR SHARE", (principal.account_id,))
+    cur.execute("SELECT id FROM app_sessions WHERE id=%s FOR SHARE", (principal.session_id,))
+    if authenticate_session(conn, "teacher", token) != principal:
+        raise DashboardUnauthorized()
+    cur.execute("""SELECT id FROM teaching WHERE class_id=%s AND account_id=%s AND ended_at IS NULL
+        FOR SHARE""", (class_id, principal.account_id))
+    if not cur.fetchone():
+        raise PermissionError("class unavailable")
+    return principal.account_id
+
+
+def teacher_materials(conn, token, class_id):
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        principal = authenticate_session(conn, "teacher", token)
-        if principal is None:
-            raise DashboardUnauthorized()
-        cur.execute("SELECT id FROM accounts WHERE id=%s FOR SHARE", (principal.account_id,))
-        cur.execute("SELECT id FROM app_sessions WHERE id=%s FOR SHARE", (principal.session_id,))
-        if authenticate_session(conn, "teacher", token) != principal:
-            raise DashboardUnauthorized()
-        cur.execute("""SELECT id FROM teaching WHERE class_id=%s AND account_id=%s AND ended_at IS NULL
-            FOR SHARE""", (class_id, principal.account_id))
-        if not cur.fetchone():
-            raise PermissionError("class unavailable")
+        authorize_teacher(conn, cur, token, class_id)
         cur.execute("""SELECT p.id,p.intent_id,p.text_body,p.text_sha256,p.topic,p.review_reference,
                 i.kind,i.pack_id,i.segment_id
             FROM community_material_publications p JOIN community_share_intents i ON i.id=p.intent_id
