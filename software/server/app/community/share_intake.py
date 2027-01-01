@@ -34,7 +34,7 @@ def record_share_intent(conn, principal, *, source_event_id, profile_id, pack_id
         raise ShareDenied("explicit real sharing confirmation required")
     if kind == "question" and question_id is not None and idea_text is None:
         _id(question_id)
-    elif kind == "idea" and question_id is None:
+    elif kind in ("idea", "suggestion") and question_id is None:
         idea_text = _idea(idea_text)
     else:
         raise ValueError("invalid share kind")

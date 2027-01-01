@@ -3,7 +3,7 @@ import { ACCENT, INK, MUTED, PAPER, TINT, LINE, WARM } from '../design/Design';
 import { http } from '@kit.NetworkKit';
 import { StoredSession, readSession, saveSession, clearSession } from '../../services/SessionStore';
 import { InboxItem, InboxPage, InboxOpened, validInboxPage, notificationLabel } from '../../services/NotificationTypes';
-import { CommunityMaterial, CommunityPage, validCommunityPage } from '../../services/CommunityTypes';
+import { CommunityMaterial, CommunityPage, validCommunityPage, communityTopics, communitySegmentKey, communitySegments, filterCommunity } from '../../services/CommunityTypes';
 function validEndpoint(url: string): boolean {
   return /^https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?$/.test(url) ||
     /^http:\/\/(127\.0\.0\.1|localhost)(:[0-9]+)?$/.test(url);
@@ -242,6 +242,8 @@ export struct FormalDashboard {
   private messageBody: string = '';
   @State questionItems: QuestionItem[] = [];
   @State communityItems: CommunityMaterial[] = [];
+  @State communitySegment: string = '';
+  @State communityTopic: string = '';
   @State communityError: string = '';
   @State communityLoadedClass: string = '';
   private communityGeneration: number = 0;
@@ -772,6 +774,8 @@ export struct FormalDashboard {
       if (!this.active || !this.foreground || this.tab !== 8 || generation !== this.communityGeneration ||
         this.data.classes[this.selected]?.id !== classroom.id) { return; }
       this.communityItems = page.materials; this.communityLoadedClass = classroom.id;
+      if (this.communitySegment && !communitySegments(page.materials).some((item: CommunityMaterial) =>
+        communitySegmentKey(item) === this.communitySegment)) { this.communitySegment = ''; }
     } catch (e) {
       if (generation === this.communityGeneration && this.active && this.foreground) {
         this.communityError = '素材已不可用，请刷新后重试';
@@ -929,9 +933,29 @@ export struct FormalDashboard {
       else if (this.communityLoadedClass && this.communityItems.length === 0) {
         Text('暂无获准展示的素材').fontColor(MUTED)
       }
-      ForEach(this.communityItems, (item: CommunityMaterial) => {
+      if (this.communityLoadedClass) {
+        Text('按主题筛选').fontSize(14).fontColor(MUTED)
+        Button('全部主题').backgroundColor(!this.communityTopic ? TINT : '#F3F6FA').fontColor(ACCENT)
+          .onClick(() => { this.communityTopic = ''; })
+        ForEach(communityTopics(), (topic: string) => {
+          Button(topic).backgroundColor(this.communityTopic === topic ? TINT : '#F3F6FA').fontColor(ACCENT)
+            .onClick(() => { this.communityTopic = topic; })
+        }, (topic: string) => topic)
+        Text('按书段筛选').fontSize(14).fontColor(MUTED)
+        Button('全部片段').backgroundColor(!this.communitySegment ? TINT : '#F3F6FA').fontColor(ACCENT)
+          .onClick(() => { this.communitySegment = ''; })
+        ForEach(communitySegments(this.communityItems), (item: CommunityMaterial) => {
+          Button(this.packTitle(item.packId) + ' · ' + item.segmentId)
+            .backgroundColor(this.communitySegment === communitySegmentKey(item) ? TINT : '#F3F6FA').fontColor(ACCENT)
+            .onClick(() => { this.communitySegment = communitySegmentKey(item); })
+        }, (item: CommunityMaterial) => communitySegmentKey(item))
+        if (filterCommunity(this.communityItems, this.communitySegment, this.communityTopic).length === 0 && this.communityItems.length > 0) {
+          Text('没有匹配的素材').fontColor(MUTED)
+        }
+      }
+      ForEach(filterCommunity(this.communityItems, this.communitySegment, this.communityTopic), (item: CommunityMaterial) => {
         Column({ space: 8 }) {
-          Text((item.kind === 'question' ? '匿名问题' : '匿名想法') + ' · ' + item.topic).fontSize(14).fontColor(ACCENT)
+          Text((item.kind === 'question' ? '匿名问题' : item.kind === 'suggestion' ? '匿名建议' : '匿名想法') + ' · ' + item.topic).fontSize(14).fontColor(ACCENT)
           Text(item.text).fontSize(17).fontColor(INK)
           Text(this.packTitle(item.packId) + ' · 片段 ' + item.segmentId).fontSize(13).fontColor(MUTED)
         }.width('100%').padding(12).backgroundColor(Color.White).borderRadius(16)
@@ -1191,7 +1215,7 @@ export struct FormalDashboard {
             .enabled(!this.busy).onClick(() => {
               this.selected = i; this.confirm = false; this.editTaskId = ''; this.editRevision = 0;
               this.detailId = ''; this.inviteCode = ''; this.clearTiers(); this.clearEvidence(); this.clearGrouping();
-              this.clearNarration(); this.clearCommunity();
+              this.clearNarration(); this.clearCommunity(); this.communitySegment = ''; this.communityTopic = '';
               if (this.tab === 5) { this.loadTiers(); }
               if (this.tab === 7) { this.loadNarration(); }
               if (this.tab === 8) { this.loadCommunity(); }

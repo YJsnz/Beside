@@ -636,7 +636,7 @@
 
 ### R34 班级看板
 
-- [ ] R34-01 教师 · 按片段和主题浏览匿名问题、想法与建议 → 筛选后仅展示匹配主题。
+- [x] R34-01 教师 · 按片段和主题浏览匿名问题、想法与建议 → 筛选后仅展示匹配主题。
 - [ ] R34-02 教师 · 打开全班展示模式 → 隐去私信、姓名、个人档位、工单和排名。
 
 ### R35 次日编排
@@ -1108,6 +1108,7 @@
 | 2027-01-01 | R28-01 | Windows，隔离 PostgreSQL 17、FastAPI、模拟设备 | `test_community_replay_materials.py` 3 项通过，验证同班他人、错页、跨班、本人、来源及接收者撤权、重新授权不复活和 HTTP 无缓存。跨版映射独立验证见 R27-02，设备播放尚待接入。 |
 | 2027-01-01 | R33-01 | Windows，隔离 PostgreSQL 17、FastAPI、模拟教师会话 | `test_community_teacher_materials.py` 2 项通过，验证当前任教、跨班拒绝、退任、来源撤权、家长令牌拒绝及无缓存匿名响应。 |
 | 2027-01-01 | R33-02 | Windows，DevEco SDK、Node | 教师 HAP 构建成功，`community.test.cjs` 1 项通过，验证匿名列表格式与重复编号拒绝。页面仅展示匿名内容与书段，切班和后台清理；未签名、未在鸿蒙设备实点。 |
+| 2027-01-01 | R34-01 | Windows，DevEco SDK、Node、隔离 PostgreSQL 17 | 教师 HAP 构建成功，`community.test.cjs` 2 项和 `test_community_teacher_materials.py` 3 项通过。验证书包片段与主题组合筛选、建议审核和撤权；未签名、未在鸿蒙设备实点。 |
 
 ## 首次推送的提交编号对照
 

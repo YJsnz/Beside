@@ -1,6 +1,7 @@
 """Teacher session and current teaching relationship gate anonymous views."""
 
 import os
+import hashlib
 from pathlib import Path
 import sys
 import unittest
@@ -16,6 +17,9 @@ from app.auth import passwords, sessions
 from app.dashboard.service import DashboardUnauthorized
 from app.community.teacher_materials import teacher_materials
 from app.community.teacher_routes import router
+from app.community.materials import ShareReview, publish_material
+from app.community.privacy import PrivacyReview
+from app.community.share_intake import record_share_intent
 
 
 @unittest.skipUnless(os.environ.get("BESIDE_TEST_DATABASE_URL"), "需要隔离 PostgreSQL")
@@ -25,6 +29,7 @@ class TeacherMaterialTests(unittest.TestCase):
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
         self.conn = self.fixture.conn
+        self.conn.execute(Path("software/server/db/052_community_suggestions.sql").read_text(encoding="utf8"), prepare=False)
         self.class_id = self.fixture.assignment["class_id"]
         account = self.fixture.assignment["teacher_account_id"]
         subject = self.conn.execute("SELECT auth_subject FROM accounts WHERE id=%s", (account,)).fetchone()[0]
@@ -59,3 +64,18 @@ class TeacherMaterialTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(response.headers["cache-control"], "no-store")
             self.assertEqual(len(response.json()["materials"]), 1)
+
+    def test_reviewed_suggestion_uses_same_consent(self):
+        source = self.fixture.source
+        intent, created = record_share_intent(self.conn, source["principal"], source_event_id="suggestion-1",
+            profile_id=source["profile_id"], pack_id=self.fixture.pack, segment_id="seg-2",
+            assignment_id=self.fixture.assignment["assignment_id"], grant_id=self.fixture.source_grant,
+            kind="suggestion", child_confirmed=True, simulated=False, idea_text="可以画一张图。")
+        self.assertTrue(created)
+        text = "可以用画画来讲故事。"
+        review = ShareReview(intent, PrivacyReview("suggestion-review", hashlib.sha256(text.encode()).hexdigest(), True), "表达想法")
+        publication = publish_material(self.conn, intent, text, review)
+        items = teacher_materials(self.conn, self.token, self.class_id)
+        self.assertEqual(next(item for item in items if item["id"] == publication)["kind"], "suggestion")
+        self.conn.execute("UPDATE class_grants SET revoked_at=now() WHERE id=%s", (self.fixture.source_grant,))
+        self.assertEqual(teacher_materials(self.conn, self.token, self.class_id), [])

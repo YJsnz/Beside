@@ -24,6 +24,8 @@
 
 `POST /v1/reader/community/share-intents` 使用设备 Bearer 凭据，接收 `source_event_id`、`profile_id`、`pack_id`、`segment_id`、`assignment_id`、`grant_id`、`kind`、`child_confirmed`、`simulated`。问题提供 `question_id`，想法提供 `idea_text`。仅明确确认且非模拟的内容可登记。
 
+建议使用 `kind=suggestion` 和 `idea_text`，沿用相同的许可、去重和审核规则。
+
 服务复核设备、当前班级任务、段落及该孩子的 `memory_replay` 许可。相同事件重试返回原编号，内容变化冲突，旧许可撤销后不接受重试。登记只进入私有审核流程，尚未公开或授权播放。
 
 ## 审核与发布
