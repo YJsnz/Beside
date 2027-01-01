@@ -42,6 +42,18 @@
 | BESIDE_ZIPVOICE_THREADS | 1 至 16，开发机实测使用 6 |
 | BESIDE_ZIPVOICE_STEPS | 2 或 4，先比较延迟与听感再选用 |
 
+### 固定参考版本
+
+`ops/server/zipvoice-reference-profile.json` 记录 `pond-child-v2` 测试样音摘要、原始已确认试听摘要和从原声截取的 2.90 秒参考摘要。第二版只替换纸船答案第二段，合成条件仍使用原始试听的前缀。此关联用于复现实验，不能证明模型输出与选定童声完全一致。
+
+在项目根目录用实际持有的私有第二版样音创建新目录。工具校验两个输入和派生音频摘要，拒绝覆盖已有目录。
+
+```powershell
+python -B ops/server/provision_zipvoice_reference.py --source lab/voice/reference/approved-storyteller.wav --review-sample private/pond-child-v2/answers/answer-002.wav --output private/zipvoice/profile-pond-child-v2
+```
+
+将 `BESIDE_ZIPVOICE_REFERENCE` 指向新目录的 `reference.json`，将 `BESIDE_ZIPVOICE_REFERENCE_SHA256` 固定为配置文件中的 `referenceSha256`。私有样音不提交仓库。该工具不授予发布权，真实音色和完整朗读仍需现场验收。
+
 从仓库根目录执行 `python -m software.server.app.ai.reader_qa.zipvoice_preview --text "纸船漂向荷叶旁边。" --output private/preview.wav`。使用新路径。按句生成后分帧发送，首句长度会影响首声。原生推理超时后可能继续占用模型锁，直至本句计算完成。
 
 若已有兼容语音服务，选择 `BESIDE_TTS_BACKEND=http`，配置完整 HTTPS 语音接口地址 `BESIDE_TTS_URL`、密钥 `BESIDE_TTS_KEY`、模型名 `BESIDE_TTS_MODEL` 和获授权的声音编号 `BESIDE_TTS_VOICE`。此模式会向配置的服务发送回答文本。供应商须输出 24 kHz 单声道 PCM16LE。密钥及私有音频均不入库。

@@ -1,0 +1,11 @@
+{
+  "profileRevision": "pond-child-v2",
+  "voiceId": "approved-storyteller-reference-v1",
+  "sourceSha256": "3d899b8ffde8386c7673455fa6570c786be5b63cfe4a0af17fdc26c1fb4608e3",
+  "reviewSampleSha256": "c01337bb4db08724417843b22a1f44268608013b7140bcc474e3b1e7f70300fe",
+  "referenceSha256": "537fa33226f7fdc983ff61c37af66b4fa6689374f0580b59c41bbe0afd4a0ffd",
+  "referenceText": "你好呀，今天我们一起读故事吧。",
+  "sampleRate": 48000,
+  "channels": 2,
+  "frames": 139200
+}
