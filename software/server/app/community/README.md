@@ -25,3 +25,9 @@
 `POST /v1/reader/community/share-intents` 使用设备 Bearer 凭据，接收 `source_event_id`、`profile_id`、`pack_id`、`segment_id`、`assignment_id`、`grant_id`、`kind`、`child_confirmed`、`simulated`。问题提供 `question_id`，想法提供 `idea_text`。仅明确确认且非模拟的内容可登记。
 
 服务复核设备、当前班级任务、段落及该孩子的 `memory_replay` 许可。相同事件重试返回原编号，内容变化冲突，旧许可撤销后不接受重试。登记只进入私有审核流程，尚未公开或授权播放。
+
+## 审核与发布
+
+可信审核服务通过 `review_source` 获取已获许可的原文和身份词。`publish_material` 要求审核绑定意愿编号及最终文本摘要，并在事务内重新核对原许可、监护关系、任务和书包有效期。此接口仅供可信服务内部调用，不能直接接受客户端的审核声明。
+
+发布记录仅允许撤销，撤销后保留历史。相同审核引用不能重新发布；仍有有效许可时，重新审核须使用新引用。`revoke_material` 不删除原记录。接收方播放前仍须单独核对接收许可和位置。
