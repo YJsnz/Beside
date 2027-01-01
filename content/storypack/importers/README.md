@@ -8,6 +8,12 @@
 
 ## 拍照导入
 
+批量图片按命令顺序从指定页开始导入。失败页保留原位，输出页号并返回非零状态，可用 `capture` 单独重试。
+
+```text
+python -m content.storypack.importers.photo_draft batch 私有草稿目录 1 第一页.jpg 第二页.jpg 第三页.png
+```
+
 安装本目录 `requirements.txt` 后，可将手机拍摄的 JPEG、PNG 导入本地私有草稿。以下命令从仓库根目录运行，目录须为新目录。
 
 ```text

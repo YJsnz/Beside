@@ -134,6 +134,23 @@ def reorder(directory, order):
         _save(root, draft)
 
 
+def import_batch(directory, first_page, photos):
+    """Import in caller-supplied order; failed pages can be retried individually."""
+    root = Path(directory)
+    draft = _load(root)
+    if (type(first_page) is not int or not isinstance(photos, (list, tuple)) or not photos
+            or first_page < 1 or first_page + len(photos) - 1 > draft["expectedPages"]):
+        raise ValueError("batch exceeds page range")
+    imported, failed = [], []
+    for page, photo in enumerate(photos, first_page):
+        try:
+            capture(root, page, photo)
+            imported.append(page)
+        except (OSError, ValueError):
+            failed.append(page)
+    return {"imported": imported, "failed": failed}
+
+
 def status(directory):
     root = Path(directory)
     draft = _load(root)
@@ -169,6 +186,8 @@ def main():
     init.add_argument("--pages", type=int, required=True)
     add = commands.add_parser("capture")
     add.add_argument("directory"); add.add_argument("page", type=int); add.add_argument("photo")
+    batch = commands.add_parser("batch")
+    batch.add_argument("directory"); batch.add_argument("first_page", type=int); batch.add_argument("photos", nargs="+")
     order = commands.add_parser("order")
     order.add_argument("directory"); order.add_argument("pages", type=int, nargs="+")
     show = commands.add_parser("status"); show.add_argument("directory")
@@ -179,6 +198,11 @@ def main():
                        authorization_reference=args.authorization_reference, pages=args.pages)
         elif args.command == "capture":
             capture(args.directory, args.page, args.photo)
+        elif args.command == "batch":
+            result = import_batch(args.directory, args.first_page, args.photos)
+            print(json.dumps(result, ensure_ascii=False))
+            if result["failed"]:
+                raise SystemExit(1)
         elif args.command == "order":
             reorder(args.directory, args.pages)
         else:

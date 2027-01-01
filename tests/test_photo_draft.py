@@ -43,3 +43,13 @@ class PhotoDraftTests(unittest.TestCase):
         (self.draft / entry["file"]).write_bytes(b"tampered")
         with self.assertRaises(ValueError):
             photos.status(self.draft)
+
+    def test_batch_preserves_positions_and_retries_failed_page(self):
+        broken = self.root / "broken.jpg"; broken.write_bytes(b"broken")
+        result = photos.import_batch(self.draft, 1, [self.root / "red.png", broken, self.root / "blue.png"])
+        self.assertEqual(result, {"imported": [1, 3], "failed": [2]})
+        self.assertEqual(photos.status(self.draft)["missing"], [2])
+        photos.capture(self.draft, 2, self.root / "green.png")
+        self.assertEqual(photos.status(self.draft)["missing"], [])
+        with self.assertRaises(ValueError):
+            photos.import_batch(self.draft, 3, [self.root / "red.png", broken])
