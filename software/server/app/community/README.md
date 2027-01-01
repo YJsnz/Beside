@@ -47,3 +47,5 @@
 ## 教师编排草稿
 
 `GET /v1/teacher/classes/{class_id}/community-draft` 读取当前教师在本班的草稿。`PUT` 提交 `expected_revision`、`introduction` 和有序 `items`，每项包含 `id` 和 `guidance`。修订冲突返回 409。读取时重新核对每项许可，失效项的 `material` 为空，保存时必须移除或替换。草稿尚未发布，教师之间互相隔离。
+
+`POST /v1/teacher/classes/{class_id}/community-publication` 接收 `expected_revision`，复核每项许可后封存编排。重复提交当前版本返回原发布编号。`GET` 同一路径读取最新班级展示，重新核对许可，失效项隐藏原文与引导语，返回空素材供界面提示替换。展示仅供当前任教教师访问。
