@@ -10,7 +10,7 @@ const source = fs.readFileSync(path.join(__dirname, '../entry/src/main/ets/servi
 const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
 const mod = { exports: {} };
 vm.runInNewContext(js, { module: mod, exports: mod.exports });
-const { validCommunityPage, validCommunityDraft, communitySegmentKey, communitySegments, filterCommunity,
+const { validCommunityPage, validCommunityDraft, validCommunityDisplay, communitySegmentKey, communitySegments, filterCommunity,
   moveCommunityDraft, editCommunityDraft } = mod.exports;
 const item = { id: 'pub-1', kind: 'question', packId: 'pack-1', segmentId: 'seg-1', text: '纸船为什么漂走？', topic: '故事情节' };
 
@@ -55,4 +55,11 @@ test('reorders and edits draft guidance without mutating prior state', () => {
   assert.equal(edited[0].guidance, '一起讨论');
   assert.equal(moved[0].guidance, '讨论');
   assert.equal(moveCommunityDraft(items, 0, -1), items);
+});
+
+test('display accepts revoked placeholders without guidance', () => {
+  const display = { version: 1, introduction: '一起读', items: [{ material: item, guidance: '先读' }, { material: null, guidance: '' }] };
+  assert.equal(validCommunityDisplay(display), true);
+  assert.equal(validCommunityDisplay({ ...display, items: [{ material: null, guidance: '旧引导' }] }), false);
+  assert.equal(validCommunityDisplay({ ...display, version: -1 }), false);
 });

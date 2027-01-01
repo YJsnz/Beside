@@ -3,7 +3,7 @@ import { ACCENT, INK, MUTED, PAPER, TINT, LINE, WARM } from '../design/Design';
 import { http } from '@kit.NetworkKit';
 import { StoredSession, readSession, saveSession, clearSession } from '../../services/SessionStore';
 import { InboxItem, InboxPage, InboxOpened, validInboxPage, notificationLabel } from '../../services/NotificationTypes';
-import { CommunityMaterial, CommunityPage, validCommunityPage, communityTopics, communitySegmentKey, communitySegments, filterCommunity, CommunityDraft, CommunityDraftInput, CommunityDraftBody, CommunityDraftResult, validCommunityDraft, moveCommunityDraft, editCommunityDraft } from '../../services/CommunityTypes';
+import { CommunityMaterial, CommunityPage, validCommunityPage, communityTopics, communitySegmentKey, communitySegments, filterCommunity, CommunityDraft, CommunityDraftInput, CommunityDraftBody, CommunityDraftResult, validCommunityDraft, moveCommunityDraft, editCommunityDraft, CommunityDisplay, CommunityDisplayItem, CommunityPublishBody, CommunityPublishResult, validCommunityDisplay } from '../../services/CommunityTypes';
 function validEndpoint(url: string): boolean {
   return /^https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?$/.test(url) ||
     /^http:\/\/(127\.0\.0\.1|localhost)(:[0-9]+)?$/.test(url);
@@ -256,6 +256,11 @@ export struct FormalDashboard {
   @State communityDraftMessage: string = '';
   private communityDraftGeneration: number = 0;
   private communityDraftClass: string = '';
+  @State communityPresentationMode: number = 0;
+  @State communityDisplay: CommunityDisplay = new CommunityDisplay();
+  @State communityPresentationBusy: boolean = false;
+  @State communityPresentationError: string = '';
+  private communityPresentationGeneration: number = 0;
   @State draftId: string = '';
   @State draftAnswer: string = '';
   @State draftQuote: string = '';
@@ -744,15 +749,19 @@ export struct FormalDashboard {
   }
   async reload(): Promise<void> {
     if (this.busy) { return; }
+    if (this.communityPresentationMode !== 0) { this.communityDisplay = new CommunityDisplay(); }
     const previousEvidence = this.evidence.taskId; const previousRevision = this.evidence.revision;
     const previousAdvice = this.advice.taskId; const adviceRevision = this.advice.revision;
     this.clearEvidence();
     this.busy = true; this.message = '';
     try {
       await this.refresh(); await this.refreshNotifications();
-      if (this.role === 'teacher' && this.tab === 8) { await this.loadCommunity(); }
+      if (this.role === 'teacher' && this.tab === 8) {
+        await this.loadCommunity();
+        if (this.communityPresentationMode !== 0) { await this.loadCommunityPresentation(this.communityPresentationMode); }
+      }
     }
-    catch (e) { this.clearDiscussionCache(); this.clearCommunity(); this.message = e instanceof Error ? e.message : '刷新失败'; }
+    catch (e) { this.clearDiscussionCache(); this.clearCommunity(); this.clearCommunityPresentation(); this.message = e instanceof Error ? e.message : '刷新失败'; }
     finally { this.busy = false; }
     if (previousEvidence && this.foreground && this.signedIn) {
       const task = this.data.classes[this.selected]?.tasks.find((t: Task) => t.id === previousEvidence && t.revision === previousRevision);
@@ -775,9 +784,66 @@ export struct FormalDashboard {
   }
 
   clearCommunityDraft(): void {
-    this.communityDraftGeneration++; this.communityDraftOpen = false; this.communityDraftDirty = false;
+    this.clearCommunityPresentation(); this.communityDraftGeneration++; this.communityDraftOpen = false; this.communityDraftDirty = false;
     this.communityDraftBusy = false; this.communityDraftRevision = 0; this.communityIntroduction = '';
     this.communityDraftItems = []; this.communityDraftMessage = ''; this.communityDraftClass = '';
+  }
+
+  clearCommunityPresentation(): void {
+    this.communityPresentationGeneration++; this.communityPresentationMode = 0;
+    this.communityDisplay = new CommunityDisplay(); this.communityPresentationBusy = false; this.communityPresentationError = '';
+  }
+
+  async loadCommunityPresentation(mode: number): Promise<void> {
+    const classroom = this.data.classes[this.selected];
+    if (!classroom || !this.active || !this.foreground || (mode === 1 && (!this.communityDraftOpen || this.communityDraftDirty))) { return; }
+    this.clearCommunityPresentation(); this.communityPresentationMode = mode; this.communityPresentationBusy = true;
+    const generation = this.communityPresentationGeneration;
+    try {
+      const base = '/v1/teacher/classes/' + encodeURIComponent(classroom.id);
+      let display = new CommunityDisplay();
+      if (mode === 1) {
+        const draft = JSON.parse(await this.request(base + '/community-draft', http.RequestMethod.GET)) as CommunityDraft;
+        if (!validCommunityDraft(draft) || draft.revision !== this.communityDraftRevision) { throw new Error('草稿版本已变化'); }
+        display.version = draft.revision; display.introduction = draft.introduction;
+        display.items = draft.items.map((entry) => {
+          const item = new CommunityDisplayItem(); item.material = entry.material;
+          item.guidance = entry.material ? entry.guidance : ''; return item;
+        });
+      } else {
+        display = JSON.parse(await this.request(base + '/community-publication', http.RequestMethod.GET)) as CommunityDisplay;
+      }
+      if (!validCommunityDisplay(display)) { throw new Error('展示格式错误'); }
+      if (!this.active || !this.foreground || generation !== this.communityPresentationGeneration ||
+        this.data.classes[this.selected]?.id !== classroom.id || this.tab !== 8) { return; }
+      this.communityDisplay = display;
+    } catch (e) {
+      if (generation === this.communityPresentationGeneration) {
+        this.communityPresentationError = e instanceof Error ? e.message : '展示不可用，请刷新';
+      }
+    } finally { if (generation === this.communityPresentationGeneration) { this.communityPresentationBusy = false; } }
+  }
+
+  async publishCommunityDraft(): Promise<void> {
+    const classroom = this.data.classes[this.selected];
+    if (!classroom || this.communityPresentationMode !== 1 || this.communityPresentationBusy || this.communityDraftDirty ||
+      this.communityDisplay.version !== this.communityDraftRevision || this.communityDisplay.items.length === 0 ||
+      this.communityDisplay.items.some((item: CommunityDisplayItem) => !item.material)) { return; }
+    const generation = this.communityPresentationGeneration; this.communityPresentationBusy = true;
+    const body = new CommunityPublishBody(); body.expected_revision = this.communityDraftRevision;
+    try {
+      const path = '/v1/teacher/classes/' + encodeURIComponent(classroom.id) + '/community-publication';
+      const result = JSON.parse(await this.request(path, http.RequestMethod.POST, JSON.stringify(body))) as CommunityPublishResult;
+      if (!result.id || !Number.isInteger(result.version) || result.version < 1) { throw new Error('发布响应错误'); }
+      if (!this.active || !this.foreground || generation !== this.communityPresentationGeneration ||
+        this.data.classes[this.selected]?.id !== classroom.id) { return; }
+      this.communityDraftMessage = '编排已发布'; await this.loadCommunityPresentation(2);
+    } catch (e) {
+      if (generation === this.communityPresentationGeneration) {
+        this.communityDisplay = new CommunityDisplay();
+        this.communityPresentationError = e instanceof Error ? e.message : '发布失败，请重新预览';
+      }
+    } finally { if (generation === this.communityPresentationGeneration) { this.communityPresentationBusy = false; } }
   }
 
   async openCommunityDraft(): Promise<void> {
@@ -1028,6 +1094,8 @@ export struct FormalDashboard {
           }
         }.width('100%').padding(10).backgroundColor(Color.White).borderRadius(14)
       }, (entry: CommunityDraftInput, index: number) => entry.id + ':' + index.toString())
+      Button('预览已保存草稿').enabled(!this.communityDraftDirty && !this.communityDraftBusy && this.communityDraftRevision > 0)
+        .onClick(() => { this.loadCommunityPresentation(1); })
       Button('保存草稿').enabled(this.communityDraftDirty && !this.communityDraftBusy)
         .onClick(() => { this.saveCommunityDraft(); })
       Button(this.communityDraftDirty ? '放弃修改并关闭' : '关闭草稿').enabled(!this.communityDraftBusy)
@@ -1036,18 +1104,50 @@ export struct FormalDashboard {
   }
 
   @Builder
+  CommunityPresentation() {
+    Column({ space: 8 }) {
+      this.Title(this.communityPresentationMode === 1 ? '全班展示预览' : '已发布的全班展示')
+      if (this.communityPresentationError) { Text(this.communityPresentationError).fontColor(MUTED) }
+      if (this.communityDisplay.introduction) { Text(this.communityDisplay.introduction).fontColor(INK) }
+      if (this.communityDisplay.version === 0 && !this.communityPresentationBusy) { Text('暂无可展示的编排').fontColor(MUTED) }
+      ForEach(this.communityDisplay.items, (item: CommunityDisplayItem, index: number) => {
+        Column({ space: 6 }) {
+          if (item.material) {
+            Text(item.material.text).fontColor(INK).fontSize(18)
+            if (item.guidance) { Text(item.guidance).fontColor(ACCENT) }
+          } else { Text('素材已失效，请返回草稿替换').fontColor(MUTED) }
+        }.width('100%').padding(12).backgroundColor(Color.White).borderRadius(16)
+      }, (item: CommunityDisplayItem, index: number) => index.toString() + ':' + (item.material?.id || ''))
+      if (this.communityPresentationMode === 1) {
+        Button('确认发布').enabled(!this.communityPresentationBusy && this.communityDisplay.version > 0 &&
+          this.communityDisplay.items.length > 0 && this.communityDisplay.items.every((item: CommunityDisplayItem) => !!item.material))
+          .onClick(() => { this.publishCommunityDraft(); })
+      }
+      Button('返回素材与草稿').enabled(!this.communityPresentationBusy).onClick(() => { this.clearCommunityPresentation(); })
+    }.width('100%')
+  }
+
+  @Builder
   CommunityBoard() {
     Column({ space: 10 }) {
-      this.Title('班级匿名共读素材')
-      Text('仅展示已审核且当前获准的内容。').fontSize(14).fontColor(MUTED)
-      Button('刷新素材').backgroundColor(TINT).fontColor(ACCENT).enabled(!!this.data.classes[this.selected])
-        .onClick(() => { this.loadCommunity(); })
+      if (this.communityPresentationMode === 0) {
+        this.Title('班级匿名共读素材')
+        Text('仅展示已审核且当前获准的内容。').fontSize(14).fontColor(MUTED)
+        Button('刷新素材').backgroundColor(TINT).fontColor(ACCENT).enabled(!!this.data.classes[this.selected])
+          .onClick(() => { this.loadCommunity(); })
+      }
       if (this.communityDraftMessage) { Text(this.communityDraftMessage).fontColor(ACCENT) }
-      if (this.communityDraftOpen) { this.CommunityDraftEditor() }
+      if (this.communityPresentationMode !== 0) { this.CommunityPresentation() }
+      else if (this.communityDraftOpen) { this.CommunityDraftEditor() }
       else {
         Button('打开编排草稿').enabled(!this.communityDraftBusy && !!this.data.classes[this.selected])
           .onClick(() => { this.openCommunityDraft(); })
       }
+      if (this.communityPresentationMode === 0) {
+        Button('查看已发布展示').enabled(!!this.data.classes[this.selected] && !this.communityDraftDirty && !this.communityDraftBusy)
+          .onClick(() => { this.loadCommunityPresentation(2); })
+      }
+      if (this.communityPresentationMode === 0) {
       if (this.communityError) { Text(this.communityError).fontColor(MUTED) }
       else if (this.communityLoadedClass && this.communityItems.length === 0) {
         Text('暂无获准展示的素材').fontColor(MUTED)
@@ -1077,13 +1177,14 @@ export struct FormalDashboard {
           Text((item.kind === 'question' ? '匿名问题' : item.kind === 'suggestion' ? '匿名建议' : '匿名想法') + ' · ' + item.topic).fontSize(14).fontColor(ACCENT)
           Text(item.text).fontSize(17).fontColor(INK)
           Text(this.packTitle(item.packId) + ' · 片段 ' + item.segmentId).fontSize(13).fontColor(MUTED)
-          if (this.communityDraftOpen) {
+          if (this.communityDraftOpen && this.communityPresentationMode === 0) {
             Button('加入编排').enabled(!this.communityDraftBusy && this.communityDraftItems.length < 30 &&
               !this.communityDraftItems.some((entry: CommunityDraftInput) => entry.id === item.id))
               .onClick(() => { this.addCommunityDraft(item); })
           }
         }.width('100%').padding(12).backgroundColor(Color.White).borderRadius(16)
       }, (item: CommunityMaterial) => item.id)
+      }
     }.width('100%')
   }
 
@@ -1718,6 +1819,9 @@ export struct FormalDashboard {
         Text(this.role === 'parent' ? 'Beside · 家长端' : 'Beside · 教师端')
           .fontSize(18).fontWeight(FontWeight.Bold).fontColor(INK).layoutWeight(1)
         Button('返回').backgroundColor(TINT).fontColor(ACCENT).borderRadius(22).enabled(!this.busy).onClick(async () => {
+          if (this.role === 'teacher' && this.tab === 8 && this.communityPresentationMode === 2) {
+            this.clearCommunityPresentation(); return;
+          }
           if (this.signedIn) { await this.logout(); }
           this.onClose();
         })
@@ -1727,6 +1831,9 @@ export struct FormalDashboard {
           this.Banner()
           if (this.message) { Text(this.message).fontSize(14).fontColor('#865017').width('100%') }
           if (!this.signedIn) { this.Login() }
+          else if (this.role === 'teacher' && this.tab === 8 && this.communityPresentationMode === 2) {
+            this.CommunityPresentation()
+          }
           else {
             Row({ space: 8 }) {
               Button('刷新').backgroundColor(TINT).fontColor(ACCENT).borderRadius(22).enabled(!this.busy).onClick(() => { this.reload(); })
@@ -1760,7 +1867,7 @@ export struct FormalDashboard {
               Button('听法配置').backgroundColor(this.tab === 7 ? TINT : '#F3F6FA').fontColor(ACCENT)
                 .enabled(!this.busy).onClick(() => { this.tab = 7; this.loadNarration(); })
               Button('匿名共读').backgroundColor(this.tab === 8 ? TINT : '#F3F6FA').fontColor(ACCENT)
-                .enabled(!this.busy).onClick(() => { this.tab = 8; this.loadCommunity(); })
+                .enabled(!this.busy).onClick(() => { this.tab = 8; this.clearCommunityPresentation(); this.loadCommunity(); })
             }
             if (this.tab === 1) { this.Catalog() }
             else if (this.tab === 2 && this.role === 'teacher') { this.ClassManagement() }

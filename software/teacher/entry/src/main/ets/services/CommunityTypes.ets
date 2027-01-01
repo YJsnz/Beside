@@ -38,6 +38,38 @@ export class CommunityDraftResult {
   revision: number = 0;
 }
 
+export class CommunityDisplayItem {
+  material: CommunityMaterial | null = null;
+  guidance: string = '';
+}
+
+export class CommunityDisplay {
+  version: number = 0;
+  introduction: string = '';
+  items: CommunityDisplayItem[] = [];
+}
+
+export class CommunityPublishBody {
+  expected_revision: number = 0;
+}
+
+export class CommunityPublishResult {
+  id: string = '';
+  version: number = 0;
+}
+
+export function validCommunityDisplay(display: CommunityDisplay): boolean {
+  if (!display || !Number.isInteger(display.version) || display.version < 0 || typeof display.introduction !== 'string' ||
+    display.introduction.length > 500 || !Array.isArray(display.items) || display.items.length > 30) { return false; }
+  return display.items.every((item: CommunityDisplayItem) => {
+    if (!item || typeof item.guidance !== 'string' || item.guidance.length > 500) { return false; }
+    if (item.material === null) { return item.guidance === ''; }
+    if (!item.material) { return false; }
+    const page = new CommunityPage(); page.materials = [item.material];
+    return validCommunityPage(page);
+  });
+}
+
 export function moveCommunityDraft(items: CommunityDraftInput[], index: number, offset: number): CommunityDraftInput[] {
   const target = index + offset;
   if (index < 0 || index >= items.length || target < 0 || target >= items.length) { return items; }
