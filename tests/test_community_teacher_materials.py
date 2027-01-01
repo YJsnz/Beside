@@ -17,9 +17,12 @@ from app.auth import passwords, sessions
 from app.dashboard.service import DashboardUnauthorized
 from app.community.teacher_materials import aggregate_teacher_materials, teacher_materials
 from app.community.teacher_routes import router
-from app.community.materials import ShareReview, publish_material
+from app.community.materials import ShareReview, publish_material, pending_board_reviews, review_source
+from app.community.drafts import read_draft, save_draft
+from app.community.class_publications import publish_class_draft, read_class_display
 from app.community.privacy import PrivacyReview
 from app.community.share_intake import record_share_intent
+from app.consents.class_sharing import set_permission
 
 
 @unittest.skipUnless(os.environ.get("BESIDE_TEST_DATABASE_URL"), "需要隔离 PostgreSQL")
@@ -90,3 +93,37 @@ class TeacherMaterialTests(unittest.TestCase):
             aggregate_teacher_materials(self.conn, self.token, "other-class")
         self.conn.execute("UPDATE class_grants SET revoked_at=now() WHERE id=%s", (self.fixture.source_grant,))
         self.assertEqual(aggregate_teacher_materials(self.conn, self.token, self.class_id)["groups"], [])
+
+    def test_board_consent_is_independent_and_never_reactivated(self):
+        for name in ("053_community_drafts.sql", "054_community_publications.sql"):
+            self.conn.execute((Path("software/server/db") / name).read_text(encoding="utf8"), prepare=False)
+        source = self.fixture.source
+        pending, _ = record_share_intent(self.conn, source["principal"], source_event_id="pending-board",
+            profile_id=source["profile_id"], pack_id=self.fixture.pack, segment_id="seg-1",
+            assignment_id=self.fixture.assignment["assignment_id"], grant_id=self.fixture.source_grant,
+            kind="idea", child_confirmed=True, simulated=False, idea_text="我想画一张图。")
+        self.assertIn(pending, pending_board_reviews(self.conn))
+        self.assertEqual(review_source(self.conn, pending, purpose="class_board")["text"], "我想画一张图。")
+        save_draft(self.conn, self.token, self.class_id, expected_revision=0, introduction="一起读",
+                   items=[{"id": self.fixture.publication, "guidance": "先读"}])
+        publish_class_draft(self.conn, self.token, self.class_id, 1)
+        guardian = self.fixture.source["guardian_account_id"]
+        subject = self.conn.execute("SELECT auth_subject FROM accounts WHERE id=%s", (guardian,)).fetchone()[0]
+        password = "synthetic guardian test password"
+        passwords.set_account_password(self.conn, subject, password)
+        token = sessions.login(self.conn, "parent", subject, password).token
+        enrollment = self.fixture.assignment["enrollment_id"]
+        old = self.fixture.board_grant
+        set_permission(self.conn, token, enrollment, "class_board", False, old)
+        self.assertEqual(teacher_materials(self.conn, self.token, self.class_id), [])
+        self.assertNotIn(pending, pending_board_reviews(self.conn))
+        with self.assertRaises(PermissionError):
+            review_source(self.conn, pending, purpose="class_board")
+        self.assertEqual(review_source(self.conn, pending)["text"], "我想画一张图。")
+        self.assertIsNone(read_draft(self.conn, self.token, self.class_id)["items"][0]["material"])
+        self.assertEqual(read_class_display(self.conn, self.token, self.class_id)["items"],
+                         [{"material": None, "guidance": ""}])
+        self.assertEqual(len(self.fixture.lookup()), 1)
+        set_permission(self.conn, token, enrollment, "class_board", True, None)
+        self.assertEqual(teacher_materials(self.conn, self.token, self.class_id), [])
+        self.assertNotIn(pending, pending_board_reviews(self.conn))

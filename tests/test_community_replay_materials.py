@@ -28,12 +28,14 @@ class CommunityReplayTests(unittest.TestCase):
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
         self.conn = self.fixture.conn
-        for name in ("049_story_pack_segment_mappings.sql", "050_community_share_intents.sql", "051_community_material_publications.sql", "055_community_memory_links.sql"):
+        for name in ("049_story_pack_segment_mappings.sql", "050_community_share_intents.sql", "051_community_material_publications.sql", "055_community_memory_links.sql", "056_community_board_consent.sql"):
             self.conn.execute((Path("software/server/db") / name).read_text(encoding="utf8"), prepare=False)
         self.source, self.pack, self.assignment = self.fixture._setup_assignment_pack(segment_ids=("seg-1", "seg-2"))
         a = self.assignment
         self.source_grant = self.fixture._insert_class_grant(a["enrollment_id"], self.source["child_id"], a["class_id"],
             "memory_replay", given_by=self.source["guardian_account_id"], expires_delta=None)
+        self.board_grant = self.fixture._insert_class_grant(a["enrollment_id"], self.source["child_id"], a["class_id"],
+            "class_board", given_by=self.source["guardian_account_id"], expires_delta=None)
         intent, _ = record_share_intent(self.conn, self.source["principal"], source_event_id="event-1",
             profile_id=self.source["profile_id"], pack_id=self.pack, segment_id="seg-1", assignment_id=a["assignment_id"],
             grant_id=self.source_grant, kind="idea", child_confirmed=True, simulated=False, idea_text="我想折一只船。")

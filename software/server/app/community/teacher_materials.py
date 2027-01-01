@@ -42,7 +42,7 @@ def teacher_materials(conn, token, class_id, *, limit=100, with_scan=False):
         result = []
         for item in candidates:
             try:
-                _active_intent(cur, item["intent_id"])
+                _active_intent(cur, item["intent_id"], require_board=True)
             except PermissionError:
                 continue
             view = public_material(AnonymousText(item["text_body"], item["review_reference"], item["text_sha256"]),

@@ -27,6 +27,8 @@ class CommunityShareTests(unittest.TestCase):
         self.conn = self.fixture.conn
         migration = Path("software/server/db/050_community_share_intents.sql")
         self.conn.execute(migration.read_text(encoding="utf8"), prepare=False)
+        for name in ("051_community_material_publications.sql", "056_community_board_consent.sql"):
+            self.conn.execute((migration.parent / name).read_text(encoding="utf8"), prepare=False)
         self.context, self.pack, self.assignment = self.fixture._setup_assignment_pack(segment_ids=("seg-1", "seg-2"))
         self.grant = self.fixture._insert_class_grant(self.assignment["enrollment_id"], self.context["child_id"],
             self.assignment["class_id"], "memory_replay", given_by=self.context["guardian_account_id"], expires_delta=None)

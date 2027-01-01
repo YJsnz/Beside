@@ -84,6 +84,18 @@ def record_share_intent(conn, principal, *, source_event_id, profile_id, pack_id
                 ON CONFLICT (device_id,source_event_id) DO NOTHING RETURNING id""", (str(uuid.uuid4()), *values))
             row = cur.fetchone()
             if row:
+                cur.execute("""SELECT g.id FROM class_grants g
+                    JOIN accounts u ON u.id=g.given_by AND u.disabled_at IS NULL
+                    JOIN family_members m ON m.account_id=u.id AND m.family_id=%s AND m.ended_at IS NULL
+                    JOIN child_access ca ON ca.member_id=m.id AND ca.family_id=m.family_id
+                      AND ca.child_id=g.child_id AND ca.role='guardian'
+                    WHERE g.enrollment_id=%s AND g.child_id=%s AND g.class_id=%s AND g.purpose='class_board'
+                      AND g.revoked_at IS NULL AND g.granted_at<=now() AND (g.expires_at IS NULL OR g.expires_at>now())
+                    FOR SHARE OF g,u,m,ca""", (scope["family_id"], scope["enrollment_id"], scope["child_id"], scope["class_id"]))
+                board_grant = cur.fetchone()
+                if board_grant:
+                    cur.execute("INSERT INTO community_share_board_grants(intent_id,grant_id) VALUES (%s,%s)",
+                                (row["id"], board_grant["id"]))
                 return row["id"], True
             cur.execute("""SELECT id,device_id,source_event_id,profile_id,child_id,family_id,assignment_id,pack_id,
                 segment_id,enrollment_id,class_id,grant_id,kind,question_id,idea_text FROM community_share_intents

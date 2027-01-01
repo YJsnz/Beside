@@ -36,7 +36,7 @@ def _visible(cur, class_id, publication_id):
     if not row:
         return None
     try:
-        _active_intent(cur, row["intent_id"])
+        _active_intent(cur, row["intent_id"], require_board=True)
     except PermissionError:
         return None
     view = public_material(AnonymousText(row["text_body"], row["review_reference"], row["text_sha256"]), topic=row["topic"])
@@ -57,8 +57,11 @@ def read_draft(conn, token, class_id):
             return {"revision": 0, "introduction": "", "items": []}
         cur.execute("SELECT publication_id,guidance FROM community_draft_items WHERE draft_id=%s ORDER BY position", (draft["id"],))
         entries = cur.fetchall()
-        items = [{"id": entry["publication_id"], "guidance": entry["guidance"],
-                  "material": _visible(cur, class_id, entry["publication_id"])} for entry in entries]
+        items = []
+        for entry in entries:
+            material = _visible(cur, class_id, entry["publication_id"])
+            items.append({"id": entry["publication_id"], "guidance": entry["guidance"] if material else "",
+                          "material": material})
         return {"revision": draft["revision"], "introduction": draft["introduction"], "items": items}
 
 

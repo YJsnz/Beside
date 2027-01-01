@@ -20,7 +20,7 @@ class ShareReview:
     topic: str
 
 
-def _active_intent(cur, intent_id, _seen=()):
+def _active_intent(cur, intent_id, _seen=(), *, require_board=False):
     if intent_id in _seen or len(_seen) >= 32:
         raise PermissionError("share dependency unavailable")
     _id(intent_id)
@@ -46,13 +46,25 @@ def _active_intent(cur, intent_id, _seen=()):
     now = cur.fetchone()["now"]
     if not row or row["granted_at"] > now or (row["expires_at"] and row["expires_at"] <= now):
         raise PermissionError("share permission unavailable")
+    if require_board:
+        cur.execute("""SELECT g.granted_at,g.expires_at FROM community_share_board_grants b
+            JOIN class_grants g ON g.id=b.grant_id AND g.purpose='class_board' AND g.revoked_at IS NULL
+            JOIN accounts u ON u.id=g.given_by AND u.disabled_at IS NULL
+            JOIN family_members m ON m.account_id=u.id AND m.family_id=%s AND m.ended_at IS NULL
+            JOIN child_access ca ON ca.member_id=m.id AND ca.family_id=m.family_id AND ca.child_id=%s AND ca.role='guardian'
+            WHERE b.intent_id=%s FOR SHARE OF b,g,u,m,ca""", (row["family_id"], row["child_id"], intent_id))
+        board = cur.fetchone()
+        cur.execute("SELECT clock_timestamp() AS now")
+        board_now = cur.fetchone()["now"]
+        if not board or board["granted_at"] > board_now or (board["expires_at"] and board["expires_at"] <= board_now):
+            raise PermissionError("board permission unavailable")
     cur.execute("""SELECT p.intent_id FROM community_memory_links l
         JOIN community_material_publications p ON p.id=l.parent_publication_id AND p.revoked_at IS NULL
         WHERE l.child_intent_id=%s FOR SHARE OF l,p""", (intent_id,))
     parent = cur.fetchone()
     if parent:
         from .position_mapping import resolve_position_mapping
-        source = _active_intent(cur, parent["intent_id"], (*_seen, intent_id))
+        source = _active_intent(cur, parent["intent_id"], (*_seen, intent_id), require_board=require_board)
         if resolve_position_mapping(cur.connection, source["pack_id"], source["segment_id"], row["pack_id"]) != row["segment_id"]:
             raise PermissionError("share position dependency unavailable")
     else:
@@ -62,12 +74,32 @@ def _active_intent(cur, intent_id, _seen=()):
     return row
 
 
-def review_source(conn, intent_id):
+def review_source(conn, intent_id, *, purpose="memory_replay"):
     """Read private source only for the trusted reviewer after authorization."""
+    if purpose not in ("memory_replay", "class_board"):
+        raise ValueError("invalid review purpose")
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        row = _active_intent(cur, intent_id)
+        row = _active_intent(cur, intent_id, require_board=purpose == "class_board")
         return {"text": row["question_text"] if row["kind"] == "question" else row["idea_text"],
                 "identifiers": [row["nickname"], row["label"], row["name"]]}
+
+
+def pending_board_reviews(conn):
+    """Trusted reviewer queue; revalidate purpose and ancestors before returning IDs."""
+    with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("""SELECT b.intent_id FROM community_share_board_grants b
+            JOIN community_share_intents i ON i.id=b.intent_id
+            WHERE NOT EXISTS (SELECT 1 FROM community_material_publications p WHERE p.intent_id=i.id)
+            ORDER BY i.created_at DESC,i.id LIMIT 100 FOR SHARE OF b,i""")
+        candidates = cur.fetchall()
+        result = []
+        for candidate in candidates:
+            try:
+                _active_intent(cur, candidate["intent_id"], require_board=True)
+                result.append(candidate["intent_id"])
+            except PermissionError:
+                continue
+        return result
 
 
 def publish_material(conn, intent_id, text, review, *, additional_identifiers=()):
