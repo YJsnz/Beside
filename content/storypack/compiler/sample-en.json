@@ -1,0 +1,21 @@
+{
+  "scriptVersion": 1,
+  "title": "The Little Paper Boat",
+  "bookId": "little-paper-boat-en",
+  "editionId": "r17-01-original-en-v1",
+  "packRevision": 1,
+  "language": "en-US",
+  "narrationId": "en-us-local-synthetic-narrator",
+  "usageNotice": "Original project test story with locally synthesized English narration. Internal validation only.",
+  "rights": {
+    "scope": "Original text and locally synthesized audio for internal StoryPack tests only.",
+    "expiresAt": "2035-12-31T23:59:59Z",
+    "reviewReference": "R17-01 internal synthetic test sample"
+  },
+  "sources": [{"id": "r17-01-original", "provenance": "Original project test text; English audio synthesized locally for internal testing."}],
+  "segments": [
+    {"segmentId": "seg-001", "page": 1, "chapterId": "boat", "text": "A little paper boat landed on the pond.", "audio": "seg-001.wav", "sourceId": "r17-01-original"},
+    {"segmentId": "seg-002", "page": 2, "chapterId": "boat", "text": "A gentle breeze carried it past a green leaf.", "audio": "seg-002.wav", "sourceId": "r17-01-original"},
+    {"segmentId": "seg-003", "page": 3, "chapterId": "boat", "text": "At sunset, the boat floated home.", "audio": "seg-003.wav", "sourceId": "r17-01-original"}
+  ]
+}
