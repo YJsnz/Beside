@@ -1,4 +1,4 @@
-// Beside visual tokens. Each application owns its standalone resources.
+// Beside visual tokens shared by both standalone applications.
 export const ACCENT: string = '#197B38';
 export const TINT: string = '#DDF7E5';
 export const INK: string = '#182032';
