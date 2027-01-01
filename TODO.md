@@ -475,7 +475,7 @@
 
 ### R05 模拟孩子提问
 
-- [ ] R05-01 服务 · 按书和段落生成模拟问法 → 更换段落后内容随之变化，失败可重试。
+- [x] R05-01 服务 · 按书和段落生成模拟问法 → 更换段落后内容随之变化，失败可重试。
 - [ ] R05-02 家长 · 标示模拟会话并隔离数据 → 不写真实工单、报告或教学分层。
 
 ### R06 任务分层
@@ -1094,6 +1094,7 @@
 | 2027-01-01 | READ-81 | Windows、K1 Mini Ubuntu，模拟合成 | 两端运行 `python -B -m unittest discover -s tests -p test_zipvoice_phrase_cache.py -v`，各 4 项通过，覆盖短句白名单、配置变化、并发和失败不缓存。未使用真实音频或测量合成延迟。 |
 | 2027-01-01 | READ-82 | Windows，真实 ZipVoice int8，6 线程 | 预合成与启动测试通过。`python -m software.server.app.ai.reader_qa.zipvoice_benchmark` 使用现有 2.90 秒参考、四步合成，预热后未命中首块 3.822 秒，命中 0.005 秒。参考版本尚未核实为选定第二版，未进行听感验收。 |
 | 2027-01-01 | READ-83 | Windows，合成参考 WAV | `test_zipvoice_engine.py` 验证正确摘要可用、错误格式和摘要拒绝，以及替换 WAV 并同步修改清单后仍拒绝。未确认真实童声版本。 |
+| 2027-01-01 | R05-01 | Windows，模拟模型适配器 | `test_simulated_questions.py` 4 项及 `test_question_drafts.py` 16 项通过。验证切段隔离、引用校验、失败重试、超时与取消。服务仅返回模拟结果，未调用真实模型或接入家长页面。 |
 
 ## 首次推送的提交编号对照
 
