@@ -34,7 +34,7 @@ __all__ = [
     "publish_story_pack",
 ]
 
-_VISIBILITIES = ("public", "family")
+_VISIBILITIES = ("public", "family", "class")
 _CHUNK_SIZE = 1024 * 1024
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
 _RFC3339_RE = re.compile(
@@ -125,7 +125,7 @@ def _require_nonblank_text(value, field):
 def _validate_visibility(value):
     if type(value) is not str or value not in _VISIBILITIES:
         raise InvalidPublicationInput(
-            "visibility must be either 'public' or 'family'"
+            "visibility must be public, family or class"
         )
     return value
 
@@ -449,6 +449,7 @@ def _check_existing_publication(
     visibility,
     family_id,
     review_reference,
+    class_id=None,
 ):
     cur.execute(
         """
@@ -487,6 +488,10 @@ def _check_existing_publication(
             "story pack revision is already published with different scope, "
             "owner, or review reference"
         )
+    if class_id is not None:
+        cur.execute("SELECT class_id FROM story_pack_publications WHERE pack_id=%s", (pack_id,))
+        if cur.fetchone()[0] != class_id:
+            raise PublicationConflict("story pack revision is already published in another class")
 
 
 def publish_story_pack(
@@ -500,6 +505,7 @@ def publish_story_pack(
     *,
     manifest_file=None,
     asset_store_root=None,
+    class_id=None,
 ):
     """Validate and publish one StoryPack, returning its story pack id.
 
@@ -537,6 +543,10 @@ def publish_story_pack(
             raise InvalidPublicationInput(
                 "family_id is only allowed for family visibility"
             )
+    if visibility == "class":
+        class_id = _require_nonblank_text(class_id, "class_id")
+    elif class_id is not None:
+        raise InvalidPublicationInput("class_id is only allowed for class visibility")
 
     try:
         manifest = _validator.validate_manifest_file(
@@ -567,6 +577,10 @@ def publish_story_pack(
                     raise InvalidPublicationInput(
                         "family_id does not reference an existing family"
                     )
+            if class_id is not None:
+                cur.execute("SELECT id FROM classrooms WHERE id=%s FOR SHARE", (class_id,))
+                if cur.fetchone() is None:
+                    raise InvalidPublicationInput("class_id does not reference an existing classroom")
 
             cur.execute(
                 """
@@ -590,6 +604,7 @@ def publish_story_pack(
                     visibility,
                     family_id,
                     review_reference,
+                    class_id,
                 )
                 store_resolved = _prepare_store_root(store_root)
                 _copy_verified_assets(
@@ -643,6 +658,7 @@ def publish_story_pack(
                     visibility,
                     family_id,
                     review_reference,
+                    class_id,
                 )
                 store_resolved = _prepare_store_root(store_root)
                 _copy_verified_assets(
@@ -655,6 +671,16 @@ def publish_story_pack(
             _copy_verified_assets(manifest, asset_root, store_resolved)
             _require_rights_unexpired(cur, expires_at)
 
+            if class_id is not None:
+                cur.execute(
+                    """INSERT INTO story_pack_publications (
+                        pack_id, manifest_bytes, manifest_sha256, visibility, family_id,
+                        review_reference, expires_at, class_id
+                    ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    (pack_id, canonical_bytes, manifest_sha256, visibility, family_id,
+                     review_reference, expires_at, class_id),
+                )
+                return pack_id
             cur.execute(
                 """
                 INSERT INTO story_pack_publications (
