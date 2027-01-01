@@ -6,11 +6,16 @@ from pathlib import Path
 import sys
 import unittest
 import wave
+from unittest.mock import patch
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from psycopg.conninfo import make_conninfo
 
 import test_narrator_consents as fixture_module
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "software/server"))
 from app.narrator import consents, samples
+from app.narrator.routes import router
 
 
 def synthetic_wav(seconds=3, value=0):
@@ -38,6 +43,15 @@ class NarratorSampleTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             samples.save_sample(self.conn, self.fixture.owner_token, self.child, cid, audio)
         consents.confirm_consent(self.conn, self.fixture.owner_token, self.child, cid, self.request["scopeSha256"])
+        app = FastAPI(); app.include_router(router)
+        url = make_conninfo(self.fixture.fixture.url, options=f"-c search_path={self.fixture.fixture.schema}")
+        with patch.dict(os.environ, {"DATABASE_URL": url}), TestClient(app) as client:
+            path = f"/v1/children/{self.child}/narrator-consents/{cid}/sample"
+            headers = {"Authorization": "Bearer " + self.fixture.parent, "Content-Type": "audio/wav"}
+            self.assertEqual(client.put(path, headers=headers, content=audio).status_code, 403)
+            headers["Authorization"] = "Bearer " + self.fixture.owner_token
+            self.assertEqual(client.put(path, headers=headers, content=audio).status_code, 200)
+            self.assertEqual(client.get(path, headers=headers).status_code, 405)
         with self.assertRaises(PermissionError):
             samples.save_sample(self.conn, self.fixture.parent, self.child, cid, audio)
         with self.assertRaises(ValueError):
