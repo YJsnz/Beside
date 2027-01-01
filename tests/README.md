@@ -4,6 +4,8 @@
 
 `test_p0_formal_closure` 使用隔离 PostgreSQL schema、正式 HTTP 路由和合成书包。教师登录并发布后，设备领取授权和校验资源，通过正式阅读器处理模拟语音提问、续读并上传事件，再核对家长和教师看板。默认使用进程内 HTTP 传输。另测撤权后设备移除授权。
 
+其中 `test_unenrolled_parent_schedules_and_reopens_dated_plan` 验证未入班家庭创建与修订计划、设备下载授权资源、断网暂停续读和丢失确认后的重启补传。使用本地 PCM 接收器，核对服务端统计不重复增加。该用例不代替扬声器和鸿蒙页面实测。
+
 `test_m1_06_closure` 串联书内检索、离线待答、丢失确认重试、家校留言、
 独立审核发布及撤权后的讨论访问。运行 `python -B -m unittest test_m1_06_closure test_question_end_to_end -v`。
 该场景使用模拟设备队列和进程内 HTTP，实际音频播放另行验收。

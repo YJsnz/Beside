@@ -21,7 +21,7 @@ from device.reader.library.pack_client import PackManifestClient
 from device.reader.library.installer import PackInstaller
 from device.reader.sync.reading_journal import ReadingJournal
 from device.reader.sync.authorized_journal import AuthorizedJournalView
-from device.reader.sync.https_client import ReadingHttpsClient
+from device.reader.sync.https_client import NetworkError, ReadingHttpsClient
 
 
 @unittest.skipUnless(fixtures.SERVER_AVAILABLE and os.getenv("BESIDE_TEST_DATABASE_URL"), "需要隔离 PostgreSQL")
@@ -216,31 +216,64 @@ class FormalClosureTests(unittest.TestCase):
         access = ReplicaReaderAccess(replica)
         grant = access.grants()[0]
         self.assertIsNotNone(grant.binding.family_delivery_id)
-        journal = ReadingJournal(":memory:")
+        journal = ReadingJournal(root / "family-journal.sqlite")
         self.addCleanup(journal.close)
-        journal.started(ctx["profile_id"], "ready-session", pack,
-                        family_delivery_id=grant.binding.family_delivery_id, local_grant_id=grant.grant_id)
+        from device.reader.session.offline_reader import OfflineReader
+        from device.reader.sync.journaled_reader import JournaledReader
+        chunks = []
+        offline = OfflineReader(library_root=root / "library", book_id=manifest["bookId"],
+            edition_id=manifest["editionId"], pack_revision=manifest["packRevision"],
+            child_id=ctx["child_id"], session_id="complete-session", sqlite_path=root / "progress.sqlite",
+            sink=chunks.append, chunk_frames=1600)
+        self.addCleanup(offline.close)
+        reader = JournaledReader(offline, journal, grant.binding, grant.grant_id)
         view = AuthorizedJournalView(journal, access)
         uploader = ReadingHttpsClient("https://example.invalid", lambda: ctx["token"], transport=transport)
         self.assertTrue(uploader.sync_once(view).acknowledged)
         def status():
             return f.client.get("/v1/app/parent/dashboard", headers=headers).json()["children"][0]["plans"][0]["readingStatus"]
         self.assertEqual(status(), "reading")
-        first = manifest["segments"][0]
-        duration = first["audio"]["endMs"] - first["audio"]["startMs"]
-        journal.coverage("ready-session", first["segmentId"], 0, duration)
-        journal.ended("ready-session", first["segmentId"], duration, duration)
+        # The installed reader must continue with no network calls while paused
+        # and resumed. Its bridge records the actual emitted PCM coverage.
+        import socket
+        with patch.object(socket, "socket", side_effect=AssertionError("offline reader used network")):
+            self.assertGreater(reader.step(), 0)
+            self.assertTrue(reader.pause())
+            self.assertEqual(reader.step(), 0)
+            self.assertTrue(reader.resume())
         self.assertTrue(uploader.sync_once(view).acknowledged)
         self.assertEqual(status(), "reading")
-        journal.started(ctx["profile_id"], "complete-session", pack,
-                        family_delivery_id=grant.binding.family_delivery_id, local_grant_id=grant.grant_id)
-        for segment in manifest["segments"]:
-            audio = segment["audio"]
-            journal.coverage("complete-session", segment["segmentId"], 0, audio["endMs"] - audio["startMs"])
-        last = manifest["segments"][-1]
-        duration = last["audio"]["endMs"] - last["audio"]["startMs"]
-        journal.ended("complete-session", last["segmentId"], duration, duration)
-        self.assertTrue(uploader.sync_once(view).acknowledged)
+        with patch.object(socket, "socket", side_effect=AssertionError("offline reader used network")):
+            from device.reader.adapters.buttons import ButtonEvent
+            for index, segment in enumerate(manifest["segments"]):
+                self.assertEqual(reader.current_segment_id, segment["segmentId"])
+                while reader.step():
+                    pass
+                if index + 1 < len(manifest["segments"]):
+                    self.assertTrue(reader.handle_button(ButtonEvent("next", "short")))
+            self.assertTrue(reader.finish())
+        self.assertTrue(chunks)
+        # The device read while offline. The server accepts the batch, but the
+        # acknowledgement is lost before the device can persist it.
+        def lose_ack(*args):
+            response = transport(*args)
+            self.assertEqual(response.status, 200)
+            raise OSError("simulated lost acknowledgement")
+        lost = ReadingHttpsClient("https://example.invalid", lambda: ctx["token"], transport=lose_ack)
+        with self.assertRaises(NetworkError):
+            lost.sync_once(view)
+        self.assertEqual(status(), "completed")
+        def totals():
+            return f.conn.execute("SELECT count(*), coalesce(sum(effective_ms),0) FROM reading_session_summaries").fetchone()
+        before_retry = totals()
+        journal.close()
+        journal = ReadingJournal(root / "family-journal.sqlite")
+        self.addCleanup(journal.close)
+        view = AuthorizedJournalView(journal, access)
+        retry = uploader.sync_once(view)
+        self.assertTrue(retry.acknowledged)
+        self.assertEqual(set(retry.outcomes.values()), {"duplicate"})
+        self.assertEqual(totals(), before_retry)
         self.assertEqual(status(), "completed")
         revised = f.client.patch(path, headers=headers, json=dict(
             revision, expected_revision=current["revision"], end_date="2028-03-05"))
