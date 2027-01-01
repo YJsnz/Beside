@@ -1,6 +1,7 @@
 """Optional, resident ZipVoice engine. Configuration is explicit and immutable per model."""
 
 import asyncio
+from collections import OrderedDict
 from dataclasses import dataclass
 import hashlib
 import importlib.util
@@ -25,6 +26,7 @@ class Settings:
     reference_channels: int
     threads: int
     steps: int
+    model_signature: tuple = ()
 
 
 def _settings(voice_id):
@@ -42,11 +44,14 @@ def _settings(voice_id):
         ref_path = Path(os.environ["BESIDE_ZIPVOICE_REFERENCE"]).resolve()
         english = os.environ.get("BESIDE_ZIPVOICE_EN_LEXICON")
         english = Path(english).resolve() if english else None
-        if not all(p.is_file() for p in (model / "tokens.txt", model / "encoder.int8.onnx",
-                model / "decoder.int8.onnx", model / "lexicon.txt", vocoder)):
+        files = (model / "tokens.txt", model / "encoder.int8.onnx",
+                 model / "decoder.int8.onnx", model / "lexicon.txt", vocoder)
+        if not all(p.is_file() for p in files):
             return None
         if english and not english.is_file():
             return None
+        signature = tuple((p.stat().st_size, p.stat().st_mtime_ns)
+                          for p in (*files, *((english,) if english else ())))
         manifest = json.loads(ref_path.read_text(encoding="utf-8-sig"))
         if manifest["id"] != voice_id:
             return None
@@ -74,7 +79,7 @@ def _settings(voice_id):
         text = manifest["text"]
         if not isinstance(text, str) or not text.strip() or len(text) > 500:
             return None
-        return Settings(voice_id, model, vocoder, english, digest, text, pcm, rate, channels, threads, steps)
+        return Settings(voice_id, model, vocoder, english, digest, text, pcm, rate, channels, threads, steps, signature)
     except (OSError, KeyError, TypeError, ValueError, wave.Error):
         return None
 
@@ -102,6 +107,42 @@ _model_lock = threading.Lock()
 _model = None
 _model_settings = None
 _reference = None
+_cache_lock = threading.Lock()
+_cache_settings = None
+_pcm_cache = OrderedDict()
+_CACHE_LIMIT = 32
+
+
+def _configured_phrases():
+    """Only explicitly configured short generic phrases may be cached."""
+    try:
+        values = json.loads(os.environ.get("BESIDE_ZIPVOICE_CACHE_PHRASES", "[]"))
+    except (ValueError, TypeError):
+        return frozenset()
+    if not isinstance(values, list) or len(values) > _CACHE_LIMIT:
+        return frozenset()
+    if any(not isinstance(v, str) or not v.strip() or len(v) > 48 for v in values):
+        return frozenset()
+    return frozenset(values)
+
+
+def _cached_synthesize(settings, sentence):
+    global _cache_settings
+    phrases = _configured_phrases()
+    with _cache_lock:
+        identity = (settings, phrases)
+        if _cache_settings != identity:
+            _pcm_cache.clear()
+            _cache_settings = identity
+        if sentence in _pcm_cache:
+            _pcm_cache.move_to_end(sentence)
+            return _pcm_cache[sentence]
+        pcm = _synthesize(settings, sentence)
+        if sentence in phrases:
+            _pcm_cache[sentence] = pcm
+            while len(_pcm_cache) > _CACHE_LIMIT:
+                _pcm_cache.popitem(last=False)
+        return pcm
 
 
 def _synthesize(settings, sentence):
@@ -150,6 +191,6 @@ async def stream_pcm(voice_id, text):
         raise ValueError("voice unavailable")
     async with asyncio.timeout(45):
         for sentence in _sentences(text):
-            pcm = await asyncio.to_thread(_synthesize, settings, sentence)
+            pcm = await asyncio.to_thread(_cached_synthesize, settings, sentence)
             for offset in range(0, len(pcm), 32768):
                 yield pcm[offset:offset + 32768]
