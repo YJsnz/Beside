@@ -19,3 +19,9 @@
 规则无法可靠识别所有间接身份线索。审核记录必须由有权限的人工审核流程产生，不能接收客户端自行声明的通过标记。输出只含匿名文本、摘要和审核引用，发布前仍须核对分享许可。
 
 `public_material` 只投影已审核文本和固定内容主题，不输出孩子、家庭、审核引用或原音。检测到性格和能力标签时拒绝投影。主题由审核者按内容选择，不能用来推断孩子的特征。
+
+## 分享意愿接收
+
+`POST /v1/reader/community/share-intents` 使用设备 Bearer 凭据，接收 `source_event_id`、`profile_id`、`pack_id`、`segment_id`、`assignment_id`、`grant_id`、`kind`、`child_confirmed`、`simulated`。问题提供 `question_id`，想法提供 `idea_text`。仅明确确认且非模拟的内容可登记。
+
+服务复核设备、当前班级任务、段落及该孩子的 `memory_replay` 许可。相同事件重试返回原编号，内容变化冲突，旧许可撤销后不接受重试。登记只进入私有审核流程，尚未公开或授权播放。
