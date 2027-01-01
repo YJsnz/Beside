@@ -4,6 +4,7 @@ import asyncio
 from collections import OrderedDict
 from dataclasses import dataclass
 import hashlib
+import hmac
 import importlib.util
 import json
 import os
@@ -64,6 +65,11 @@ def _settings(voice_id):
         wav_bytes = audio_path.read_bytes()
         digest = hashlib.sha256(wav_bytes).hexdigest()
         if digest != manifest["sha256"]:
+            return None
+        # An optional deployment pin is independent of the editable manifest.
+        pin = os.environ.get("BESIDE_ZIPVOICE_REFERENCE_SHA256")
+        if pin is not None and (not re.fullmatch(r"[0-9a-fA-F]{64}", pin)
+                                or not hmac.compare_digest(digest, pin.lower())):
             return None
         import io
         with wave.open(io.BytesIO(wav_bytes), "rb") as wav:

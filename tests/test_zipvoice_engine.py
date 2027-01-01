@@ -58,6 +58,21 @@ class ZipVoiceTests(unittest.TestCase):
                 self.manifest.write_text(json.dumps(dict(self.reference, **changes)), encoding="utf-8")
                 self.assertFalse(engine.configured("voice"))
 
+    def test_reference_pin_rejects_replacement_even_with_updated_manifest(self):
+        original = self.reference["sha256"]
+        with patch.dict(os.environ, {"BESIDE_ZIPVOICE_REFERENCE_SHA256": original.upper()}):
+            self.assertTrue(engine.configured("voice"))
+            audio = self.manifest.parent / self.reference["audio"]
+            with wave.open(str(audio), "wb") as wav:
+                wav.setparams((2, 2, 48000, 0, "NONE", "not compressed"))
+                wav.writeframes(b"\x03\x00\x04\x00" * 100)
+            self.reference["sha256"] = hashlib.sha256(audio.read_bytes()).hexdigest()
+            self.manifest.write_text(json.dumps(self.reference), encoding="utf-8")
+            self.assertFalse(engine.configured("voice"))
+        for pin in ("", "invalid", "0" * 64):
+            with patch.dict(os.environ, {"BESIDE_ZIPVOICE_REFERENCE_SHA256": pin}):
+                self.assertFalse(engine.configured("voice"))
+
     def test_thread_and_step_configuration(self):
         with patch.dict(os.environ, {"BESIDE_ZIPVOICE_THREADS": "4", "BESIDE_ZIPVOICE_STEPS": "2"}):
             settings = engine._settings("voice")

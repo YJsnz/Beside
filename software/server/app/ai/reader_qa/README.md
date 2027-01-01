@@ -38,6 +38,7 @@
 | BESIDE_ZIPVOICE_MODEL_DIR | 解压后的模型目录，含 encoder.int8.onnx 和 decoder.int8.onnx |
 | BESIDE_ZIPVOICE_VOCODER | vocos_24khz.onnx 文件路径 |
 | BESIDE_ZIPVOICE_REFERENCE | 私有参考 JSON 路径，含 id、audio、text、sha256、sampleRate、channels、sampleWidth、frames。audio 指向同目录内 PCM16 WAV，text 与录音一致 |
+| BESIDE_ZIPVOICE_REFERENCE_SHA256 | 可选的独立 SHA-256 固定值，64 位十六进制。配置后参考音频和清单必须与该值一致，部署时从已核验的授权文件计算 |
 | BESIDE_ZIPVOICE_THREADS | 1 至 16，开发机实测使用 6 |
 | BESIDE_ZIPVOICE_STEPS | 2 或 4，先比较延迟与听感再选用 |
 
