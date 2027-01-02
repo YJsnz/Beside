@@ -680,7 +680,7 @@
 
 - [x] OPS-01 运维 · 在隔离环境部署 API、后台进程及存储 → 可执行重启和健康检查，凭据不入库。
 - [x] OPS-02 运维 · 在 K1 Mini 验证升级与回退 → 故障回退保留原始阅读数据及未确认事件。
-- [ ] OPS-03 运维 · 演练数据库与对象存储联合恢复 → 核对资源版本和撤销清单，旧授权不会复活。
+- [x] OPS-03 运维 · 演练数据库与对象存储联合恢复 → 核对资源版本和撤销清单，旧授权不会复活。
 
 ## 待验证
 
@@ -1146,6 +1146,7 @@
 | 2027-01-01 | P03-12 | Windows、隔离 PostgreSQL | `python -B -m unittest test_class_publications test_public_reviews test_private_packs -v` 5 项通过。班级书包重复发布幂等，跨班和跨范围冲突，发布归属不可修改。 |
 | 2027-01-01 | P03-10 | Windows、隔离 PostgreSQL、正式 HTTP、DevEco | `python -B -m unittest test_class_story_reviews test_class_publications test_public_reviews test_private_packs test_app_dashboard_db test_classroom_flow test_class_reminder_candidates test_published_manifest_access test_authorized_questions test_question_answers test_p0_formal_closure -v` 44 项通过。验证独立审核、跨班拒绝、任务授权和撤销；教师 HAP 构建成功，文件选择与审核实机操作未测。 |
 | 2027-01-01 | OPS-01 | Windows、本机隔离 PostgreSQL、实际 API 和后台进程 | `python -B -m unittest test_local_stack test_notification_worker -v` 7 项通过。完成空库迁移、健康检查、重启和停止，迁移校验异常时报告不健康；拒绝远端数据库和仓库内资源目录。生产部署未测。 |
+| 2027-01-01 | OPS-03 | Windows、WSL PostgreSQL 17.12、真实 pg_dump 和 pg_restore | `python -B -m unittest test_recovery_drill -v` 通过。恢复独立空库及资源，核对版次与摘要，发现备份后撤销的授权；旧会话、密码和设备凭据不可用，源库保持可用。生产切换未执行。 |
 
 ## 首次推送的提交编号对照
 
