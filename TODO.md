@@ -657,6 +657,10 @@
 
 ## 专项验证
 
+### REG 全量回归修复
+
+- [x] REG-01 问答 · 修复端到端测试的教师授权快照 → 首次投递、重复请求及撤权后的家长私有问题均通过真实数据库验证。
+
 ### R02 外部消息风险防护
 
 - [ ] R02-01 家长 · 分别验证社交账号与短信授权范围 → 无相应权限时显示能力不可用，解绑后停止接入。
@@ -1151,6 +1155,7 @@
 | 2027-01-01 | OPS-03 | Windows、WSL PostgreSQL 17.12、真实 pg_dump 和 pg_restore | `python -B -m unittest test_recovery_drill -v` 通过。恢复独立空库及资源，核对版次与摘要，发现备份后撤销的授权；旧会话、密码和设备凭据不可用，源库保持可用。生产切换未执行。 |
 | 2027-01-01 | READ-80 | Windows，真实 ZipVoice int8，固定第二版来源的 2.90 秒参考，6 线程四步 | `python -B -m software.server.app.ai.reader_qa.zipvoice_benchmark` 预热后首块未命中 3.918 秒、命中 0.017 秒，预合成 2 条显式通用短句。`test_zipvoice_e2e` 等 24 项通过，覆盖配置失效、非配置回答不缓存和模拟设备输出。参考采用原声前缀，第二版样音用于来源追踪；真实听感和 K1 播放仍待 READ-10。 |
 | 2027-01-01 | R02-04 | Windows、Node、DevEco SDK | `node --experimental-strip-types --test tests/message-access.test.mjs` 2 项通过，家长 `assembleHap --no-daemon` 构建成功。正式页提供两类能力说明，不申请短信权限。无连接设备，页面实机显示及平台授权、解绑和阻断仍待 R02-01、R02-03。 |
+| 2027-01-01 | REG-01 | Windows，隔离 PostgreSQL、FastAPI、设备队列 | `python -B -m unittest test_question_end_to_end -v` 6 项通过。全量回归发现旧测试未传教师许可编号，修复测试快照后验证首次投递、重试及撤权；服务端仍实时复核权限。 |
 
 ## 首次推送的提交编号对照
 

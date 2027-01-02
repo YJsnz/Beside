@@ -160,6 +160,7 @@ class QuestionEndToEndTests(unittest.TestCase):
     """Closed-loop pending-question regression using the real router."""
 
     def setUp(self):
+        self.teacher_grant_id = None
         # Composition (not inheritance) keeps the intake test methods from
         # being collected/executed a second time.
         self.fixture = intake_tests.QuestionIntakeIntegrationTests("runTest")
@@ -387,6 +388,7 @@ class QuestionEndToEndTests(unittest.TestCase):
             profile_id=context["profile_id"],
             pack_id=pack_id,
             assignment_id=assignment_id,
+            teacher_grant_id=self.teacher_grant_id,
         )
 
     def _enqueue(self, event_id, context, question_text):
@@ -421,7 +423,7 @@ class QuestionEndToEndTests(unittest.TestCase):
         )
 
     def _insert_teacher_consent(self, context, assignment):
-        return self.fixture._insert_class_grant(
+        self.teacher_grant_id = self.fixture._insert_class_grant(
             assignment["enrollment_id"],
             context["child_id"],
             assignment["class_id"],
@@ -429,6 +431,7 @@ class QuestionEndToEndTests(unittest.TestCase):
             given_by=context["guardian_account_id"],
             expires_delta=None,
         )
+        return self.teacher_grant_id
 
     def _assert_confirmed_and_dequeued(self, event_id, context):
         stored = self.store.get(event_id)
