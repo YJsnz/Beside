@@ -85,6 +85,7 @@ MIGRATIONS = (
     "009_pairing_confirmation.sql",
     "010_device_wipe_requests.sql",
     "011_story_pack_publications.sql",
+    "048_class_narration_rules.sql",
 )
 
 
