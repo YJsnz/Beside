@@ -1,5 +1,6 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 import os
 from pathlib import Path
 import sys
@@ -46,6 +47,19 @@ class PhraseCacheTests(unittest.TestCase):
             engine._cached_synthesize("v2", "我们读故事。")
             self.assertFalse(engine._pcm_cache)
             self.assertEqual(synth.call_count, 2)
+
+    def test_real_settings_changes_invalidate_cached_audio(self):
+        settings = engine.Settings("voice", Path("model"), Path("vocoder"), None, "a" * 64,
+                                   "你好。", b"reference", 24000, 1, 6, 4, ((1, 1),))
+        variants = (replace(settings, threads=4), replace(settings, steps=2),
+                    replace(settings, reference_sha="b" * 64, reference_audio=b"other"),
+                    replace(settings, reference_text="再见。"),
+                    replace(settings, model_signature=((2, 2),)))
+        with patch.object(engine, "_synthesize", side_effect=[bytes([i]) for i in range(1, 7)]) as synth:
+            for index, current in enumerate((settings, *variants), 1):
+                self.assertEqual(engine._cached_synthesize(current, "我们读故事。"), bytes([index]))
+                self.assertEqual(engine._cached_synthesize(current, "我们读故事。"), bytes([index]))
+            self.assertEqual(synth.call_count, 6)
 
     def test_stream_uses_cache(self):
         with patch.object(engine, "_settings", return_value="v2"), \

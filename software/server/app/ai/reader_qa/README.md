@@ -41,6 +41,7 @@
 | BESIDE_ZIPVOICE_REFERENCE_SHA256 | 可选的独立 SHA-256 固定值，64 位十六进制。配置后参考音频和清单必须与该值一致，部署时从已核验的授权文件计算 |
 | BESIDE_ZIPVOICE_THREADS | 1 至 16，开发机实测使用 6 |
 | BESIDE_ZIPVOICE_STEPS | 2 或 4，先比较延迟与听感再选用 |
+| BESIDE_ZIPVOICE_CACHE_PHRASES | 可选 JSON 字符串数组，例如 `["我们一起读故事。", "继续读故事吧。"]`。最多 32 条，每条为不超过 48 字的通用单句。仅这些短句允许在内存缓存和启动后预合成。 |
 
 ### 固定参考版本
 
@@ -53,6 +54,8 @@ python -B ops/server/provision_zipvoice_reference.py --source lab/voice/referenc
 ```
 
 将 `BESIDE_ZIPVOICE_REFERENCE` 指向新目录的 `reference.json`，将 `BESIDE_ZIPVOICE_REFERENCE_SHA256` 固定为配置文件中的 `referenceSha256`。私有样音不提交仓库。该工具不授予发布权，真实音色和完整朗读仍需现场验收。
+
+配置的短句、参考音频和文本、模型文件信息、线程数或合成步数变化时，下一次请求会清空旧短句缓存。未配置的回答和失败的合成结果不进入缓存。使用四步和固定的 2.90 秒参考时，可在独立进程运行 `python -m software.server.app.ai.reader_qa.zipvoice_benchmark` 比较预热模型的未命中和预合成命中耗时。该计时不包含网络、设备播放和人工听感验收。
 
 从仓库根目录执行 `python -m software.server.app.ai.reader_qa.zipvoice_preview --text "纸船漂向荷叶旁边。" --output private/preview.wav`。使用新路径。按句生成后分帧发送，首句长度会影响首声。原生推理超时后可能继续占用模型锁，直至本句计算完成。
 

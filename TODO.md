@@ -102,6 +102,7 @@
 - [x] READ-77 联调 · 验证动态语音响应速度 → 隔离服务和设备贯通，测量首块、缓存命中和失败行为，区分测试音频与真实童声。
 - [x] READ-78 语音 · 构建开发机常驻 ZipVoice 参考音色合成 → 加载本地授权参考与匹配文本，复用模型，按短句输出 24 kHz PCM，实测首块耗时并生成内部试听样本。
 - [x] READ-79 性能 · 启动时预热常驻童声模型 → 仅显式配置时预热，不阻塞其他后端模式，测试预热后新句首块和失败隔离。
+- [x] READ-80 性能 · 固定第二版童声并预合成常用回答 → 2.90 秒参考和四步合成下对比预热后耗时，仅缓存显式配置的通用短句，配置变化失效，其他回答不留存。
 - [x] READ-81 语音 · 缓存显式配置的通用短句 → 配置变化失效，未配置文本和失败结果不缓存，并发请求复用。
 - [x] READ-82 语音 · 启动后预合成通用短句 → 后台预热不阻塞启动，退出取消，失败不泄露配置，独立计时工具比较四步合成的未命中与命中。
 - [x] READ-83 语音 · 固定参考音频摘要 → 部署可独立固定授权音频 SHA-256，同编号替换音频和清单时拒绝加载。
@@ -1147,6 +1148,7 @@
 | 2027-01-01 | P03-10 | Windows、隔离 PostgreSQL、正式 HTTP、DevEco | `python -B -m unittest test_class_story_reviews test_class_publications test_public_reviews test_private_packs test_app_dashboard_db test_classroom_flow test_class_reminder_candidates test_published_manifest_access test_authorized_questions test_question_answers test_p0_formal_closure -v` 44 项通过。验证独立审核、跨班拒绝、任务授权和撤销；教师 HAP 构建成功，文件选择与审核实机操作未测。 |
 | 2027-01-01 | OPS-01 | Windows、本机隔离 PostgreSQL、实际 API 和后台进程 | `python -B -m unittest test_local_stack test_notification_worker -v` 7 项通过。完成空库迁移、健康检查、重启和停止，迁移校验异常时报告不健康；拒绝远端数据库和仓库内资源目录。生产部署未测。 |
 | 2027-01-01 | OPS-03 | Windows、WSL PostgreSQL 17.12、真实 pg_dump 和 pg_restore | `python -B -m unittest test_recovery_drill -v` 通过。恢复独立空库及资源，核对版次与摘要，发现备份后撤销的授权；旧会话、密码和设备凭据不可用，源库保持可用。生产切换未执行。 |
+| 2027-01-01 | READ-80 | Windows，真实 ZipVoice int8，固定第二版来源的 2.90 秒参考，6 线程四步 | `python -B -m software.server.app.ai.reader_qa.zipvoice_benchmark` 预热后首块未命中 3.918 秒、命中 0.017 秒，预合成 2 条显式通用短句。`test_zipvoice_e2e` 等 24 项通过，覆盖配置失效、非配置回答不缓存和模拟设备输出。参考采用原声前缀，第二版样音用于来源追踪；真实听感和 K1 播放仍待 READ-10。 |
 
 ## 首次推送的提交编号对照
 
