@@ -1,6 +1,7 @@
 """Run the durable notification consumer with DATABASE_URL configured."""
 import argparse
 import os
+from pathlib import Path
 import signal
 import threading
 import time
@@ -9,6 +10,20 @@ import psycopg
 
 from .notifications import deliver_one
 from ..family_interaction.unread_days import queue_due
+
+
+def _heartbeat():
+    """Optional local supervisor signal, updated only after a successful DB cycle."""
+    path = os.environ.get("BESIDE_WORKER_HEARTBEAT")
+    if not path:
+        return
+    target = Path(path)
+    temporary = target.with_suffix(".tmp")
+    try:
+        temporary.write_text(str(time.time()), encoding="ascii")
+        temporary.replace(target)
+    except OSError:
+        pass
 
 
 def main():
@@ -26,6 +41,7 @@ def main():
                     queue_due(conn)
                     next_unread = time.monotonic() + 60
                 status = deliver_one(conn)
+                _heartbeat()
         except (psycopg.Error, KeyError):
             status = "unavailable"
         if args.once:
