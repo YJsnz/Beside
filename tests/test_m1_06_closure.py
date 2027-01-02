@@ -33,14 +33,14 @@ class M106ClosureTests(unittest.TestCase):
         fixture.setUp()
         conn = fixture.conn
         for path in sorted((ROOT / "software/server/db").glob("*.sql")):
-            if int(path.name[:3]) > 15:
+            if path.name not in fixtures.MIGRATIONS:
                 conn.execute(path.read_text(encoding="utf8"), prepare=False)
         context, pack, assignment = fixture._setup_assignment_pack()
         # The intake fixture uses a teacher for its synthetic feedback grant.
         # Real family consent is issued by the child's guardian.
         conn.execute("UPDATE class_grants SET given_by=%s WHERE id=%s",
                      (context["guardian_account_id"], assignment["feedback_grant_id"]))
-        fixture._insert_class_grant(assignment["enrollment_id"], context["child_id"],
+        question_grant = fixture._insert_class_grant(assignment["enrollment_id"], context["child_id"],
             assignment["class_id"], "question_text", given_by=context["guardian_account_id"])
         reviewer = fixture._create_account()
         password = hash_password("synthetic-password")
@@ -78,7 +78,8 @@ class M106ClosureTests(unittest.TestCase):
         self.addCleanup(store.close)
         store.enqueue("event", context["child_id"], manifest["bookId"], manifest["editionId"], "seg-1", "Unknown question")
         scope = QuestionContext(context["child_id"], manifest["bookId"], manifest["editionId"],
-                                "seg-1", context["profile_id"], pack, assignment["assignment_id"])
+                                "seg-1", context["profile_id"], pack, assignment["assignment_id"],
+                                teacher_grant_id=question_grant)
         url = make_conninfo(fixture.url, options="-c search_path=" + fixture.schema)
         with patch.dict(os.environ, {"DATABASE_URL": url}), TestClient(app) as http:
             attempts = []
