@@ -5,6 +5,7 @@ import { common } from '@kit.AbilityKit';
 import { PracticeAudio } from './PracticeAudio';
 import { selectPrivatePack } from './PrivatePackFile';
 import { NarratorConsent } from './NarratorConsent';
+import { ExternalMessageAccess } from './ExternalMessageAccess';
 import { SimulationItem, SimulationResult, validSimulationResult } from './SimulationState';
 import { StoredSession, readSession, saveSession, clearSession } from '../../services/SessionStore';
 import { InboxItem, InboxPage, InboxOpened, validInboxPage, notificationLabel } from '../../services/NotificationTypes';
@@ -3462,6 +3463,8 @@ export struct FormalDashboard {
                 .enabled(!this.busy && !this.voiceTarget).onClick(() => { this.tab = 15; this.clearSimulation(); })
               Button('父母专属朗读').backgroundColor(this.tab === 16 ? TINT : '#F3F6FA').fontColor(ACCENT)
                 .enabled(!this.busy && !this.voiceTarget).onClick(() => { this.tab = 16; })
+              Button('外部消息防护').backgroundColor(this.tab === 17 ? TINT : '#F3F6FA').fontColor(ACCENT)
+                .enabled(!this.busy && !this.voiceTarget).onClick(() => { this.tab = 17; })
             }
             if (this.tab === 1) { this.Catalog() }
             else if (this.tab === 2 && this.role === 'parent') { this.DevicePairing() }
@@ -3482,6 +3485,7 @@ export struct FormalDashboard {
               NarratorConsent({ childId: this.data.children[this.selected].id, foreground: this.foreground,
                 endpoint: this.endpoint, token: this.token, bookIds: this.narratorBookIds(), bookTitles: this.narratorBookTitles() })
             }
+            else if (this.tab === 17 && this.role === 'parent') { ExternalMessageAccess() }
             else if (this.role === 'parent') { this.ParentReport() }
             else { this.TeacherBoard() }
           }

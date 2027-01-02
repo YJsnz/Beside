@@ -661,6 +661,7 @@
 
 - [ ] R02-01 家长 · 分别验证社交账号与短信授权范围 → 无相应权限时显示能力不可用，解绑后停止接入。
 - [x] R02-02 服务 · 用合成消息验证风险提示 → 索财、催转账和正常对话分别记录误报与漏报。
+- [x] R02-04 家长 · 分开展示社交账号和短信接入能力 → 未接入的平台明确显示不可用，不申请未使用的权限，不提供虚假的绑定或监测开关。
 - [ ] R02-03 真机 · 独立核实目标平台拦截能力 → 取得授权并观察到实际阻断才可勾选，仅提示时保持未完成。
 
 ### R12 父母专属音色
@@ -1149,6 +1150,7 @@
 | 2027-01-01 | OPS-01 | Windows、本机隔离 PostgreSQL、实际 API 和后台进程 | `python -B -m unittest test_local_stack test_notification_worker -v` 7 项通过。完成空库迁移、健康检查、重启和停止，迁移校验异常时报告不健康；拒绝远端数据库和仓库内资源目录。生产部署未测。 |
 | 2027-01-01 | OPS-03 | Windows、WSL PostgreSQL 17.12、真实 pg_dump 和 pg_restore | `python -B -m unittest test_recovery_drill -v` 通过。恢复独立空库及资源，核对版次与摘要，发现备份后撤销的授权；旧会话、密码和设备凭据不可用，源库保持可用。生产切换未执行。 |
 | 2027-01-01 | READ-80 | Windows，真实 ZipVoice int8，固定第二版来源的 2.90 秒参考，6 线程四步 | `python -B -m software.server.app.ai.reader_qa.zipvoice_benchmark` 预热后首块未命中 3.918 秒、命中 0.017 秒，预合成 2 条显式通用短句。`test_zipvoice_e2e` 等 24 项通过，覆盖配置失效、非配置回答不缓存和模拟设备输出。参考采用原声前缀，第二版样音用于来源追踪；真实听感和 K1 播放仍待 READ-10。 |
+| 2027-01-01 | R02-04 | Windows、Node、DevEco SDK | `node --experimental-strip-types --test tests/message-access.test.mjs` 2 项通过，家长 `assembleHap --no-daemon` 构建成功。正式页提供两类能力说明，不申请短信权限。无连接设备，页面实机显示及平台授权、解绑和阻断仍待 R02-01、R02-03。 |
 
 ## 首次推送的提交编号对照
 
