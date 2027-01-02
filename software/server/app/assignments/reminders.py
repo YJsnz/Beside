@@ -27,7 +27,8 @@ def _candidates(cur, task_id, revision):
         JOIN enrollments e ON e.id=a.enrollment_id AND e.status='active'
         JOIN class_grants g ON g.id=a.feedback_grant_id AND g.revoked_at IS NULL
           AND g.granted_at<=now() AND (g.expires_at IS NULL OR g.expires_at>now())
-        JOIN story_pack_publications pub ON pub.pack_id=a.pack_id AND pub.visibility='public'
+        JOIN story_pack_publications pub ON pub.pack_id=a.pack_id
+          AND (pub.visibility='public' OR (pub.visibility='class' AND pub.class_id=a.class_id))
           AND pub.published_at<=now() AND pub.expires_at>now()
         LEFT JOIN device_profiles p ON p.child_id=a.child_id AND p.ended_at IS NULL
         LEFT JOIN device_bindings b ON b.id=p.binding_id AND b.ended_at IS NULL

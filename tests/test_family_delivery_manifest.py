@@ -88,6 +88,7 @@ MIGRATIONS = (
     "012_question_requests.sql",
     "013_family_plans.sql",
     "014_family_plan_requests.sql",
+    "048_class_narration_rules.sql",
 )
 
 

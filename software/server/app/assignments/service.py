@@ -77,8 +77,9 @@ def publish_task(conn, token, class_id, pack_id, request_key, segment_ids=None, 
             return {"taskId": existing["task_id"], "revision": 1}
         cur.execute("""SELECT sp.manifest_key, p.manifest_bytes, p.manifest_sha256
                        FROM story_packs sp JOIN story_pack_publications p ON p.pack_id=sp.id
-                       WHERE sp.id=%s AND p.visibility='public' AND p.published_at<=now() AND p.expires_at>now()
-                       FOR SHARE OF sp,p""", (pack_id,))
+                       WHERE sp.id=%s AND (p.visibility='public' OR (p.visibility='class' AND p.class_id=%s))
+                         AND p.published_at<=now() AND p.expires_at>now()
+                       FOR SHARE OF sp,p""", (pack_id, class_id))
         publication = cur.fetchone()
         if not publication:
             raise TaskDenied()
@@ -194,7 +195,8 @@ def revise_task(conn, token, task_id, expected_revision, pack_id, segment_ids, c
             raise TaskConflict()
         cur.execute("""SELECT sp.manifest_key,p.manifest_bytes,p.manifest_sha256 FROM story_packs sp
             JOIN story_pack_publications p ON p.pack_id=sp.id WHERE sp.id=%s
-              AND p.visibility='public' AND p.published_at<=now() AND p.expires_at>now() FOR SHARE OF sp,p""", (pack_id,))
+              AND (p.visibility='public' OR (p.visibility='class' AND p.class_id=%s))
+              AND p.published_at<=now() AND p.expires_at>now() FOR SHARE OF sp,p""", (pack_id, task["class_id"]))
         publication = cur.fetchone()
         if not publication:
             raise TaskDenied()

@@ -55,7 +55,9 @@ def _questions(cur, role, account, question_id=None):
         JOIN story_packs sp ON sp.id=q.pack_id
         JOIN story_pack_publications pub ON pub.pack_id=sp.id
         {joins} WHERE {condition} AND (%s::text IS NULL OR q.id=%s)
-          AND pub.expires_at>now() AND (pub.visibility='public' OR pub.family_id=q.family_id)
+          AND pub.expires_at>now() AND (pub.visibility='public' OR pub.family_id=q.family_id OR
+              (pub.visibility='class' AND EXISTS (SELECT 1 FROM assignments a
+                WHERE a.id=q.assignment_id AND a.pack_id=q.pack_id AND a.class_id=pub.class_id)))
         ORDER BY q.created_at DESC,q.id DESC LIMIT 100 FOR SHARE OF {locks}""",
         (account, question_id, question_id))
     result = []
@@ -202,8 +204,10 @@ def publish_answer(conn, role, token, draft_id, questions, privacy_confirmed):
             raise RuntimeError("revision conflict")
         cur.execute("""SELECT sp.manifest_key,p.manifest_bytes,p.manifest_sha256
             FROM story_packs sp JOIN story_pack_publications p ON p.pack_id=sp.id
-            WHERE sp.id=%s AND p.expires_at>now() AND (p.visibility='public' OR p.family_id=%s)
-            FOR SHARE OF sp,p""", (pack, family))
+            WHERE sp.id=%s AND p.expires_at>now() AND (p.visibility='public' OR p.family_id=%s OR
+              (p.visibility='class' AND EXISTS (SELECT 1 FROM question_requests q JOIN assignments a
+                ON a.id=q.assignment_id AND a.pack_id=q.pack_id WHERE q.id=%s AND q.pack_id=sp.id
+                AND a.class_id=p.class_id))) FOR SHARE OF sp,p""", (pack, family, qid))
         publication = cur.fetchone()
         if not publication:
             raise PermissionError()

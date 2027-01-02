@@ -305,6 +305,11 @@ def read_published_manifest(
                     or publication_family_id != context["family_id"]
                 ):
                     raise ManifestNotFound("publication is not in this family")
+            elif visibility == "class":
+                if publication_family_id is not None or assignment_id is None or delivery_id is not None:
+                    raise ManifestNotFound("class publication requires an assignment")
+                cur.execute("SELECT class_id FROM story_pack_publications WHERE pack_id=%s", (pack_id,))
+                publication_class_id = cur.fetchone()["class_id"]
             else:
                 raise ManifestNotFound("invalid publication scope")
 
@@ -314,6 +319,7 @@ def read_published_manifest(
                 cur.execute(
                     """
                     SELECT a.id AS assignment_id,
+                           a.class_id,
                            g.expires_at AS grant_expires_at
                       FROM assignments AS a
                       JOIN tasks AS t
@@ -343,6 +349,8 @@ def read_published_manifest(
                 assignment = cur.fetchone()
                 if assignment is None:
                     raise ManifestNotFound("authorized assignment not found")
+                if visibility == "class" and assignment["class_id"] != publication_class_id:
+                    raise ManifestNotFound("assignment is outside the publication class")
 
                 cur.execute("SELECT clock_timestamp() AS db_now")
                 db_now = cur.fetchone()["db_now"]

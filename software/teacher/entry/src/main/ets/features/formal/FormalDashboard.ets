@@ -1,6 +1,8 @@
 import { ReadingCharacter } from '../design/ReadingCharacter';
 import { ACCENT, INK, MUTED, PAPER, TINT, LINE, WARM } from '../design/Design';
 import { http } from '@kit.NetworkKit';
+import { common } from '@kit.AbilityKit';
+import { selectStoryPack } from './StoryPackFile';
 import { StoredSession, readSession, saveSession, clearSession } from '../../services/SessionStore';
 import { InboxItem, InboxPage, InboxOpened, validInboxPage, notificationLabel } from '../../services/NotificationTypes';
 import { CommunityMaterial, CommunityPage, validCommunityPage, communityTopics, communitySegmentKey, communitySegments, filterCommunity, CommunityDraft, CommunityDraftInput, CommunityDraftBody, CommunityDraftResult, validCommunityDraft, moveCommunityDraft, editCommunityDraft, CommunityDisplay, CommunityDisplayItem, CommunityPublishBody, CommunityPublishResult, validCommunityDisplay } from '../../services/CommunityTypes';
@@ -57,7 +59,8 @@ class Classroom {
   isLead: boolean = false; teachers: Teaching[] = [];
 }
 class Segment { id: string = ''; page: number = 0; text: string = ''; }
-class Pack { id: string = ''; title: string = ''; segmentIds: string[] = []; segments: Segment[] = []; }
+class Pack { id: string = ''; title: string = ''; classId: string = ''; segmentIds: string[] = []; segments: Segment[] = []; }
+class StoryApplication { applicationId: string = ''; status: string = ''; reason: string = ''; packId: string = ''; }
 class Dashboard {
   application: string = ''; weekStart: string = ''; accountId: string = ''; children: Child[] = [];
   classes: Classroom[] = []; packs: Pack[] = []; teacherInvitations: TeacherInvitation[] = [];
@@ -118,6 +121,64 @@ class ReminderResult { requestId: string = ''; deliveryCount: number = 0; status
 
 @Component
 export struct FormalDashboard {
+  @State storySelected: boolean = false;
+  @State storyApplicationId: string = '';
+  @State storyStatus: string = '';
+  private storyBundle: ArrayBuffer | null = null;
+  private storyClass: string = '';
+  private storyGeneration: number = 0;
+  private storyPicking: boolean = false;
+
+  clearStorySelection(): void {
+    this.storyGeneration++; this.storyBundle = null; this.storyClass = ''; this.storySelected = false;
+  }
+
+  async pickStory(): Promise<void> {
+    const classroom = this.data.classes[this.selected];
+    if (!classroom || this.busy || !this.foreground) { return; }
+    this.clearStorySelection(); this.storyApplicationId = ''; this.storyStatus = '';
+    const generation = this.storyGeneration; this.busy = true; this.storyPicking = true;
+    try {
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const bundle = await selectStoryPack(context);
+      if (!this.active || !this.foreground || generation !== this.storyGeneration || !bundle) { return; }
+      this.storyBundle = bundle; this.storyClass = classroom.id; this.storySelected = true;
+    } catch (e) { this.message = '请选择不超过 16 MB 的教学书包 ZIP'; }
+    finally { this.storyPicking = false; this.busy = false; }
+  }
+
+  async submitStory(): Promise<void> {
+    const bundle = this.storyBundle; const classId = this.storyClass;
+    if (!bundle || !classId || this.busy || !this.foreground || this.data.classes[this.selected]?.id !== classId) { return; }
+    this.busy = true; const client = http.createHttp();
+    try {
+      const options: http.HttpRequestOptions = { method: http.RequestMethod.POST, connectTimeout: 5000, readTimeout: 30000,
+        header: { 'Content-Type': 'application/zip', 'Authorization': 'Bearer ' + this.token, 'X-Class-Submission-Confirmed': 'true' },
+        extraData: bundle };
+      const result = await client.request(this.endpoint + '/v1/classes/' + encodeURIComponent(classId) + '/story-applications', options);
+      if (result.responseCode !== 200 || typeof result.result !== 'string') { throw new Error('提交失败'); }
+      const application = JSON.parse(result.result) as StoryApplication;
+      if (this.active && this.foreground && this.data.classes[this.selected]?.id === classId && application.applicationId) {
+        this.storyApplicationId = application.applicationId; this.storyStatus = '等待审核'; this.message = '教学绘本已提交';
+      }
+    } catch (e) { this.message = '提交失败，请核对授权、书包格式和网络'; }
+    finally { client.destroy(); this.clearStorySelection(); this.busy = false; }
+  }
+
+  async refreshStoryStatus(): Promise<void> {
+    const classroom = this.data.classes[this.selected]; const id = this.storyApplicationId;
+    if (!classroom || !id || this.busy || !this.foreground) { return; }
+    this.busy = true;
+    try {
+      const raw = await this.request('/v1/classes/' + encodeURIComponent(classroom.id) + '/story-applications/' + encodeURIComponent(id), http.RequestMethod.GET);
+      const result = JSON.parse(raw) as StoryApplication;
+      if (this.active && this.foreground && this.storyApplicationId === id) {
+        this.storyStatus = result.status === 'approved' ? '已通过，可分配' : result.status === 'rejected' ? '已退回 · ' + result.reason : '等待审核';
+        if (result.status === 'approved') { await this.refresh(); }
+      }
+    } catch (e) { this.message = e instanceof Error ? e.message : '查询失败'; }
+    finally { this.busy = false; }
+  }
   @State inboxItems: InboxItem[] = [];
   @State inboxError: string = '';
   @State inboxBefore: string = '';
@@ -310,6 +371,7 @@ export struct FormalDashboard {
   private timer: number = -1;
 
   onVisibilityChanged(): void {
+    if (!this.foreground && !this.storyPicking) { this.clearStorySelection(); this.storyApplicationId = ''; this.storyStatus = ''; }
     if (!this.foreground) { this.clearDiscussionCache(); this.clearTiers(); this.clearNarration(); this.clearEvidence(); this.clearGrouping(); this.clearCommunity(); this.clearCommunityDraft(); }
     else if (this.signedIn && !this.busy) { this.reload(); }
   }
@@ -336,6 +398,7 @@ export struct FormalDashboard {
   }
   aboutToDisappear(): void {
     this.active = false; clearInterval(this.timer); this.token = ''; this.password = '';
+    this.clearStorySelection(); this.storyApplicationId = ''; this.storyStatus = '';
     this.clearDiscussionCache(); this.clearTiers(); this.clearNarration(); this.clearEvidence(); this.clearGrouping(); this.clearCommunity(); this.clearCommunityDraft(); this.questionItems = [];
   }
 
@@ -350,6 +413,7 @@ export struct FormalDashboard {
       const result = await client.request(this.endpoint + path, options);
       if (result.responseCode !== 200 && result.responseCode !== 201) {
         if (result.responseCode === 401) {
+          this.clearStorySelection(); this.storyApplicationId = ''; this.storyStatus = '';
           this.token = ''; this.signedIn = false; this.data = new Dashboard(); this.clearDiscussionCache(); this.clearTiers(); this.clearNarration(); this.clearEvidence(); this.clearGrouping(); this.clearCommunity(); this.clearCommunityDraft();
           try { await clearSession(this.role); } catch (e) { this.message = '安全存储清理失败'; }
         }
@@ -1226,6 +1290,7 @@ export struct FormalDashboard {
     try { await this.request('/v1/auth/' + this.role + '/logout', http.RequestMethod.POST); this.message = '已退出'; }
     catch (e) { this.message = '本机已退出，服务端注销未确认'; }
     finally {
+      this.clearStorySelection(); this.storyApplicationId = ''; this.storyStatus = '';
       try { await clearSession(this.role); } catch (e) { this.message = '本机安全存储清理失败，请检查系统存储'; }
       this.clearDiscussionCache(); this.clearTiers(); this.clearNarration(); this.clearEvidence(); this.clearGrouping(); this.clearCommunity(); this.clearCommunityDraft(); this.questionItems = []; this.draftId = '';
       this.token = ''; this.password = ''; this.signedIn = false; this.data = new Dashboard();
@@ -1237,6 +1302,10 @@ export struct FormalDashboard {
     if (!this.data.packs[this.packIndex]) { this.message = '请选择已发布的绘本'; return; }
     if (this.role === 'parent' && !this.data.children[this.selected]) { return; }
     if (this.role === 'teacher' && !this.data.classes[this.selected]) { return; }
+    if (this.role === 'teacher' && this.data.packs[this.packIndex].classId &&
+      this.data.packs[this.packIndex].classId !== this.data.classes[this.selected].id) {
+      this.message = '此绘本仅供所属班级使用'; return;
+    }
     this.requestKey = Date.now().toString() + '-' + Math.floor(Math.random() * 1000000).toString();
     if (this.role === 'teacher') {
       const classroom = this.data.classes[this.selected];
@@ -1439,6 +1508,10 @@ export struct FormalDashboard {
           Button(c.name).width('100%').backgroundColor(i === this.selected ? TINT : '#F3F6FA').fontColor(i === this.selected ? ACCENT : MUTED).border({ width: 1, color: i === this.selected ? '#76DA84' : '#F3F6FA' })
             .enabled(!this.busy && !this.communityDraftDirty && !this.communityDraftBusy).onClick(() => {
               this.selected = i; this.confirm = false; this.editTaskId = ''; this.editRevision = 0;
+              this.clearStorySelection(); this.storyApplicationId = ''; this.storyStatus = '';
+              if (this.data.packs[this.packIndex]?.classId && this.data.packs[this.packIndex].classId !== c.id) {
+                this.packIndex = this.data.packs.findIndex((p: Pack) => !p.classId || p.classId === c.id);
+              }
               this.detailId = ''; this.inviteCode = ''; this.clearTiers(); this.clearEvidence(); this.clearGrouping();
               this.clearNarration(); this.clearCommunity(); this.clearCommunityDraft(); this.communitySegment = ''; this.communityTopic = '';
               if (this.tab === 5) { this.loadTiers(); }
@@ -1454,14 +1527,31 @@ export struct FormalDashboard {
   Catalog() {
     Column({ space: 10 }) {
       this.Title('已发布绘本')
+      if (this.data.classes[this.selected]) {
+        Text('向「' + this.data.classes[this.selected].name + '」提交教学绘本').fontSize(16).fontColor(INK)
+        Text('选择范围为 class_teaching 的 StoryPack ZIP，审核通过后仅本班可分配。').fontSize(13).fontColor(MUTED)
+        Button('选择教学书包').backgroundColor(TINT).fontColor(ACCENT).enabled(!this.busy)
+          .onClick(() => { this.pickStory(); })
+        if (this.storySelected) {
+          Button('确认使用权并提交审核').backgroundColor(ACCENT).fontColor(Color.White).enabled(!this.busy)
+            .onClick(() => { this.submitStory(); })
+          Button('取消提交').enabled(!this.busy).onClick(() => { this.clearStorySelection(); })
+        }
+        if (this.storyApplicationId) {
+          Text(this.storyStatus).fontColor(MUTED)
+          Button('查询审核状态').enabled(!this.busy).onClick(() => { this.refreshStoryStatus(); })
+        }
+      }
       if (this.data.packs.length === 0) { Text('暂无可用的公开绘本') }
       ForEach(this.data.packs, (p: Pack, i: number) => {
+        if (!p.classId || p.classId === this.data.classes[this.selected]?.id) {
         Button((i === this.packIndex ? '✓ ' : '') + p.title).width('100%')
           .backgroundColor(i === this.packIndex ? TINT : '#F3F6FA').fontColor(i === this.packIndex ? ACCENT : MUTED).border({ width: 1, color: i === this.packIndex ? '#76DA84' : '#F3F6FA' })
           .enabled(!this.busy).onClick(() => {
             this.packIndex = i;
             if (this.editTaskId) { this.taskSegments = p.segmentIds.slice(); } else { this.confirm = false; }
           })
+        }
       }, (p: Pack, i: number) => p.id + ':' + (i === this.packIndex).toString())
       if (this.data.packs.length > 0) {
         if (!this.confirm) {

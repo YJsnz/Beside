@@ -59,8 +59,9 @@ def regroup(conn, token, task_id, revision, request_key, assignments, tier, tier
         if not source:
             raise TaskDenied()
         cur.execute("""SELECT p.manifest_key,pub.manifest_bytes,pub.manifest_sha256 FROM story_packs p
-            JOIN story_pack_publications pub ON pub.pack_id=p.id WHERE p.id=%s AND pub.visibility='public'
-            AND pub.published_at<=now() AND pub.expires_at>now() FOR SHARE OF p,pub""", (source['pack_id'],))
+            JOIN story_pack_publications pub ON pub.pack_id=p.id WHERE p.id=%s
+            AND (pub.visibility='public' OR (pub.visibility='class' AND pub.class_id=%s))
+            AND pub.published_at<=now() AND pub.expires_at>now() FOR SHARE OF p,pub""", (source['pack_id'], task['class_id']))
         publication = cur.fetchone()
         if not publication:
             raise TaskDenied()

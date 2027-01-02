@@ -54,8 +54,8 @@ def submit(conn, role, token, payload, *, confirmed, store_root):
             manifest = publications._validator.validate_manifest_file(root / "manifest.json", root=root, verify_files=True)
         except (OSError, publications.ManifestValidationError) as exc:
             raise ValueError("invalid manifest") from exc
-        if (manifest["rights"]["scope"] != "public_library" or manifest["bookId"].startswith("private-")
-                or manifest["editionId"].startswith("private-")):
+        if (manifest["rights"]["scope"] != "public_library" or
+                any(manifest[k].startswith(("private-", "class-")) for k in ("bookId", "editionId"))):
             raise ValueError("separate public material required")
         raw = publications._canonical_manifest_bytes(manifest)
         digest = hashlib.sha256(raw).hexdigest()

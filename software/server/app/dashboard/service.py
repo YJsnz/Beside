@@ -135,15 +135,17 @@ def dashboard(conn, application, token, now=None):
                 result["families"].append({"id": family_id, "label": label, "devices": devices,
                                            "children": family_children})
         cur.execute("""
-            SELECT s.id,s.manifest_key,p.manifest_bytes,p.manifest_sha256,p.family_id
+            SELECT s.id,s.manifest_key,p.manifest_bytes,p.manifest_sha256,p.family_id,p.class_id
             FROM story_packs s JOIN story_pack_publications p ON p.pack_id=s.id
             WHERE p.published_at<=now() AND p.expires_at>now() AND (p.visibility='public' OR
                 (%s='parent' AND p.visibility='family' AND EXISTS (
                     SELECT 1 FROM family_members m JOIN child_access a ON a.member_id=m.id AND a.family_id=m.family_id
-                    WHERE m.family_id=p.family_id AND m.account_id=%s AND m.ended_at IS NULL AND a.role='guardian')))
+                    WHERE m.family_id=p.family_id AND m.account_id=%s AND m.ended_at IS NULL AND a.role='guardian')) OR
+                (%s='teacher' AND p.visibility='class' AND EXISTS (
+                    SELECT 1 FROM teaching h WHERE h.class_id=p.class_id AND h.account_id=%s AND h.ended_at IS NULL)))
             ORDER BY (p.visibility='family') DESC, s.id LIMIT 100
-        """, (application, principal.account_id))
-        for pack_id, key, raw, digest, family_id in cur.fetchall():
+        """, (application, principal.account_id, application, principal.account_id))
+        for pack_id, key, raw, digest, family_id, class_id in cur.fetchall():
             publication = {"manifest_key": key, "manifest_bytes": raw, "manifest_sha256": digest}
             segments = _verify_publication_manifest(publication)
             manifest = json.loads(bytes(raw))
@@ -153,6 +155,8 @@ def dashboard(conn, application, token, now=None):
                                         for s in manifest["segments"]]}
             if family_id is not None:
                 item["familyId"] = family_id
+            if class_id is not None:
+                item["classId"] = class_id
             result["packs"].append(item)
         if application == "parent":
             cur.execute("""
