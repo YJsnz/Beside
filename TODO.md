@@ -662,6 +662,7 @@
 - [x] REG-01 问答 · 修复端到端测试的教师授权快照 → 首次投递、重复请求及撤权后的家长私有问题均通过真实数据库验证。
 - [x] REG-02 资源 · 修复下载测试的迁移基线 → 授权撤销返回 404，数据库异常仍返回 503。
 - [x] REG-03 数据库 · 修复旧闭环测试重复执行迁移 → 使用已应用迁移清单，在隔离库完成离线问答闭环。
+- [x] REG-04 音频 · 修复持续发声测试样本 → 按当前连续块阈值触发并恢复阅读，重复运行稳定。
 
 ### R02 外部消息风险防护
 
@@ -1160,6 +1161,7 @@
 | 2027-01-01 | REG-01 | Windows，隔离 PostgreSQL、FastAPI、设备队列 | `python -B -m unittest test_question_end_to_end -v` 6 项通过。全量回归发现旧测试未传教师许可编号，修复测试快照后验证首次投递、重试及撤权；服务端仍实时复核权限。 |
 | 2027-01-01 | REG-02 | Windows，隔离 PostgreSQL、FastAPI | `python -B -m unittest test_pack_asset_downloads -v` 19 项通过、1 项因 Windows 符号链接权限跳过。补齐 048 迁移后，撤权返回 404，存储故障仍返回 503。 |
 | 2027-01-01 | REG-03 | Windows，隔离 PostgreSQL、FastAPI | `python -B -m unittest test_m1_06_closure -v` 通过。按已应用清单跳过重复迁移，补充教师授权快照，验证离线重试、审核发布和讨论撤权。 |
+| 2027-01-01 | REG-04 | Windows，模拟 PCM 和阅读循环 | `python -B -m unittest test_audio_pipeline -v` 相关测试通过；将测试输入改为 20 毫秒块，满足连续发声阈值及端点时限，目标测试连续运行 30 次通过。未验证真实音频设备。 |
 
 ## 首次推送的提交编号对照
 

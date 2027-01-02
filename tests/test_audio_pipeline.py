@@ -108,8 +108,8 @@ class PipelineTests(unittest.TestCase):
         self.addCleanup(loop.close)
         loop.tick()
         monitor = loop.monitor
-        for level in (0, 0, 0, 1000, 1000, 1000, 0, 0, 0, 0):
-            sources[0].blocks.put(block(level))
+        for level in (0, 0, 0, 1000, 1000, 1000, 1000, 0, 0, 0, 0):
+            sources[0].blocks.put(block(level)[:640])
         self.assertTrue(monitor.triggered.wait(2))
         loop.tick()
         self.assertEqual(len(answers), 1)
