@@ -664,6 +664,7 @@
 - [x] REG-03 数据库 · 修复旧闭环测试重复执行迁移 → 使用已应用迁移清单，在隔离库完成离线问答闭环。
 - [x] REG-04 音频 · 修复持续发声测试样本 → 按当前连续块阈值触发并恢复阅读，重复运行稳定。
 - [x] REG-05 验证 · 复跑全量 Python 回归 → 隔离数据库中运行全部测试，记录跳过项与环境限制。
+- [x] REG-06 接口 · 消除社区接口的重复操作编号 → OpenAPI 为每个方法提供唯一编号，保留原有读写行为。
 
 ### R02 外部消息风险防护
 
@@ -1164,6 +1165,7 @@
 | 2027-01-01 | REG-03 | Windows，隔离 PostgreSQL、FastAPI | `python -B -m unittest test_m1_06_closure -v` 通过。按已应用清单跳过重复迁移，补充教师授权快照，验证离线重试、审核发布和讨论撤权。 |
 | 2027-01-01 | REG-04 | Windows，模拟 PCM 和阅读循环 | `python -B -m unittest test_audio_pipeline -v` 相关测试通过；将测试输入改为 20 毫秒块，满足连续发声阈值及端点时限，目标测试连续运行 30 次通过。未验证真实音频设备。 |
 | 2027-01-01 | REG-05 | Windows，隔离 PostgreSQL、Python | `python -B -m unittest discover -s tests -p test_*.py` 共 2057 项，2018 项通过、39 项跳过。跳过包括需外设、可选原生库或权限的测试。测试日志含负例错误和数据库回滚警告，未导致断言失败。 |
+| 2027-01-01 | REG-06 | Windows，FastAPI、隔离 PostgreSQL | `python -B -m unittest test_community_openapi test_community_drafts test_community_class_publications -v` 6 项通过，四个读写方法的 OpenAPI 编号各不相同，原授权与版本冲突行为通过。 |
 
 ## 首次推送的提交编号对照
 

@@ -35,7 +35,8 @@ def _operation(token, class_id, fields):
         return 503, {"detail": "service unavailable"}
 
 
-@router.api_route("/v1/teacher/classes/{class_id}/community-draft", methods=["GET", "PUT"])
+@router.get("/v1/teacher/classes/{class_id}/community-draft", operation_id="readCommunityDraft")
+@router.put("/v1/teacher/classes/{class_id}/community-draft", operation_id="saveCommunityDraft")
 async def community_draft(class_id: str, request: Request):
     token = _extract_bearer_token(request.headers.get("authorization"))
     if not token:
